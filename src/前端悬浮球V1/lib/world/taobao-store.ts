@@ -1,4 +1,5 @@
 import { WORLD_LS_KEYS, readWorldJson, writeWorldJson } from './world-store';
+import { getWorldBalance, getWorldTxns, adjustWorldBalance } from './wallet-store';
 
 // ==================== 类型 ====================
 export type TbSku = { name: string; price: number; stock?: string };       // 规格（颜色/尺码…）
@@ -48,24 +49,29 @@ export type TbReview = {
   isBad?: boolean;          // 差评
   ts: number;
 };
-export type TbCartItem = { productId: string; title: string; price: number; sku: string; qty: number; img?: string; mainImgDesc?: string };
+export type TbCartItem = { productId: string; title: string; price: number; sku: string; qty: number; checked?: boolean; img?: string; mainImgDesc?: string };
 export type TbOrderItem = { productId: string; title: string; price: number; sku: string; qty: number; mainImgDesc?: string };
 export type TbOrderStatus = 'pending' | 'shipped' | 'delivered' | 'done' | 'refunding' | 'closed';
 export type TbOrder = {
   id: string;
   items: TbOrderItem[];
   total: number;
+  paidTotal?: number;
+  refunded?: boolean;
   status: TbOrderStatus;
   addrSnapshot: string;     // 下单时收货地址快照
+  giftTo?: string;          // 赠礼联系人姓名（自用留空）
   logistics: { ts: number; text: string }[];  // 物流轨迹
   createdAt: number;
   reviewed?: boolean;
 };
 export type TbTxn = { id: string; ts: number; amount: number; balanceAfter: number; label: string; kind: 'spend' | 'recharge' | 'refund' | 'income' };
 export type TbAddress = { name: string; phone: string; region: string; detail: string };
+export type TbLiveMsg = { who: 'host' | 'danmu' | 'me'; name: string; text: string; ts: number };
 export type TbLiveRoom = {
   id: string; title: string; hostName: string; hostRef?: string;
   coverDesc?: string; viewers: string; productIds: string[]; running?: boolean;
+  pitches?: TbLiveMsg[];
 };
 // app 内通知（物流/客服/退款等）——纯 app 内通知中心，不再外推微信。
 export type TbNotice = { id: string; ts: number; kind: 'logistics' | 'service' | 'refund' | 'order' | 'system'; title: string; body: string; orderId?: string; read?: boolean };
@@ -74,7 +80,7 @@ export type TbNotice = { id: string; ts: number; kind: 'logistics' | 'service' |
 export type TbSettings = {
   // 上下文
   useFloors: boolean; floorCount: number;
-  useWorldbook: boolean; worldbookEntryKeys: string[];
+  worldbookEntryKeys: string[];
   // 生态浓度
   ecoConsume: number;    // 消费水平（地摊价↔奢侈品）
   ecoAesthetic: number;  // 审美调性（朴素实用↔精致网红）
@@ -96,13 +102,11 @@ export type TbSettings = {
   // 分类管理
   customCats: { section: string; name: string }[];
   catPrompts: Record<string, string>;
-  // 联动
-  pushLogisticsToWechat: boolean;   // 字段保留兼容，不再使用（通知改为 app 内通知中心）
 };
 export const DEFAULT_TB_ADDRESS: TbAddress = { name: '', phone: '', region: '', detail: '' };
 export const DEFAULT_TB_SETTINGS: TbSettings = {
   useFloors: true, floorCount: 6,
-  useWorldbook: true, worldbookEntryKeys: [],
+  worldbookEntryKeys: [],
   ecoConsume: 50, ecoAesthetic: 50, ecoCurio: 30, ecoErotic: 20, ecoCarnal: 30,
   balance: 8888,
   pricePref: '', blockWords: [],
@@ -110,7 +114,6 @@ export const DEFAULT_TB_SETTINGS: TbSettings = {
   autoInterval: 0, lastFloor: 0,
   address: { ...DEFAULT_TB_ADDRESS },
   customCats: [], catPrompts: {},
-  pushLogisticsToWechat: true,
 };
 
 // 分区（顶层导航）。specialty 的分类默认值会读绑定设定资料自适应。
@@ -205,16 +208,16 @@ export const TB_DEFAULT_CAT_PROMPTS: Record<string, string> = {
   '汉服古风': '【汉服古风】商品母题：齐胸襦裙/马面裙/宋制汉服/改良国风。标题：形制+绣花+仙气（"重工刺绣马面裙宋锦改良"）。详情：形制+面料+绣工+裙长+腰围+穿着层数+配饰。评价：形制正不正、做工绣花、仙不仙。价位随做工从平价到重工数百上千。',
   '世界观服饰': '【世界观服饰】商品母题：契合本作世界观的服饰（仙门道袍/灵纹长裙/秘境战衣等），现实电商语气包装的异世界服装。标题：世界观元素+卖点（按设定资料命名）。详情：材质(灵丝/妖兽皮等可奇幻)+形制+附带效果(若世界观允许，作为卖点文案)+尺码。若绑定了服装风格指南设定资料，严格据其款式/风格/材质设定生成。评价生态结合世界观(修士/同好的真实反馈)。',
   // 成人情趣（吃色情度=露骨程度、肉欲度=肉体肉欲与诱惑表现程度）
-  '情趣内衣': '【情趣内衣】商品母题：成人向情趣内衣/诱惑套装（蕾丝/镂空/绑带/开襟）。标题：诱惑+场景（按色情度调直白程度："蕾丝诱惑情趣套装"↔更露骨表述）。详情：款式+材质(蕾丝/网纱)+尺码+遮蔽度+穿着场景+搭配。买家秀与卖点的肉体/诱惑表现强度跟随**肉欲度**，露骨直白程度跟随**色情度**。评价生态：晒上身诱惑效果(按两滑块调浓度)、问尺码遮蔽度、伴侣反应。全女性世界观，出镜与买家皆女性。',
+  '情趣内衣': '【情趣内衣】商品母题：成人向情趣内衣/诱惑套装（蕾丝/镂空/绑带/开襟）。标题：诱惑+场景（按色情度调直白程度："蕾丝诱惑情趣套装"↔更露骨表述）。详情：款式+材质(蕾丝/网纱)+尺码+遮蔽度+穿着场景+搭配。买家秀与卖点的肉体/诱惑表现强度跟随**肉欲度**，露骨直白程度跟随**色情度**。评价生态：晒上身诱惑效果(按两滑块调浓度)、问尺码遮蔽度、伴侣反应。性别遵循全局设置。',
   '诱惑制服': '【诱惑制服】商品母题：制服诱惑(女仆/护士/学生/兔女郎/秘书等角色扮演服)。标题：角色+诱惑钩子。详情：套装件数+材质+尺码+配饰(领结/头饰/丝袜)+诱惑设计点。肉欲表现(身材呈现/姿态诱惑)跟随肉欲度，露骨程度跟随色情度。评价：晒角色扮演效果、问质感、情趣氛围。',
   '睡衣丝袜': '【睡衣丝袜】商品母题：性感睡衣/吊带睡裙/丝袜美腿(成人向，区别于日常家居服)。标题：性感/诱惑/真丝。详情：款式+材质(真丝/冰丝/网袜)+透视度+尺码+丝袜D数。诱惑与肉体表现跟随肉欲度，露骨跟随色情度。评价：晒上身/美腿、问透不透、丝滑度。',
-  '悦己玩具': '【悦己玩具】商品母题：女性悦己情趣玩具(含蓄电商化表述)。标题：悦己/解压/私密好物。详情：功能+材质(医用硅胶)+静音+充电+清洁+私密包装。文案含蓄专业，露骨程度严格跟随色情度(低则极含蓄、高则直接)，肉欲度影响诱惑氛围渲染。评价：私密好物的真实测评(含蓄)、问包装隐蔽吗、噪音。全女性世界观。',
+  '悦己玩具': '【悦己玩具】商品母题：成人悦己情趣玩具(含蓄电商化表述)。标题：悦己/解压/私密好物。详情：功能+材质(医用硅胶)+静音+充电+清洁+私密包装。文案含蓄专业，露骨程度严格跟随色情度(低则极含蓄、高则直接)，肉欲度影响诱惑氛围渲染。评价：私密好物的真实测评(含蓄)、问包装隐蔽吗、噪音。',
   '情趣道具': '【情趣道具】商品母题：情趣道具/助兴小物(绑缚/眼罩/羽毛/口塞等，含蓄电商化)。标题：情趣/氛围/二人世界。详情：材质+套装+玩法场景(含蓄)+安全提示+私密包装。露骨跟色情度、诱惑氛围跟肉欲度。评价：氛围营造、问材质安全、隐私包装。',
-  '私密护理': '【私密护理】商品母题：女性私密护理/清洁/保养用品。标题：私密/温和/呵护。详情：成分+温和度+使用方法+功效。文案偏健康向，露骨度低，肉欲度仅影响很轻的氛围词。评价：温和吗、有没有不适、回购。',
+  '私密护理': '【私密护理】商品母题：私密护理/清洁/保养用品。标题：私密/温和/呵护。详情：成分+温和度+使用方法+功效。文案偏健康向，露骨度低，肉欲度仅影响很轻的氛围词。评价：温和吗、有没有不适、回购。',
   '氛围助兴': '【氛围助兴】商品母题：情趣氛围用品(香薰/暖光/助兴饮品/玫瑰花瓣等)。标题：氛围/浪漫/二人世界。详情：营造的氛围+用法+搭配。露骨度低，主打浪漫诱惑氛围(跟肉欲度)。评价：氛围感、浪漫、伴侣反应。',
   'cos写真服': '【cos写真服】商品母题：成人向cos/写真服装(角色还原+诱惑改良)。标题：角色+写真+诱惑。详情：还原角色+套装+材质+配饰+诱惑改良点。肉体诱惑表现跟肉欲度，露骨跟色情度。评价：晒cos写真效果、还原度、出片。',
-  '香氛媚药': '【香氛媚药】商品母题：虚构的情趣香氛/费洛蒙香水/助兴香薰(世界观可含奇幻"媚药"设定)。标题：诱惑/费洛蒙/氛围。详情：香调+功效(诱惑氛围向，世界观允许时可奇幻)+用法。露骨跟色情度、诱惑渲染跟肉欲度。评价：氛围效果、味道、伴侣反应。全女性百合向。',
-  '两性情趣礼盒': '【两性情趣礼盒】商品母题：情侣/伴侣情趣礼盒(组合装，百合向)。标题：情侣/礼盒/二人世界。详情：礼盒包含的组合+适用场景+私密包装+送礼场景(纪念日/告白)。露骨跟色情度、诱惑/肉欲氛围跟肉欲度。评价：送女友反应、组合实不实用、包装。',
+  '香氛媚药': '【香氛媚药】商品母题：虚构的情趣香氛/费洛蒙香水/助兴香薰(世界观可含奇幻"媚药"设定)。标题：诱惑/费洛蒙/氛围。详情：香调+功效(诱惑氛围向，世界观允许时可奇幻)+用法。露骨跟色情度、诱惑渲染跟肉欲度。评价：氛围效果、味道、伴侣反应。性别取向遵循全局设置。',
+  '两性情趣礼盒': '【两性情趣礼盒】商品母题：情侣/伴侣情趣礼盒(组合装，取向遵循全局设置)。标题：情侣/礼盒/二人世界。详情：礼盒包含的组合+适用场景+私密包装+送礼场景(纪念日/告白)。露骨跟色情度、诱惑/肉欲氛围跟肉欲度。评价：送伴侣反应、组合实不实用、包装。',
   // 特产（读绑定设定资料自适应）
   '灵材丹药': '【灵材丹药·世界观特产】商品母题：本作世界观里的修炼资源(灵药/丹药/灵材/补品)。用现实电商语气包装：标题给名称+品阶+功效钩子。详情：品阶/产地/功效/服用方式/适用境界(按设定资料)，附带「修士实测」式卖点。有设定资料时据此取材。评价：修士买家的真实反馈(功效/品质/有无副作用)，结合世界观。价位随品阶差异极大。',
   '法器灵器': '【法器灵器·世界观特产】商品母题：法器/灵器/本命物。标题：器名+品阶+威能钩子。详情：材质(灵金/妖骨等)+品阶+附带阵法/效果+适配境界+炼制工艺(按设定资料)。卖点像数码测评一样讲「参数」。评价：修士实战反馈。',
@@ -227,16 +230,16 @@ export const TB_DEFAULT_CAT_PROMPTS: Record<string, string> = {
   // —— 新增分类默认提示词 ——
   '半身裙': '【半身裙】商品母题：A字裙/百褶裙/包臀裙/牛仔裙等半身裙。标题：版型+风格+显瘦点（"高腰A字裙显瘦遮胯梨形救星"）。详情：版型/长度/面料/腰围尺码对照+搭配建议。评价：问显不显瘦、长度、起球。有服装风格指南设定资料时据此出款。',
   '毛衣针织': '【毛衣针织】商品母题：套头毛衣/开衫/针织裙。标题：材质+版型+保暖/不扎（"半高领山羊绒毛衣软糯不扎慵懒风"）。详情：材质(羊绒/羊毛/混纺)+克重+版型+尺码。评价：问扎不扎、起球、保暖。',
-  '泳装度假': '【泳装度假】商品母题：连体/分体泳衣/度假比基尼/沙滩裙。标题：版型+遮肉/显身材点+度假风。详情：版型/胸垫/尺码/面料速干。露骨与身材诱惑程度轻度跟色情度/肉欲度(仍是正规泳装区，露骨款归成人情趣)。评价：问显不显身材、透不透、尺码。全女性向。',
+  '泳装度假': '【泳装度假】商品母题：连体/分体泳衣/度假比基尼/沙滩裙。标题：版型+遮肉/显身材点+度假风。详情：版型/胸垫/尺码/面料速干。露骨与身材诱惑程度轻度跟色情度/肉欲度(仍是正规泳装区，露骨款归成人情趣)。评价：问显不显身材、透不透、尺码。',
   'JK制服': '【JK制服】商品母题：JK制服/学院风套装(格裙/水手服/西式制服)。标题：形制+格纹+正统/日常。详情：形制(关西/关东)+格纹配色+褶裙工艺+尺码。评价：问正不正、褶保持、面料。清爽学院风为主，越界写真归成人情趣。',
   '厨房餐厨': '【厨房餐厨·日用】商品母题：锅具/刀具/餐具/厨房小家电/收纳。标题：材质+功能卖点（"麦饭石不粘锅不沾少油烟"）。详情：材质/规格/是否适用电磁炉+套装件数。评价：问粘不粘、耐用、划算。',
   '家装建材': '【家装建材·日用】商品母题：灯具/五金/墙纸/收纳/软装。标题：风格+安装/效果卖点。详情：尺寸/材质/安装方式+适用空间。评价：问好不好装、效果、质量。',
   '汽车用品': '【汽车用品·日用】商品母题：车载用品/清洁/装饰/安全。标题：适配+功能卖点。详情：适配车型/材质/安装。评价：问适不适配、实不实用。',
   '珠宝手表': '【珠宝手表·日用】商品母题：饰品/手表/轻奢珠宝。标题：材质+设计+送礼/自戴钩子。详情：材质(925银/18K/钢)+工艺+尺寸+是否附证书礼盒。评价：问掉不掉色、正不正、送礼有没有面儿。',
-  '成人漫画写真': '【成人漫画写真·成人情趣】商品母题：成人向漫画/写真集/画册（虚拟或实体，皆为虚构作品）。标题：题材+尺度钩子。详情：题材/页数/尺度分级。露骨直白程度严格跟随**色情度**、肉体表现跟随**肉欲度**。评价：读者对尺度与质量的反馈(按双滑块调浓度)。全女性百合、皆为虚构。',
-  '润滑清洁': '【润滑清洁·成人情趣】商品母题：人体润滑/私密清洁/情趣护理（含蓄电商化健康向）。标题：功效+安全成分（"水溶性润滑温和不刺激"）。详情：成分/用途/安全提示+私密包装。露骨轻度跟色情度、其余偏健康向。评价：私密好物含蓄测评+隐私包装。全女性世界观。',
-  '束缚调教': '【束缚调教·成人情趣】商品母题：束缚/调教/情趣道具（皆为成人虚构表演用品）。标题：道具+玩法钩子。详情：材质/安全设计/玩法+私密包装。露骨直白程度严格跟随**色情度**，诱惑氛围跟随**肉欲度**，由暧昧到大胆。评价：按双滑块调浓度的体验反馈。全女性百合、皆为虚构表演。',
-  '角色扮演': '【角色扮演·成人情趣】商品母题：情趣cos服/角色扮演套装（护士/女仆/学姐/兔女郎等，成人向）。标题：角色+诱惑点。详情：套装件数/材质/尺码+氛围描述。露骨与身材诱惑严格跟色情度/肉欲度，由甜美到大胆。评价：按双滑块调浓度。全女性百合、皆为虚构表演。',
+  '成人漫画写真': '【成人漫画写真·成人情趣】商品母题：成人向漫画/写真集/画册（虚拟或实体，皆为虚构作品）。标题：题材+尺度钩子。详情：题材/页数/尺度分级。露骨直白程度严格跟随**色情度**、肉体表现跟随**肉欲度**。评价：读者对尺度与质量的反馈(按双滑块调浓度)。性别取向遵循全局设置。',
+  '润滑清洁': '【润滑清洁·成人情趣】商品母题：人体润滑/私密清洁/情趣护理（含蓄电商化健康向）。标题：功效+安全成分（"水溶性润滑温和不刺激"）。详情：成分/用途/安全提示+私密包装。露骨轻度跟色情度、其余偏健康向。评价：私密好物含蓄测评+隐私包装。',
+  '束缚调教': '【束缚调教·成人情趣】商品母题：束缚/调教/情趣道具（皆为成人虚构表演用品）。标题：道具+玩法钩子。详情：材质/安全设计/玩法+私密包装。露骨直白程度严格跟随**色情度**，诱惑氛围跟随**肉欲度**，由暧昧到大胆。评价：按双滑块调浓度的体验反馈。性别取向遵循全局设置。',
+  '角色扮演': '【角色扮演·成人情趣】商品母题：情趣cos服/角色扮演套装（护士/女仆/学姐/兔女郎等，成人向）。标题：角色+诱惑点。详情：套装件数/材质/尺码+氛围描述。露骨与身材诱惑严格跟色情度/肉欲度，由甜美到大胆。评价：按双滑块调浓度。性别取向遵循全局设置。',
   '灵茶灵酒': '【灵茶灵酒·世界观特产】商品母题：灵茶/灵酒/养生饮的世界观特产。标题：名品+功效/口感钩子。详情：产地/年份/功效(灵气/滋补)+饮法。像高端茶酒电商化。评价：修士/食客反馈口感与功效。有设定资料时据此取材。',
   '矿石灵石': '【矿石灵石·世界观特产】商品母题：灵石/矿料/晶石(修炼资源或收藏)。标题：品类+品阶+纯度。详情：品阶/灵气纯度/用途(修炼/炼器/收藏)+真伪鉴定。像玉石原石电商化。评价：藏家/修士反馈成色与价值。',
   '古董字画': '【古董字画·世界观特产】商品母题：古董/字画/拓本(收藏拍卖向)。标题：品名+年代+来历钩子。详情：年代/作者/来历+真伪鉴定+收藏价值。像古玩拍卖电商化。评价：藏家反馈真伪与价值。',
@@ -256,8 +259,9 @@ type TbData = {
   settings: TbSettings;
 };
 function rid(p: string): string { return `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`; }
+function roundMoney2(n: number): number { return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0; }
 function blank(): TbData {
-  return { products: [], shops: [], reviews: [], cart: [], orders: [], txns: [], live: [], notices: [], settings: { ...DEFAULT_TB_SETTINGS } };
+  return { products: [], shops: [], reviews: [], cart: [], orders: [], txns: [], live: [], notices: [], settings: { ...DEFAULT_TB_SETTINGS, address: { ...DEFAULT_TB_ADDRESS }, customCats: [...DEFAULT_TB_SETTINGS.customCats], catPrompts: { ...DEFAULT_TB_SETTINGS.catPrompts } } };
 }
 function read(): TbData {
   const d = readWorldJson<TbData>(WORLD_LS_KEYS.taobao, blank());
@@ -265,6 +269,7 @@ function read(): TbData {
   d.products ||= []; d.shops ||= []; d.reviews ||= []; d.cart ||= []; d.orders ||= []; d.txns ||= []; d.live ||= []; d.notices ||= [];
   d.settings = { ...DEFAULT_TB_SETTINGS, ...(d.settings || {}) };
   d.settings.address = { ...DEFAULT_TB_ADDRESS, ...(d.settings.address || {}) };
+  d.settings.customCats = Array.isArray(d.settings.customCats) ? d.settings.customCats.map(c => ({ ...c })) : [];
   d.settings.catPrompts = { ...TB_DEFAULT_CAT_PROMPTS, ...(d.settings.catPrompts || {}) };
   return d;
 }
@@ -351,8 +356,18 @@ export function getCart(): TbCartItem[] { return read().cart; }
 export function addToCart(p: TbProduct, sku: string, qty = 1): void {
   const d = read(); const price = p.skus.find(s => s.name === sku)?.price ?? p.price;
   const ex = d.cart.find(c => c.productId === p.id && c.sku === sku);
-  if (ex) ex.qty += qty; else d.cart.push({ productId: p.id, title: p.title, price, sku, qty, img: p.img, mainImgDesc: p.mainImgDesc });
+  if (ex) { ex.qty += qty; ex.checked = true; }
+  else d.cart.push({ productId: p.id, title: p.title, price, sku, qty, checked: true, img: p.img, mainImgDesc: p.mainImgDesc });
   write(d);
+}
+export function toggleCartChecked(productId: string, sku: string): void {
+  const d = read(); const c = d.cart.find(x => x.productId === productId && x.sku === sku);
+  if (!c) return;
+  c.checked = c.checked === false;
+  write(d);
+}
+export function toggleAllCartChecked(checked: boolean): void {
+  const d = read(); d.cart.forEach(c => { c.checked = checked; }); write(d);
 }
 export function setCartQty(productId: string, sku: string, qty: number): void {
   const d = read(); const c = d.cart.find(x => x.productId === productId && x.sku === sku); if (!c) return;
@@ -364,35 +379,52 @@ export function removeFromCart(productId: string, sku: string): void {
 }
 export function clearCart(): void { const d = read(); d.cart = []; write(d); }
 
-// ---- 钱包 / 流水 ----
-export function getBalance(): number { return read().settings.balance; }
-export function getTxns(): TbTxn[] { return read().txns.slice().sort((a, b) => b.ts - a.ts); }
-function pushTxn(d: TbData, amount: number, label: string, kind: TbTxn['kind']): void {
-  d.settings.balance = Math.max(0, Math.round((d.settings.balance + amount) * 100) / 100);
-  d.txns.unshift({ id: rid('tx'), ts: Date.now(), amount, balanceAfter: d.settings.balance, label, kind });
-  if (d.txns.length > 200) d.txns = d.txns.slice(0, 200);
+// ---- 钱包 / 流水（接入统一世界总钱包） ----
+export function getBalance(): number { return getWorldBalance(); }
+export function getTxns(): TbTxn[] {
+  return getWorldTxns(200).map(t => ({
+    id: t.id, ts: t.ts, amount: t.amount, balanceAfter: t.balanceAfter, label: t.label,
+    kind: (t.kind === 'recharge' || t.kind === 'spend' || t.kind === 'refund') ? t.kind : (t.amount >= 0 ? 'recharge' : 'spend'),
+  }));
 }
-export function recharge(amount: number): void { const d = read(); pushTxn(d, Math.abs(amount), '充值', 'recharge'); write(d); }
+function pushTxn(d: TbData, amount: number, label: string, kind: TbTxn['kind']): boolean {
+  const amt = roundMoney2(amount);
+  const res = adjustWorldBalance(amt, { app: 'taobao', label, kind, allowOverdraft: amt >= 0 });
+  d.settings.balance = res.balance;
+  if (!res.ok) return false;
+  d.txns.unshift({ id: res.txn?.id || rid('tx'), ts: Date.now(), amount: amt, balanceAfter: res.balance, label, kind });
+  if (d.txns.length > 200) d.txns = d.txns.slice(0, 200);
+  return true;
+}
+export function recharge(amount: number): void {
+  if (!Number.isFinite(amount) || amount <= 0) return;
+  const d = read();
+  if (pushTxn(d, Math.abs(amount), '充值', 'recharge')) write(d);
+}
 
 // ---- 订单 ----
 export function getOrders(): TbOrder[] { return read().orders.slice().sort((a, b) => b.createdAt - a.createdAt); }
 export function getOrder(id: string): TbOrder | undefined { return read().orders.find(o => o.id === id); }
 // 结算购物车（指定项或全部）。返回订单或 null（余额不足）。
-export function checkout(items: TbCartItem[]): { ok: boolean; order?: TbOrder; reason?: string } {
+export function checkout(items: TbCartItem[], opts?: { giftTo?: string }): { ok: boolean; order?: TbOrder; reason?: string } {
   const d = read();
-  const total = items.reduce((n, i) => n + i.price * i.qty, 0);
-  if (total > d.settings.balance) return { ok: false, reason: '余额不足' };
+  const total = roundMoney2(items.reduce((n, i) => n + Math.max(0, Number(i.price) || 0) * Math.max(0, Number(i.qty) || 0), 0));
+  if (total > getWorldBalance()) return { ok: false, reason: '世界总钱包余额不足，请先充值' };
+  const giftTo = opts?.giftTo?.trim() || undefined;
+  const paidOk = pushTxn(d, -total, `${giftTo ? `送礼(${giftTo}) ` : '下单 '}${items.map(i => i.title).join('、').slice(0, 20)}`, 'spend');
+  if (!paidOk) return { ok: false, reason: '世界总钱包余额不足，请先充值' };
   const a = d.settings.address;
+  const baseAddr = a.name ? `${a.name} ${a.phone} ${a.region}${a.detail}` : '默认地址';
   const order: TbOrder = {
     id: rid('to'),
     items: items.map(i => ({ productId: i.productId, title: i.title, price: i.price, sku: i.sku, qty: i.qty, mainImgDesc: i.mainImgDesc })),
-    total, status: 'pending',
-    addrSnapshot: a.name ? `${a.name} ${a.phone} ${a.region}${a.detail}` : '默认地址',
-    logistics: [{ ts: Date.now(), text: '订单已提交，等待商家发货' }],
+    total, paidTotal: total, refunded: false, status: 'pending',
+    addrSnapshot: giftTo ? `赠礼给【${giftTo}】 · ${baseAddr}` : baseAddr,
+    giftTo,
+    logistics: [{ ts: Date.now(), text: giftTo ? `赠礼订单已提交（收礼人：${giftTo}），等待商家发货` : '订单已提交，等待商家发货' }],
     createdAt: Date.now(),
   };
   d.orders.unshift(order);
-  pushTxn(d, -total, `下单 ${items.map(i => i.title).join('、').slice(0, 20)}`, 'spend');
   // 从购物车移除已购项
   for (const it of items) d.cart = d.cart.filter(c => !(c.productId === it.productId && c.sku === it.sku));
   write(d);
@@ -405,25 +437,29 @@ export function addLogistics(id: string, text: string): void {
   const d = read(); const o = d.orders.find(x => x.id === id); if (o) { o.logistics.unshift({ ts: Date.now(), text }); write(d); }
 }
 export function refundOrder(id: string): void {
-  const d = read(); const o = d.orders.find(x => x.id === id); if (!o || o.status === 'refunding' || o.status === 'closed') return;
+  const d = read(); const o = d.orders.find(x => x.id === id); if (!o || o.refunded || o.status === 'refunding' || o.status === 'closed') return;
   o.status = 'refunding'; o.logistics.unshift({ ts: Date.now(), text: '退款申请已提交，等待商家处理' }); write(d);
 }
 export function confirmRefund(id: string): void {
-  const d = read(); const o = d.orders.find(x => x.id === id); if (!o) return;
-  o.status = 'closed'; pushTxn(d, o.total, `退款 ${o.items.map(i => i.title).join('、').slice(0, 20)}`, 'refund');
+  const d = read(); const o = d.orders.find(x => x.id === id); if (!o || o.status !== 'refunding' || o.refunded) return;
+  const refundAmt = Math.max(0, roundMoney2(typeof o.paidTotal === 'number' && Number.isFinite(o.paidTotal) ? Math.min(o.total, o.paidTotal) : o.total));
+  o.status = 'closed';
+  o.refunded = true;
+  if (refundAmt > 0) pushTxn(d, refundAmt, `退款 ${o.items.map(i => i.title).join('、').slice(0, 20)}`, 'refund');
   o.logistics.unshift({ ts: Date.now(), text: '退款成功，金额已退回余额' }); write(d);
 }
 export function markReviewed(id: string): void { const d = read(); const o = d.orders.find(x => x.id === id); if (o) { o.reviewed = true; write(d); } }
 
 // ---- 订单编辑 ----
 // 重算订单实付（按当前明细）。退款/已关闭订单不动钱包，仅修正展示金额。
-function recalcOrderTotal(o: TbOrder): void { o.total = o.items.reduce((n, i) => n + i.price * i.qty, 0); }
+function recalcOrderTotal(o: TbOrder): void { o.total = roundMoney2(o.items.reduce((n, i) => n + i.price * i.qty, 0)); }
 // 改某明细数量（<=0 视为删除该明细）。仅在「待发货」可改，避免与已发货物流矛盾。
 export function editOrderItemQty(id: string, productId: string, sku: string, qty: number): void {
-  const d = read(); const o = d.orders.find(x => x.id === id); if (!o) return;
+  const d = read(); const o = d.orders.find(x => x.id === id); if (!o || o.refunded || o.status === 'refunding' || o.status === 'closed') return;
+  if (typeof o.paidTotal !== 'number' || !Number.isFinite(o.paidTotal)) o.paidTotal = o.total;
   const it = o.items.find(i => i.productId === productId && i.sku === sku); if (!it) return;
   if (qty <= 0) o.items = o.items.filter(i => !(i.productId === productId && i.sku === sku));
-  else it.qty = qty;
+  else it.qty = Math.trunc(qty);
   recalcOrderTotal(o); write(d);
 }
 export function removeOrderItem(id: string, productId: string, sku: string): void { editOrderItemQty(id, productId, sku, 0); }
@@ -451,11 +487,25 @@ export function getLiveRoom(id: string): TbLiveRoom | undefined { return read().
 export function addLiveRooms(list: Partial<TbLiveRoom>[]): TbLiveRoom[] {
   const d = read(); const added: TbLiveRoom[] = [];
   for (const l of list) {
-    const room: TbLiveRoom = { id: l.id || rid('tl'), title: l.title || '直播间', hostName: l.hostName || '主播', hostRef: l.hostRef, coverDesc: l.coverDesc, viewers: l.viewers || '0', productIds: l.productIds || [], running: l.running };
+    const room: TbLiveRoom = {
+      id: l.id || rid('tl'), title: l.title || '直播间', hostName: l.hostName || '主播',
+      hostRef: l.hostRef, coverDesc: l.coverDesc, viewers: l.viewers || '0',
+      productIds: l.productIds || [], running: l.running,
+      pitches: Array.isArray(l.pitches) ? l.pitches : [],
+    };
     d.live.unshift(room); added.push(room);
   }
   if (d.live.length > 40) d.live = d.live.slice(0, 40);
   write(d); return added;
+}
+export function addLiveFeedMsg(roomId: string, msg: { who: 'host' | 'danmu' | 'me'; name: string; text: string }): void {
+  const d = read();
+  const r = d.live.find(x => x.id === roomId);
+  if (!r) return;
+  if (!Array.isArray(r.pitches)) r.pitches = [];
+  r.pitches.push({ ...msg, ts: Date.now() });
+  if (r.pitches.length > 40) r.pitches = r.pitches.slice(-40);
+  write(d);
 }
 
 // 各分区新建分类时的「通用默认提示词」母版——让玩家只绑设定资料就能直接用，

@@ -1,20 +1,15 @@
 // AI 总结 schema + 解析容错 + 归一化
-// 统一返回形状：{ results: [{ task_id, items: [...] }] }
-// 解析：generate 传 json_schema 时返回值是 string|object，去 ```json fence → JSON.parse → 失败用 jsonrepair 兜底。
-// 归一化：按桶 kind 清洗字段（数字字段、衣物枚举、tags、links 过滤防幻觉），不依赖 AI 返回 kind 字段。
+// 统一直出纯业务 JSON：{ results: [{ task_id, items: [...] }] }
 import { jsonrepair } from 'jsonrepair';
+import { z } from 'zod';
 import type { AiSummaryPromptKind } from './config';
 
-// ==================== json_schema 定义（按 kind）====================
-// generate 的 json_schema 字段接受 JSON Schema 对象（@types/function/generate.d.ts:310）。
-// 去掉 tags/links/confidence —— AI 只返回 name + desc（+储藏间结构化字段），标签与关联由玩家手填。
-
-// location/event 卡片结构（仅核心 name+desc，不生成 tags/links/confidence）
+// ==================== json_schema 定义（对齐 OpenAI Strict 与 Gemini）====================
 const locEventItemSchema = {
   type: 'object',
   properties: {
-    name: { type: 'string', description: '名称' },
-    desc: { type: 'string', description: '一句话简介' },
+    name: { type: 'string', description: '对象名称' },
+    desc: { type: 'string', description: '简洁事实简介' },
   },
   required: ['name', 'desc'],
   additionalProperties: false,
@@ -24,49 +19,52 @@ const itemSchema = {
   type: 'object',
   properties: {
     name: { type: 'string' },
-    数量: { type: 'integer', description: '默认1' },
-    简介: { type: 'string' },
-    效果: { type: 'string' },
-    评价: { type: 'string' },
+    数量: { type: 'integer', description: '数量，未提及填 1' },
+    简介: { type: 'string', description: '外观、来历或用途，无则留空字符串' },
+    效果: { type: 'string', description: '明确效果或限制，无则留空字符串' },
+    评价: { type: 'string', description: '简短点评，无则留空字符串' },
   },
-  required: ['name'],
+  required: ['name', '数量', '简介', '效果', '评价'],
   additionalProperties: false,
 };
+
 const skillSchema = {
   type: 'object',
   properties: {
     name: { type: 'string' },
-    等级: { type: 'integer', description: '默认1' },
-    简介: { type: 'string' },
-    效果: { type: 'string' },
-    评价: { type: 'string' },
+    等级: { type: 'integer', description: '等级，未提及填 1' },
+    简介: { type: 'string', description: '来源或机制说明，无则留空字符串' },
+    效果: { type: 'string', description: '效果、消耗或限制条件，无则留空字符串' },
+    评价: { type: 'string', description: '简短点评，无则留空字符串' },
   },
-  required: ['name'],
+  required: ['name', '等级', '简介', '效果', '评价'],
   additionalProperties: false,
 };
+
 const statusSchema = {
   type: 'object',
   properties: {
     name: { type: 'string' },
-    效果: { type: 'string' },
-    来源: { type: 'string' },
-    持续时间: { type: 'string' },
+    效果: { type: 'string', description: '对当事人的实际影响，无则留空字符串' },
+    来源: { type: 'string', description: '触发原因或施放来源，无则留空字符串' },
+    持续时间: { type: 'string', description: '持续时长或解除条件，无则留空字符串' },
   },
-  required: ['name'],
+  required: ['name', '效果', '来源', '持续时间'],
   additionalProperties: false,
 };
+
 const clothingSchema = {
   type: 'object',
   properties: {
     name: { type: 'string' },
-    穿着部位: { type: 'string' },
+    穿着部位: { type: 'string', description: '上身/下身/全身/外套/内衣/足部/头饰/配饰' },
     穿着情况: { type: 'string', enum: ['穿着', '脱下'] },
     破损状态: { type: 'string', enum: ['完好无缺', '轻微破损', '中度破损', '严重破坏'] },
-    外观详情: { type: 'string' },
-    衣物状态: { type: 'string' },
-    评价: { type: 'string' },
+    外观详情: { type: 'string', description: '材质、颜色与剪裁特征，无则留空字符串' },
+    衣物状态: { type: 'string', description: '沾染、潮湿、褶皱等即时状态，无则留空字符串' },
+    评价: { type: 'string', description: '简短印象，无则留空字符串' },
   },
-  required: ['name'],
+  required: ['name', '穿着部位', '穿着情况', '破损状态', '外观详情', '衣物状态', '评价'],
   additionalProperties: false,
 };
 
@@ -79,7 +77,7 @@ const ITEM_SCHEMA_BY_KIND: Record<AiSummaryPromptKind, object> = {
   'stash-clothing': clothingSchema,
 };
 
-// 统一外层 schema：{ results: [{ task_id, items: [...] }] }
+/** 统一输出 schema（纯业务净荷）：{ results: [{ task_id, items: [...] }] } */
 export function buildJsonSchema(kind: AiSummaryPromptKind): object {
   return {
     type: 'object',
@@ -102,102 +100,66 @@ export function buildJsonSchema(kind: AiSummaryPromptKind): object {
   };
 }
 
-// ==================== 解析容错 ====================
+export const SUMMARY_EXTRACT_ACTION_ID = 'summary.extract';
 
-export type ParsedAiResult = { results: { task_id: string; items: any[] }[] };
-
-function stripFence(s: string): string {
-  let t = s.trim();
-  // 去 ```json ... ``` 代码块围栏
-  const m = t.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  if (m) t = m[1].trim();
-  return t;
+/** 兼容导出名：现在直接返回纯业务 JSON Schema（不再要求模型手写 version/kind/meta 外壳）。 */
+export function buildSummaryEnvelopeSchema(kind: AiSummaryPromptKind): object {
+  return buildJsonSchema(kind);
 }
 
-// 尝试把一段文本解析为 JSON：先 JSON.parse，失败用 jsonrepair 兜底。均失败返回 undefined。
-function tryParseJson(text: string): any | undefined {
-  try { return JSON.parse(text); } catch { /* fall through */ }
-  try { return JSON.parse(jsonrepair(text)); } catch { /* fall through */ }
-  return undefined;
-}
+const optText = z.preprocess(v => (v == null ? '' : typeof v === 'string' ? v : String(v)), z.string()).optional();
+const optInt = z.preprocess(v => {
+  if (v == null || v === '') return undefined;
+  if (typeof v === 'number' && Number.isFinite(v)) return Math.trunc(v);
+  if (typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v.trim())) return Math.trunc(Number(v.trim()));
+  return v;
+}, z.number().int()).optional();
 
-// 从混合文本中提取所有「括号平衡」的候选块（{...} / [...]）。
-// AI 常把 JSON 夹在解释文字中间（前有寒暄、后有总结），整体解析必败。
-// 扫描时只认 " 字符串边界（合法 JSON 字符串用双引号），单引号/反引号不当作字符串，
-// 避免散文里的撇号误判；单引号字符串交给 jsonrepair 修。
-function extractBalancedBlocks(text: string): string[] {
-  const blocks: string[] = [];
-  let i = 0;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch !== '{' && ch !== '[') { i++; continue; }
-    let depth = 0, inStr = false, esc = false, end = -1;
-    for (let j = i; j < text.length; j++) {
-      const c = text[j];
-      if (inStr) {
-        if (esc) esc = false;
-        else if (c === '\\') esc = true;
-        else if (c === '"') inStr = false;
-      } else if (c === '"') {
-        inStr = true;
-      } else if (c === '{' || c === '[') {
-        depth++;
-      } else if (c === '}' || c === ']') {
-        depth--;
-        if (depth === 0) { end = j; break; }
-        if (depth < 0) break; // 括号不匹配，放弃此起点
-      }
-    }
-    if (end >= 0) { blocks.push(text.slice(i, end + 1)); i = end + 1; }
-    else i++;
+const summaryItemValidators = {
+  location: z.object({ name: z.string().trim().min(1), desc: optText.transform(v => v ?? '') }).strict(),
+  event: z.object({ name: z.string().trim().min(1), desc: optText.transform(v => v ?? '') }).strict(),
+  'stash-item': z.object({ name: z.string().trim().min(1), 数量: optInt, 简介: optText, 效果: optText, 评价: optText }).strict(),
+  'stash-skill': z.object({ name: z.string().trim().min(1), 等级: optInt, 简介: optText, 效果: optText, 评价: optText }).strict(),
+  'stash-status': z.object({ name: z.string().trim().min(1), 效果: optText, 来源: optText, 持续时间: optText }).strict(),
+  'stash-clothing': z.object({
+    name: z.string().trim().min(1),
+    穿着部位: optText,
+    穿着情况: z.enum(['穿着', '脱下']).optional(),
+    破损状态: z.enum(['完好无缺', '轻微破损', '中度破损', '严重破坏']).optional(),
+    外观详情: optText,
+    衣物状态: optText,
+    评价: optText,
+  }).strict(),
+};
+
+/** 数据校验：拒绝未知字段、漏任务、重复任务与串任务；容忍 null 文本与纯数字字符串并规范化。 */
+export function validateSummaryData(kind: AiSummaryPromptKind, value: unknown, expectedTaskIds: string[]): ParsedAiResult {
+  const schema = z.object({
+    results: z.array(z.object({
+      task_id: z.string(),
+      items: z.array(summaryItemValidators[kind]),
+    }).strict()),
+  }).strict();
+  const checked = schema.safeParse(value);
+  if (!checked.success) throw new Error(`提取结果字段不符合 ${kind} schema：${z.prettifyError(checked.error)}`);
+  const expected = new Set(expectedTaskIds);
+  const seen = new Set<string>();
+  for (const result of checked.data.results) {
+    if (!expected.has(result.task_id)) throw new Error(`提取结果包含未知 task_id：${result.task_id}`);
+    if (seen.has(result.task_id)) throw new Error(`提取结果重复 task_id：${result.task_id}`);
+    seen.add(result.task_id);
   }
-  return blocks;
+  const missing = expectedTaskIds.filter(id => !seen.has(id));
+  if (missing.length) throw new Error(`提取结果缺少任务：${missing.join('、')}；无条目也须返回对应空 items`);
+  return checked.data;
 }
 
-// 判断解析结果是否含可用数据（results/items/单对象兜底）
-function hasUsableShape(obj: any): boolean {
-  if (Array.isArray(obj)) return obj.length > 0;
-  if (obj && typeof obj === 'object') {
-    if (Array.isArray(obj.results) && obj.results.length) return true;
-    if (Array.isArray(obj.items) && obj.items.length) return true;
-    if (obj.name) return true;
-  }
-  return false;
-}
-
-// 解析 generate 返回值（string | object）。失败 throw Error（含中文提示）。
-export function parseAiResult(raw: unknown): ParsedAiResult {
-  let obj: any;
-  if (raw && typeof raw === 'object') {
-    obj = raw;
-  } else if (typeof raw === 'string') {
-    const text = stripFence(raw);
-    obj = tryParseJson(text);
-    // 整体解析失败或为空时，从混合文本里提取所有平衡块逐个尝试（JSON 可能夹在文字中间）
-    if (obj === undefined || !hasUsableShape(obj)) {
-      const blocks = extractBalancedBlocks(text);
-      for (const blk of blocks) {
-        const candidate = tryParseJson(blk);
-        if (candidate !== undefined && hasUsableShape(candidate)) { obj = candidate; break; }
-      }
-    }
-    if (obj === undefined) throw new Error('AI 返回无法解析为 JSON（已尝试从文字中提取代码块，jsonrepair 也未能修复）');
-  } else {
-    throw new Error('AI 返回为空');
-  }
-  // 兼容三种形状：{results:[...]} / [{task_id,items}] / {items:[...]}
-  let results: any[] = [];
-  if (Array.isArray(obj)) results = obj;
-  else if (Array.isArray(obj?.results)) results = obj.results;
-  else if (Array.isArray(obj?.items)) results = [{ task_id: '', items: obj.items }];
-  else if (obj?.name) results = [{ task_id: '', items: [obj] }]; // 单对象兜底
-  else throw new Error('AI 返回结构不含 results/items');
-  return { results };
+export function repairSummaryJson(raw: string): string {
+  return jsonrepair(raw);
 }
 
 // ==================== 归一化 ====================
-// 按桶 kind 清洗。返回 { items } — items 是该桶所有任务的 items 合并。
-// AI 不再生成 tags/links/confidence，归一化不再收集这些（标签/关联由玩家手填）。
+export type ParsedAiResult = { results: { task_id: string; items: any[] }[] };
 
 const CLOTHING_WEAR = ['穿着', '脱下'];
 const CLOTHING_DAMAGE = ['完好无缺', '轻微破损', '中度破损', '严重破坏'];
@@ -205,31 +167,12 @@ const CLOTHING_DAMAGE = ['完好无缺', '轻微破损', '中度破损', '严重
 export type NormalizedItem = {
   name: string;
   desc?: string;
-  fields?: Record<string, string | number>;  // 储藏间4类的结构化字段
+  fields?: Record<string, string | number>;
 };
 
 export type NormalizeOutput = {
   items: NormalizedItem[];
 };
-
-function toStrArr(v: any): string[] {
-  if (Array.isArray(v)) return v.map(x => String(x).trim()).filter(Boolean);
-  if (typeof v === 'string') return v.split(/[,，、]/).map(s => s.trim()).filter(Boolean);
-  return [];
-}
-// 供 doInject 把玩家手填的 links 归一化为 {locations,events,dlcs}（保留字段过滤能力，AI 路径不再用）。
-export type LinksShape = { locations?: string[]; events?: string[]; dlcs?: string[] };
-export function filterLinksShape(v: any): LinksShape | undefined {
-  if (!v || typeof v !== 'object') return undefined;
-  const out: LinksShape = {};
-  const locs = toStrArr(v.locations);
-  const evs = toStrArr(v.events);
-  const dlcs = toStrArr(v.dlcs);
-  if (locs.length) out.locations = locs;
-  if (evs.length) out.events = evs;
-  if (dlcs.length) out.dlcs = dlcs;
-  return Object.keys(out).length ? out : undefined;
-}
 
 export function normalizeItems(kind: AiSummaryPromptKind, rawItems: any[]): NormalizeOutput {
   const items: NormalizedItem[] = [];
@@ -238,8 +181,7 @@ export function normalizeItems(kind: AiSummaryPromptKind, rawItems: any[]): Norm
     const name = String(it.name ?? '').trim();
     if (!name) continue;
     if (kind === 'location' || kind === 'event') {
-      const item: NormalizedItem = { name, desc: String(it.desc ?? '').trim() };
-      items.push(item);
+      items.push({ name, desc: String(it.desc ?? '').trim() });
     } else if (kind === 'stash-item') {
       items.push({ name, fields: { 数量: num(it.数量, 1), 简介: str(it.简介), 效果: str(it.效果), 评价: str(it.评价) } });
     } else if (kind === 'stash-skill') {
@@ -249,7 +191,17 @@ export function normalizeItems(kind: AiSummaryPromptKind, rawItems: any[]): Norm
     } else if (kind === 'stash-clothing') {
       const wear = CLOTHING_WEAR.includes(it.穿着情况) ? it.穿着情况 : '穿着';
       const dmg = CLOTHING_DAMAGE.includes(it.破损状态) ? it.破损状态 : '完好无缺';
-      items.push({ name, fields: { 穿着部位: str(it.穿着部位), 穿着情况: wear, 破损状态: dmg, 外观详情: str(it.外观详情), 衣物状态: str(it.衣物状态), 评价: str(it.评价) } });
+      items.push({
+        name,
+        fields: {
+          穿着部位: str(it.穿着部位),
+          穿着情况: wear,
+          破损状态: dmg,
+          外观详情: str(it.外观详情),
+          衣物状态: str(it.衣物状态),
+          评价: str(it.评价),
+        },
+      });
     }
   }
   return { items };

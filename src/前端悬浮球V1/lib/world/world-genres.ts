@@ -1,125 +1,131 @@
 // 世界线题材通用化（world-genres.ts）
-// 12 通用题材，适配不同角色卡。切题材＝「一键换装」：世界态维度的命名/氛围/榜单类别套用该题材预设，
-//   别的卡开箱即用。本卡默认「仙侠+校园混合」（本表 key='xianxia_campus'）。
-// 纯数据。各字段是「命名/称谓的换装」，不写死具体角色/地名（那些仍读绑定世界书）。
+// 13 档通用题材，默认 'auto' 跟随当前世界观包与绑定设定；切题材＝「一键换装」，只提供称谓与题材风味参考，
+// 不写死具体角色/地名（具体专名一律以绑定世界书为准）。
 export type WorldGenre = {
   key: string;
   name: string;        // 题材名
   emoji: string;
   blurb: string;       // 一句话定位（选择器展示）
-  // 换装词表：世界态各维度在该题材下的称谓（注入推演 system，让 AI 用对味的词）
-  orgLabel: string;    // 「势力/组织」这一层叫什么（仙宫→宗门/避难所/贵族院…）
-  orgExamples: string; // 该题材下组织的典型形态（提示 AI，不写死本卡专名）
-  venueLabel: string;  // 「场所/据点」叫什么（宫殿/教室/据点/庄园…）
-  rankLabel: string;   // 「榜单/评价体系」叫什么（万花镜打榜/战力榜/门第…）
-  festivalFlavor: string; // 节庆/时令的风味（校园祭/秘境开启/宫廷宴…）
-  toneHint: string;    // 该题材推演基调补充（拼进 system）
+  orgLabel: string;    // 「势力/组织」这一层叫什么
+  orgExamples: string; // 该题材下组织的典型形态
+  venueLabel: string;  // 「场所/据点」叫什么
+  rankLabel: string;   // 「榜单/评价体系」叫什么
+  festivalFlavor: string; // 节庆/时令的风味
+  toneHint: string;    // 该题材推演基调补充
 };
 
 export const WORLD_GENRES: WorldGenre[] = [
   {
-    key: 'xianxia_campus', name: '仙侠×校园（本卡默认）', emoji: '🌸',
-    blurb: '现代仙宫 + 日式校园，明亮甜蜜女儿国日常',
+    key: 'auto', name: '随世界观包与设定（默认）', emoji: '🧭',
+    blurb: '不额外套题材外壳，直接跟随当前世界观包与绑定世界书',
+    orgLabel: '各方势力 / 组织', orgExamples: '当前设定中的公会、机构、家族、社团或派系',
+    venueLabel: '常驻场所 / 据点', rankLabel: '声望 / 热度 / 公开评议',
+    festivalFlavor: '按设定时令、节庆与周期性公共活动走',
+    toneHint: '完全遵循当前世界观包与绑定世界书的固有规则、术语与基调，不强加外部题材套路。',
+  },
+  {
+    key: 'xianxia_campus', name: '仙侠×校园（霜月风味）', emoji: '🌸',
+    blurb: '现代仙宫 + 日式校园，明亮甜蜜喜剧日常',
     orgLabel: '宫殿 / 社团', orgExamples: '掌管不同事务的仙宫、学院里的委员会与社团',
     venueLabel: '宫殿 / 教室 / 灵地', rankLabel: '万花镜打榜（形体之美 / 心灵之美 / 总选举）',
     festivalFlavor: '校园祭 / 体育祭 / 总选举 / 节气灵宴 / 修学旅行',
-    toneHint: '现代仙侠×日式校园恋爱喜剧，修仙服务于生活情趣与笑点，全员年轻女孩，明亮无阴暗。',
+    toneHint: '现代仙侠×日式校园恋爱喜剧，修仙服务于生活情趣与笑点，明亮轻快。',
   },
   {
     key: 'xianxia', name: '仙侠修真', emoji: '⚔️',
-    blurb: '洞天福地、宗门传承、御剑飞行的修真世界',
-    orgLabel: '宗门 / 仙府', orgExamples: '各大修真宗门、散修联盟、灵植/炼器/丹道世家',
-    venueLabel: '洞府 / 灵峰 / 秘境', rankLabel: '天骄榜 / 宗门贡献 / 丹会名次',
+    blurb: '洞天福地、宗门传承、灵脉资源与道途争锋',
+    orgLabel: '宗门 / 仙府', orgExamples: '各大修真宗门、散修联盟、丹器世家、坊市商会',
+    venueLabel: '洞府 / 灵峰 / 坊市 / 秘境', rankLabel: '天骄榜 / 宗门贡献 / 丹会名次',
     festivalFlavor: '宗门大比 / 秘境开启 / 灵物拍卖会 / 论道大会',
-    toneHint: '修真日常与人情，可甜可燃但守明亮基调，不写血腥灭门。',
+    toneHint: '仙途机缘与宗门人情并重，资源争夺、闭关破境与师承因果并行。',
   },
   {
     key: 'modern', name: '现代都市', emoji: '🏙️',
-    blurb: '写字楼、咖啡馆、社交网络的当代都市生活',
+    blurb: '写字楼、街巷小店、社交网络的当代都市生活',
     orgLabel: '公司 / 圈子', orgExamples: '公司部门、行业圈子、兴趣社群、朋友圈',
-    venueLabel: '写字楼 / 街区 / 店铺', rankLabel: '热搜 / 业绩榜 / 人气博主',
-    festivalFlavor: '节假日 / 行业峰会 / 演唱会 / 打折季',
-    toneHint: '当代都市生活流，职场与情感交织，轻松不狗血。',
+    venueLabel: '写字楼 / 街区 / 店铺', rankLabel: '热搜 / 业绩榜 / 口碑评分',
+    festivalFlavor: '节假日 / 行业峰会 / 演出展演 / 促销季',
+    toneHint: '当代都市生活流，职场、生计、人际与社交舆论交织，自然写实。',
   },
   {
     key: 'jp_campus', name: '日式校园', emoji: '🎒',
     blurb: '樱花、社团、文化祭的青春校园',
     orgLabel: '班级 / 社团', orgExamples: '各年级班级、体育社与文化社、学生会',
-    venueLabel: '教室 / 部室 / 天台', rankLabel: '社团人气 / 校内偶像 / 成绩排名',
+    venueLabel: '教室 / 部室 / 天台 / 商店街', rankLabel: '社团人气 / 校内话题 / 考试排名',
     festivalFlavor: '入学式 / 文化祭 / 体育祭 / 修学旅行 / 毕业式',
-    toneHint: '青春校园群像，社团活动与朦胧心动，明亮治愈。',
+    toneHint: '青春校园群像，社团活动、考试压力与微妙人际交织。',
   },
   {
-    key: 'west_fantasy', name: '西幻魔法', emoji: '🧙',
-    blurb: '魔法学院、公会、龙与冒险者的西方奇幻',
-    orgLabel: '公会 / 学派', orgExamples: '冒险者公会、魔法学派、骑士团、商会',
-    venueLabel: '学院 / 酒馆 / 迷宫', rankLabel: '冒险者等级 / 魔法评级 / 悬赏榜',
-    festivalFlavor: '收获祭 / 魔法竞技会 / 迷宫开放日 / 建国庆典',
-    toneHint: '剑与魔法的奇幻日常，冒险与伙伴羁绊，热闹明快。',
+    key: 'west_fantasy', name: '西幻冒险', emoji: '🧙',
+    blurb: '冒险者公会、魔法学院、城镇与迷宫的奇幻世界',
+    orgLabel: '公会 / 学派 / 领地', orgExamples: '冒险者公会、魔法学派、骑士团、商会、教会',
+    venueLabel: '城镇 / 酒馆 / 公会大厅 / 迷宫', rankLabel: '冒险者等级 / 悬赏榜 / 声望',
+    festivalFlavor: '收获祭 / 竞技会 / 讨伐季 / 集市庆典',
+    toneHint: '剑与魔法的冒险日常与城镇运转：委托、债务、装备维护、流言与同伴摩擦并存。',
   },
   {
     key: 'apocalypse', name: '末世废土', emoji: '☢️',
-    blurb: '避难所、物资、变异威胁下的求生',
-    orgLabel: '避难所 / 势力', orgExamples: '幸存者营地、拾荒团、避难所派系',
-    venueLabel: '避难所 / 废墟 / 据点', rankLabel: '贡献值 / 战力评级 / 悬赏',
-    festivalFlavor: '物资集市 / 幸存者纪念日 / 据点联防',
-    toneHint: '废土求生的坚韧与温情，苦中有乐，守住希望与羁绊，不渲染绝望。',
+    blurb: '避难所、稀缺物资、外部威胁下的求生秩序',
+    orgLabel: '避难所 / 武装派系', orgExamples: '幸存者营地、拾荒队、商队、避难所执政层',
+    venueLabel: '避难所 / 废墟 / 哨站 / 黑市', rankLabel: '配给等级 / 贡献值 / 通缉与悬赏',
+    festivalFlavor: '补给日 / 易物集市 / 联防换班 / 纪念日',
+    toneHint: '稀缺与风险驱动一切：物资调度、猜忌合作、防线损耗与微弱人情并存，允许真实损失与艰难取舍。',
   },
   {
     key: 'palace', name: '宫廷权谋', emoji: '👑',
-    blurb: '深宫、朝堂、位分与恩宠的权谋',
-    orgLabel: '宫苑 / 派系', orgExamples: '各宫娘娘、朝堂党派、世家门阀',
-    venueLabel: '宫苑 / 朝堂 / 御花园', rankLabel: '位分 / 恩宠 / 门第声望',
-    festivalFlavor: '选秀 / 千秋节 / 宫宴 / 祭天大典',
-    toneHint: '宫廷日常与机锋，暗涌但不血腥，可甜可智斗，明亮收束。',
+    blurb: '深宫、朝堂、位分、门阀与暗流博弈',
+    orgLabel: '宫苑 / 党派 / 门阀', orgExamples: '各宫势力、朝堂党派、外戚世家、内廷司局',
+    venueLabel: '宫苑 / 朝堂 / 暖阁 / 园林', rankLabel: '位分 / 恩宠 / 门第声望 / 朝议风向',
+    festivalFlavor: '选秀 / 千秋节 / 宫宴 / 祭典 / 秋狝',
+    toneHint: '机锋暗藏、礼法森严：人情往来背后皆有筹码、失势风险与信息差，步步为营。',
   },
   {
     key: 'wuxia', name: '武侠江湖', emoji: '🗡️',
-    blurb: '门派、镖局、恩怨情仇的武林',
-    orgLabel: '门派 / 帮会', orgExamples: '名门大派、镖局、丐帮、山寨',
-    venueLabel: '客栈 / 山门 / 江湖', rankLabel: '兵器谱 / 侠名榜 / 悬赏',
-    festivalFlavor: '武林大会 / 华山论剑 / 镖会 / 庙会',
-    toneHint: '快意江湖与儿女情长，重情重义，热血明快不惨烈。',
+    blurb: '门派、镖局、恩怨、义气与江湖规矩',
+    orgLabel: '门派 / 帮会 / 镖局', orgExamples: '名门大派、镖局、帮派、山庄、官府捕快',
+    venueLabel: '客栈 / 山门 / 渡口 / 茶肆', rankLabel: '兵器谱 / 侠名榜 / 江湖花红',
+    festivalFlavor: '武林大会 / 论剑 / 镖会 / 庙会',
+    toneHint: '恩怨分明、快意与代价并存：人情债、门派倾轧、旧仇新怨与侠义抉择交错。',
   },
   {
     key: 'scifi', name: '星际科幻', emoji: '🚀',
-    blurb: '星舰、殖民星、AI 与星际文明',
-    orgLabel: '舰队 / 阵营', orgExamples: '星际舰队、殖民议会、企业财团、AI 集群',
-    venueLabel: '星舰 / 空间站 / 殖民星', rankLabel: '军衔 / 贡献点 / 名望榜',
-    festivalFlavor: '建国日 / 星际博览 / 舰队阅兵 / 殖民纪念',
-    toneHint: '星海探索与科技日常，未来感与人情并存，明亮乐观。',
+    blurb: '星舰、殖民星、企业财团与 AI 治理的星际时代',
+    orgLabel: '舰队 / 阵营 / 财团', orgExamples: '星际舰队、殖民议会、跨星系企业、AI 节点',
+    venueLabel: '星舰 / 空间站 / 殖民星 / 轨道港', rankLabel: '军衔 / 信用评级 / 航线控制权',
+    festivalFlavor: '跃迁窗口 / 星际博览 / 航线通航 / 建星纪念',
+    toneHint: '高技术与远距离通讯延迟下的秩序运转：资源航线、协议博弈与边疆日常交织。',
   },
   {
     key: 'cthulhu', name: '克苏鲁诡秘', emoji: '🐙',
-    blurb: '古神、禁忌知识、调查员的诡秘世界',
-    orgLabel: '结社 / 调查组', orgExamples: '神秘学结社、调查员小队、教会、学会',
-    venueLabel: '古宅 / 图书馆 / 港镇', rankLabel: '声望 / 理智档 / 知识层级',
-    festivalFlavor: '祭典夜 / 古物展 / 学会年会 / 港镇集市',
-    toneHint: '诡秘氛围与探秘好奇，悬疑气氛为主，克制惊悚、留温情微光。',
+    blurb: '禁忌知识、异常征兆、调查员与脆弱理智',
+    orgLabel: '结社 / 调查组 / 教会', orgExamples: '神秘学结社、调查小队、地方警署、古物学会',
+    venueLabel: '古宅 / 档案室 / 雾港 / 疗养院', rankLabel: '学界声望 / 秘闻层级 / 异常警戒',
+    festivalFlavor: '晦夜祭 / 古物拍卖 / 学会年会 / 潮汐异象',
+    toneHint: '理性表象下的细微违和与不可名状之压迫：线索零碎、证词矛盾、追查伴随精神与现实代价。',
   },
   {
     key: 'pastoral', name: '田园经营', emoji: '🌾',
-    blurb: '农场、小镇、四季耕作的慢生活',
-    orgLabel: '村落 / 商会', orgExamples: '小镇居民、农会、手工艺作坊、集市摊主',
-    venueLabel: '农场 / 小镇 / 集市', rankLabel: '丰收评比 / 人气小店 / 手艺榜',
-    festivalFlavor: '春耕祭 / 丰收节 / 集市大集 / 四季庆典',
-    toneHint: '田园慢生活与邻里温情，柴米油盐的小确幸，松弛治愈。',
+    blurb: '农场、小镇、手艺作坊与四季耕作',
+    orgLabel: '村落 / 商会 / 作坊', orgExamples: '小镇居民、农会、手工艺作坊、集市摊主',
+    venueLabel: '农场 / 小镇 / 集市 / 河岸', rankLabel: '丰收评比 / 口碑小店 / 手艺名声',
+    festivalFlavor: '春耕祭 / 丰收节 / 赶集日 / 四季庆典',
+    toneHint: '天时收成与邻里烟火：农时紧迫、集市行情、手艺打磨与人情互助交织。',
   },
   {
     key: 'mystery', name: '悬疑推理', emoji: '🔍',
-    blurb: '事务所、案件、线索与推理',
-    orgLabel: '事务所 / 警局', orgExamples: '侦探事务所、警局、报社、律所',
-    venueLabel: '事务所 / 案发地 / 街区', rankLabel: '破案率 / 名侦探榜 / 声望',
-    festivalFlavor: '推理大赛 / 城市庆典 / 展会 / 悬案纪念',
-    toneHint: '推理探案的机敏与好奇，悬念为钩，明快不血腥，温情收尾。',
+    blurb: '事务所、案件、证物、动机与反转',
+    orgLabel: '事务所 / 警局 / 报社', orgExamples: '侦探事务所、警署、报社、律所、地方名流圈',
+    venueLabel: '事务所 / 现场 / 街区 / 档案馆', rankLabel: '破案声望 / 报端头条 / 嫌疑视线',
+    festivalFlavor: '城市庆典 / 展演 / 悬案周年 / 拍卖夜',
+    toneHint: '物证、时间线与人的隐秘动机驱动推进：假线索、证词漏洞与局势反转环环相扣。',
   },
   {
     key: 'ancient', name: '历史古代', emoji: '🏯',
-    blurb: '市井、书院、节令的古代生活',
-    orgLabel: '书院 / 行会', orgExamples: '书院同窗、行会商帮、乡绅、官府',
-    venueLabel: '书院 / 市井 / 府邸', rankLabel: '科举名次 / 才名榜 / 行会声望',
+    blurb: '市井、书院、官府与节令的古代社会',
+    orgLabel: '书院 / 行会 / 官署', orgExamples: '书院同窗、商帮行会、乡绅宗族、地方衙门',
+    venueLabel: '书院 / 坊市 / 府邸 / 渡口', rankLabel: '科举名次 / 文名声望 / 商帮资历',
     festivalFlavor: '上元灯节 / 科举放榜 / 庙会 / 节气宴',
-    toneHint: '古代市井与人情烟火，诗酒趁年华，明亮雅致。',
+    toneHint: '古代礼俗、生计与仕途人情：岁时节令、商路赋税与文人市井百态并存。',
   },
 ];
 
@@ -129,7 +135,10 @@ export function getWorldGenre(key?: string): WorldGenre {
 // 换装块：拼进推演 system，让 AI 用该题材对味的称谓与风味（不写死具体专名，专名仍读绑定世界书）。
 export function buildGenreBlock(key?: string): string {
   const g = getWorldGenre(key);
+  if (g.key === 'auto') {
+    return `【世界线题材】${g.toneHint}`;
+  }
   return `【世界线题材·${g.name}】${g.toneHint}\n`
     + `· 组织层称「${g.orgLabel}」（如：${g.orgExamples}）；场所称「${g.venueLabel}」；评价体系用「${g.rankLabel}」；节庆时令偏「${g.festivalFlavor}」。\n`
-    + `· 以上是命名与风味的换装参考；具体的组织名/地名/人名/职能一律以绑定设定为准，勿套用别卡的专名。`;
+    + `· 以上是命名与风味的换装参考；具体的组织名/地名/人名/职能一律以绑定设定为准，勿套用其他作品专名。`;
 }

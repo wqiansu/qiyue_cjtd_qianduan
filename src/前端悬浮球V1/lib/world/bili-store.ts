@@ -45,10 +45,13 @@ export type BiliProfile = {
   bio?: string;
   level: number;
   fans: string;
+  fansNum?: number;
   following: number;
+  coins?: number;
+  lastCoinDate?: string;
 };
 export const DEFAULT_BILI_PROFILE: BiliProfile = {
-  nickname: '我', level: 1, fans: '0', following: 0,
+  nickname: '我', level: 1, fans: '0', fansNum: 0, following: 0, coins: 10,
 };
 
 type BiliData = {
@@ -59,7 +62,6 @@ type BiliData = {
 export type BiliSettings = {
   useFloors: boolean;
   floorCount: number;
-  useWorldbook: boolean;
   worldbookEntryKeys: string[];
   autoInterval: number;        // 每 N 楼自动刷一批视频，0=关
   lastFloor: number;
@@ -81,7 +83,7 @@ export type BiliSettings = {
   catPrompts: Record<string, string>;
 };
 export const DEFAULT_BILI_SETTINGS: BiliSettings = {
-  useFloors: true, floorCount: 6, useWorldbook: false, worldbookEntryKeys: [],
+  useFloors: true, floorCount: 6, worldbookEntryKeys: [],
   autoInterval: 0, lastFloor: 0, partitionPref: '', danmuOn: true, quality: '高清',
   derivativeOn: true, memoryEnabled: true, syncEnabled: false,
   ecoActivity: 60, ecoDanmu: 65, ecoSnark: 45, ecoMeme: 60, blockWords: [],
@@ -154,13 +156,33 @@ export function toggleLike(id: string): void {
   const d = read(); const v = d.videos.find(x => x.id === id); if (!v) return;
   v.liked = !v.liked; write(d);
 }
-export function toggleCoin(id: string): void {
-  const d = read(); const v = d.videos.find(x => x.id === id); if (!v) return;
-  v.coined = !v.coined; write(d);
+export function toggleCoin(id: string): { coined: boolean; coins: number; ok: boolean } {
+  const d = read(); const v = d.videos.find(x => x.id === id);
+  const pf = { ...DEFAULT_BILI_PROFILE, ...(d.profile || {}) };
+  const curCoins = typeof pf.coins === 'number' ? pf.coins : 10;
+  if (!v) return { coined: false, coins: curCoins, ok: false };
+  if (v.coined) {
+    v.coined = false;
+    pf.coins = curCoins + 1;
+  } else {
+    if (curCoins <= 0) return { coined: false, coins: 0, ok: false };
+    v.coined = true;
+    pf.coins = curCoins - 1;
+  }
+  d.profile = pf;
+  write(d);
+  return { coined: !!v.coined, coins: pf.coins, ok: true };
 }
-export function tripleAction(id: string): void {
-  const d = read(); const v = d.videos.find(x => x.id === id); if (!v) return;
-  v.liked = true; v.coined = true; v.favorited = true; write(d);
+export function tripleAction(id: string): { coins: number; ok: boolean } {
+  const d = read(); const v = d.videos.find(x => x.id === id);
+  const pf = { ...DEFAULT_BILI_PROFILE, ...(d.profile || {}) };
+  const curCoins = typeof pf.coins === 'number' ? pf.coins : 10;
+  if (!v) return { coins: curCoins, ok: false };
+  v.liked = true; v.favorited = true;
+  if (!v.coined && curCoins > 0) { v.coined = true; pf.coins = curCoins - 1; }
+  d.profile = pf;
+  write(d);
+  return { coins: pf.coins ?? curCoins, ok: true };
 }
 export function markWatched(id: string): void {
   const d = read();
@@ -321,6 +343,43 @@ export function appendComments(id: string, list: { author: string; content: stri
   const d = read(); const v = d.videos.find(x => x.id === id); if (!v) return;
   for (const c of list) v.comments.push({ id: rid('cm'), author: c.author, content: c.content, likes: c.likes || 0, ts: Date.now(), replyTo: c.replyTo });
   write(d);
+}
+export function toggleCommentLike(videoId: string, commentId: string): void {
+  const d = read(); const v = d.videos.find(x => x.id === videoId); if (!v) return;
+  const c = v.comments.find(x => x.id === commentId) as (BiliComment & { userLiked?: boolean }) | undefined;
+  if (!c) return;
+  if (c.userLiked) { c.likes = Math.max(0, (c.likes || 0) - 1); c.userLiked = false; }
+  else { c.likes = (c.likes || 0) + 1; c.userLiked = true; }
+  write(d);
+}
+export function deleteComment(videoId: string, commentId: string): void {
+  const d = read(); const v = d.videos.find(x => x.id === videoId); if (!v) return;
+  v.comments = v.comments.filter(x => x.id !== commentId);
+  write(d);
+}
+export function claimDailyCoins(): { claimed: boolean; coins: number } {
+  const d = read();
+  const pf = { ...DEFAULT_BILI_PROFILE, ...(d.profile || {}) };
+  const today = new Date().toISOString().slice(0, 10);
+  const cur = typeof pf.coins === 'number' ? pf.coins : 10;
+  if (pf.lastCoinDate === today) return { claimed: false, coins: cur };
+  pf.coins = cur + 2;
+  pf.lastCoinDate = today;
+  d.profile = pf;
+  write(d);
+  return { claimed: true, coins: pf.coins };
+}
+export function bumpMyFans(delta: number): BiliProfile {
+  const d = read();
+  const pf = { ...DEFAULT_BILI_PROFILE, ...(d.profile || {}) };
+  const base = typeof pf.fansNum === 'number' ? pf.fansNum : Math.floor(viewsToNum(pf.fans));
+  const next = Math.max(0, base + Math.max(0, Math.floor(delta)));
+  pf.fansNum = next;
+  pf.fans = next >= 10000 ? (next / 10000).toFixed(1).replace(/\.0$/, '') + '万' : String(next);
+  pf.level = next >= 50000 ? 6 : next >= 10000 ? 5 : next >= 3000 ? 4 : next >= 800 ? 3 : next >= 150 ? 2 : 1;
+  d.profile = pf;
+  write(d);
+  return pf;
 }
 
 export function getProfile(): BiliProfile {

@@ -1,4 +1,5 @@
 import { WORLD_LS_KEYS, readWorldJson, writeWorldJson } from './world-store';
+import { recordTangxinCoinExchange } from './wallet-store';
 
 // 弹幕/互动消息
 export type TangxinMsg = {
@@ -79,6 +80,7 @@ export type TangxinRoom = {
   luckyBag?: TangxinLuckyBag;     // 福袋/抽奖
   fanClub?: TangxinFanClub;       // 我在本主播的粉丝团
   vipUnlocked?: boolean;       // 私密连线房是否已解锁（累计打赏达阈值）
+  myGiftTotal?: number;        // 玩家在本直播间累计打赏金币（用于 VIP 解锁）
   ended?: boolean;             // 是否已下播（下播后转「回放」可重看）
   income?: number;             // 本场累计打赏收入（用户开播结算用）
   msgs: TangxinMsg[];
@@ -138,7 +140,6 @@ export type TangxinFriend = {
 export type TangxinSettings = {
   useFloors: boolean;          // 互动时参考最近正文
   floorCount: number;          // 读几楼
-  useWorldbook: boolean;       // 注入酒馆世界书
   worldbookEntryKeys: string[];// 条目级选择（任意书任意条目）
   videoEnabled: boolean;       // 直播画面出图（连 comfyui 才有效，可降级文字）
   coverImage: boolean;         // 封面也出图（无后端则外框占位）
@@ -148,15 +149,9 @@ export type TangxinSettings = {
   autoInterval: number;        // 每隔 N 层
   lastFloor: number;           // 上次记录楼层
   // —— 隐私（对齐微信隐私分类）——
-  stealth: boolean;            // 隐身观看（不进观众墙/不被主播扫到）
   showMyGifts: boolean;        // 是否公开我的打赏记录
   acceptFriendReqs: boolean;   // 是否接收陌生网友好友申请
   showRealRank: boolean;       // 是否显示真实贡献榜
-  // —— 主动触发（对齐微信 proactive）——
-  pushOnLive: boolean;         // 关注主播开播时推送
-  hostDmEnabled: boolean;      // 高好感主播下播后私信你（联动微信）
-  hostDmFloor: number;         // 主播主动私信频率（每 N 楼）
-  hostDmLast: number;          // 上次私信楼层
   // —— 互动风格 / 尺度（玩家自由）——
   danmuSpicy: number;          // 弹幕露骨度 1-5
   hostFlirt: number;           // 主播主动撩你频率 1-5
@@ -186,10 +181,9 @@ const DEFAULT_PROFILE: TangxinProfile = {
   totalIncome: 0, liveCount: 0, hostLevel: 1, certified: false,
 };
 const DEFAULT_SETTINGS: TangxinSettings = {
-  useFloors: false, floorCount: 6, useWorldbook: false, worldbookEntryKeys: [],
+  useFloors: false, floorCount: 6, worldbookEntryKeys: [],
   videoEnabled: true, coverImage: false, accent: 'pink', bg: '', autoEnabled: false, autoInterval: 30, lastFloor: 0,
-  stealth: false, showMyGifts: true, acceptFriendReqs: true, showRealRank: true,
-  pushOnLive: true, hostDmEnabled: true, hostDmFloor: 40, hostDmLast: 0,
+  showMyGifts: true, acceptFriendReqs: true, showRealRank: true,
   danmuSpicy: 3, hostFlirt: 3, favorDifficulty: 3, allowNtr: true,
   ecoErotic: 55, ecoCarnal: 55, ecoDaily: 45,
   customCats: [], catPrompts: {},
@@ -328,13 +322,22 @@ export function updateProfile(patch: Partial<TangxinProfile>): void {
 }
 // 金币增减（送礼扣、充值加）。返回新余额，余额不足返回 -1（不扣）。
 export function spendCoins(n: number): number {
+  if (!Number.isFinite(n) || n <= 0) return -1;
   const d = read(); const p = d.profile || { ...DEFAULT_PROFILE };
-  if (p.coins < n) return -1;
-  p.coins -= n; d.profile = p; write(d); return p.coins;
+  const cur = Number.isFinite(p.coins) ? p.coins : 0;
+  if (cur < n) return -1;
+  p.coins = Math.round((cur - n) * 100) / 100; d.profile = p; write(d); return p.coins;
 }
-export function addCoins(n: number): number {
+export function addCoins(n: number, fromCashExchange = false, chargeCoins?: number): number {
+  if (!Number.isFinite(n) || n <= 0) return getProfile().coins;
+  if (fromCashExchange && n > 0) {
+    const res = recordTangxinCoinExchange(chargeCoins ?? n);
+    if (!res.debited) return -1;
+  }
   const d = read(); const p = d.profile || { ...DEFAULT_PROFILE };
-  p.coins += n; d.profile = p; write(d); return p.coins;
+  const cur = Number.isFinite(p.coins) ? p.coins : 0;
+  p.coins = Math.round((cur + n) * 100) / 100; d.profile = p; write(d);
+  return p.coins;
 }
 
 export function getSettings(): TangxinSettings { return read().settings || { ...DEFAULT_SETTINGS }; }
@@ -483,11 +486,12 @@ export function joinFanClub(roomId: string, title?: string): TangxinFanClub | un
 // 累计打赏达阈值则解锁 VIP 私密连线房
 export function bumpRoomGiftTotal(roomId: string, coin: number, vipThreshold = 1000): boolean {
   const r = getRoom(roomId);
-  if (!r) return false;
-  const myTotal = (r.rank || []).reduce((s, e) => s + (e.coins || 0), 0);
-  const unlocked = myTotal + coin >= vipThreshold;
-  if (unlocked && !r.vipUnlocked) { updateRoom(roomId, { vipUnlocked: true }); return true; }
-  return false;
+  if (!r || !Number.isFinite(coin) || coin <= 0) return false;
+  const nextTotal = (Number.isFinite(r.myGiftTotal) ? Number(r.myGiftTotal) : 0) + coin;
+  const unlocked = nextTotal >= vipThreshold;
+  const newlyUnlocked = unlocked && !r.vipUnlocked;
+  updateRoom(roomId, { myGiftTotal: nextTotal, ...(newlyUnlocked ? { vipUnlocked: true } : {}) });
+  return newlyUnlocked;
 }
 
 // ---------- 下播 / 回放 ----------

@@ -39,19 +39,24 @@ import {
   showRecentOnly,
   showFavOnly,
   type AddKind,
-} from '../status-bar-init';
+} from '../lib/status-bar-bridge';
 import {
   type SortMode,
-  renderManagedBuckets,
   bindCollapseToggleEvents,
   setAllBucketsCollapsed,
   updateAllBucketVisuals,
-  rerenderManagedGrid,
   saveSortMode,
   getDisplayDesc,
+} from './managed-modal-helpers';
+import {
+  registerStashModalBridge,
+  renderAssetHubTabs,
+  bindAssetHubTabs,
+  renderManagedBuckets,
+  rerenderManagedGrid,
   bindManagedCardEvents,
   openDispatchByTagModal,
-} from './managed-modal';
+} from '../lib/managed-modal-bridge';
 
 // 储藏间 4 个固定 kind（主文件 openManagedEditModal 仍在用，故 export）。
 export const STASH_FIXED_KINDS: ManagedKind[] = ['stash-item', 'stash-skill', 'stash-status', 'stash-clothing'];
@@ -105,9 +110,10 @@ export function openStashModal(initialTab?: ManagedKind | 'all') {
   const idPrefix = 'th-stash';
 
   let h = `<div class="th-stash-modal">`;
+  h += renderAssetHubTabs('stash');
   h += tabRow;
   h += `<input type="file" id="${idPrefix}-import-file" accept=".json,.txt" style="display:none">`;
-  h += `<div class="th-mgsearch"><span class="th-mgsearch-ico" aria-hidden="true"><i class="fa-solid fa-magnifying-glass"></i></span><input class="th-location-search" type="search" id="${idPrefix}-search" placeholder="搜索${cfg.label}..."></div>`;
+  h += `<div class="th-mgsearch"><span class="th-mgsearch-ico" aria-hidden="true"><i class="fa-solid fa-magnifying-glass"></i></span><input class="th-location-search" type="search" id="${idPrefix}-search" placeholder="搜索${escAttr(cfg.label)}..."></div>`;
   if (isStashAllTab) {
     // "全部" tab: 按 kind 分组平铺
     h += `<div class="th-managed-grid" id="${idPrefix}-grid" data-kind="all">`;
@@ -121,7 +127,7 @@ export function openStashModal(initialTab?: ManagedKind | 'all') {
     h += renderManagedBuckets(currentStashTab, idPrefix);
     h += `</div>`;
   }
-  h += `<button class="th-location-add-btn" id="${idPrefix}-add-btn" ${isStashAllTab ? 'style="display:none"' : ''}><i class="fa-solid fa-plus"></i> 新建${cfg.label}</button>`;
+  h += `<button class="th-location-add-btn" id="${idPrefix}-add-btn" ${isStashAllTab ? 'style="display:none"' : ''}><i class="fa-solid fa-plus"></i> 新建${esc(cfg.label)}</button>`;
   h += `</div>`;
 
   openModal(`<i class="fa-solid fa-treasure-chest"></i> 储藏间 <span class="th-modal-title-actions"><button class="th-title-io-btn" id="${idPrefix}-tags-btn" title="标签管理"><i class="fa-solid fa-tags"></i></button><button class="th-title-io-btn" id="${idPrefix}-dispatch-tag-btn" title="按标签配发：选择一个标签，将该标签下的所有物品批量配发给多个目标"><i class="fa-solid fa-share"></i></button><button class="th-title-io-btn" id="${idPrefix}-runtime-import-btn" title="从角色数据导入：读取当前主角和所有 NPC 的物品/技能/状态/衣物，勾选后导入储藏间并写入 [初始·储藏间] 世界书条目"><i class="fa-solid fa-users"></i></button><button class="th-title-io-btn" id="${idPrefix}-export-btn" title="导出"><i class="fa-solid fa-download"></i></button><button class="th-title-io-btn" id="${idPrefix}-import-btn" title="导入"><i class="fa-solid fa-upload"></i></button></span>`, h);
@@ -135,6 +141,7 @@ export function openStashModal(initialTab?: ManagedKind | 'all') {
 
 function bindStashModalEvents(idPrefix: string, allTabs: ManagedKind[]) {
   try {
+    bindAssetHubTabs('stash');
     // tab 切换
     qsa('.th-stash-kind-tab').forEach(tab => {
       tab.addEventListener('click', (e) => {
@@ -237,17 +244,30 @@ function bindStashModalEvents(idPrefix: string, allTabs: ManagedKind[]) {
       this.value = '';
     });
 
-    // 按标签导出按钮（批量模式）
-    qs(`#${idPrefix}-export-tag-btn`)?.addEventListener('click', () => {
-      if (isStashAllTab) { toastr?.warning?.('请先切换到具体的物品/技能 tab'); return; }
-      openExportByTagModal(currentStashTab);
-    });
-
     // 搜索框（stash）
     const stashSearchInput = qs<HTMLInputElement>(`#${idPrefix}-search`);
     if (stashSearchInput) {
+      let stashSearchTimer: ReturnType<typeof setTimeout> | null = null;
       stashSearchInput.addEventListener('input', function(this: HTMLInputElement) {
-        rerenderManagedGrid(currentStashTab, idPrefix, this.value.trim().toLowerCase());
+        const q = this.value.trim().toLowerCase();
+        if (stashSearchTimer) clearTimeout(stashSearchTimer);
+        stashSearchTimer = setTimeout(() => {
+          stashSearchTimer = null;
+          if (isStashAllTab) {
+            const grid = qs<HTMLElement>(`#${idPrefix}-grid[data-kind="all"]`);
+            if (!grid) return;
+            grid.querySelectorAll<HTMLElement>('.th-managed-card').forEach(card => {
+              const match = !q || (card.textContent || '').toLowerCase().includes(q);
+              card.style.display = match ? '' : 'none';
+            });
+            grid.querySelectorAll<HTMLElement>('.th-stash-all-group').forEach(grp => {
+              const anyVisible = Array.from(grp.querySelectorAll<HTMLElement>('.th-managed-card')).some(c => c.style.display !== 'none');
+              grp.style.display = anyVisible ? '' : 'none';
+            });
+            return;
+          }
+          rerenderManagedGrid(currentStashTab, idPrefix, q);
+        }, 200);
       });
     }
 
@@ -381,7 +401,7 @@ function openStashAddItemForm(kind: ManagedKind) {
     <button class="th-btn-sm th-btn-add-cancel" type="button" style="margin-left:auto"><i class="fa-solid fa-xmark"></i> 取消</button>
   </div></div>`;
 
-  openModal2(`<i class="${cfg.icon}"></i> 新建${cfg.label}`, h);
+  openModal2(`<i class="${escAttr(cfg.icon)}"></i> 新建${esc(cfg.label)}`, h);
 
   setTimeout(() => {
     const root = qs('.th-modal-body-2'); if (!root) return;
@@ -547,6 +567,8 @@ function renderAllStashCards(allTabs: ManagedKind[]): string {
     }
     html += `</div>`;
   }
-  if (!html) html = '<div class="th-empty th-empty-guide" style="padding:40px 20px;text-align:center"><i class="fa-solid fa-box-open" style="font-size:32px;color:var(--tx3);display:block;margin-bottom:12px"></i><br>储藏间空空如也~<br><span class="th-empty-hint" style="font-size:13px;color:var(--tx3);font-style:normal">点右上角 <i class="fa-solid fa-plus" style="font-size:11px;color:var(--pink)"></i> 新建，或 <i class="fa-solid fa-upload" style="font-size:11px;color:var(--pink)"></i> 导入预设</span></div>';
+  if (!html) html = '<div class="th-empty th-empty-guide" style="padding:40px 20px;text-align:center"><i class="fa-solid fa-box-open" style="font-size:32px;color:var(--tx3);display:block;margin-bottom:12px"></i><br>储藏间空空如也~<br><span class="th-empty-hint" style="font-size:13px;color:var(--tx3);font-style:normal">切到具体分页新建，或右上角 <i class="fa-solid fa-upload" style="font-size:11px;color:var(--pink)"></i> 导入预设</span></div>';
   return html;
 }
+
+registerStashModalBridge({ getCurrentStashTab, openStashModal });

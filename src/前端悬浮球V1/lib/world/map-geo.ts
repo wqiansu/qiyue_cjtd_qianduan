@@ -505,4 +505,3 @@ export function mapEdges(): MapEdge[] { return EDGES; }
 // 所以拖拽改 x/y 仍从索引里看得到。
 const BY_ID = new Map<string, MapNode>(PLACES.map(p => [p.id, p]));
 export function nodeById(id: string): MapNode | undefined { return BY_ID.get(id); }
-export function nodesOfRegion(rg: string): MapNode[] { return PLACES.filter(p => p.rg === rg); }

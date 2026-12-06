@@ -6,9 +6,19 @@
 //   - 书以可折叠分组呈现，点书头懒加载其条目（loadEntriesCached）。
 //   - 勾选/取消条目即时回写 setKeys（无需额外保存动作；外层 sheet 的"保存"只负责关闭/提示）。
 import { esc, escAttr } from '../dom-utils';
+import { iconHtml } from '../icons';
 import {
   listWorldbookNames, loadEntriesCached, wbEntryKey, parseWbEntryKey, normalizeEntryKey,
 } from './worldbook';
+
+function replaceCaretIcon(caret: Element | null, direction: 'down' | 'right'): void {
+  if (!caret) return;
+  const svg = iconHtml(`fa-chevron-${direction}`).replace(
+    'class="th-ico ',
+    'class="th-ico th-wbp-caret ',
+  );
+  if (svg) caret.outerHTML = svg;
+}
 
 // 已选条目管理区：把 selectedKeys 解析成「书 › 条目」chip，逐个可删（即时回写）。
 function selectedPanelHtml(selectedKeysRaw: string[]): string {
@@ -37,7 +47,6 @@ export function wbPickerHtml(selectedKeysRaw: string[]): string {
   const selectedKeys = (selectedKeysRaw || []).map(normalizeEntryKey);
   const names = listWorldbookNames();
   if (!names.length) return '<div class="th-wbp-empty">没有可用的世界书</div>';
-  const sel = new Set(selectedKeys);
   // 哪些书有已选条目（默认展开）
   const booksWithSel = new Set<string>();
   selectedKeys.forEach(k => { const { book } = parseWbEntryKey(k); if (book) booksWithSel.add(book); });
@@ -67,11 +76,10 @@ export function wbPickerHtml(selectedKeysRaw: string[]): string {
     <div class="th-wbp-hint">勾选任意世界书的任意条目，生成时作为上下文注入（可跨多本书混选）。</div>
     <div class="th-wbp-tree" data-wbp-tree>${groups}</div>
   </div>`;
-  void sel;
 }
 
 // 渲染某本书的条目复选行。data-wbp-entryname 供搜索过滤用（小写）。
-function entriesRowsHtml(book: string, entries: { name: string; content: string; enabled: boolean }[], selectedKeys: string[]): string {
+function entriesRowsHtml(book: string, entries: { name: string; content: string; enabled: boolean; constant?: boolean }[], selectedKeys: string[]): string {
   if (!entries.length) return '<div class="th-wbp-empty-sub">这本世界书没有条目</div>';
   const sel = new Set(selectedKeys);
   return entries.map(e => {
@@ -79,7 +87,7 @@ function entriesRowsHtml(book: string, entries: { name: string; content: string;
     const checked = sel.has(key) ? 'checked' : '';
     return `<label class="th-wbp-row${e.enabled ? '' : ' th-wbp-row-off'}" data-wbp-entryname="${escAttr((e.name || '').toLowerCase())}">
       <input type="checkbox" class="th-wbp-cb" data-wbp-key="${escAttr(key)}" ${checked}>
-      <span class="th-wbp-rowname">${esc(e.name)}${e.enabled ? '' : ' <small>(禁用)</small>'}</span>
+      <span class="th-wbp-rowname">${esc(e.name)}${e.constant ? ' <small style="color:#ef6a80;font-weight:700">[常开]</small>' : ''}${e.enabled ? '' : ' <small>(禁用)</small>'}</span>
       <span class="th-wbp-rowlen">${e.content.length}字</span>
     </label>`;
   }).join('');
@@ -154,11 +162,11 @@ export function bindWbPicker(
       const willOpen = box.hasAttribute('hidden');
       if (willOpen) {
         box.removeAttribute('hidden');
-        caret?.classList.remove('fa-chevron-right'); caret?.classList.add('fa-chevron-down');
+        replaceCaretIcon(caret, 'down');
         if (!box.getAttribute('data-loaded')) void fillEntries(book, box, getKeys);
       } else {
         box.setAttribute('hidden', '');
-        caret?.classList.remove('fa-chevron-down'); caret?.classList.add('fa-chevron-right');
+        replaceCaretIcon(caret, 'right');
       }
       return;
     }
@@ -196,8 +204,7 @@ export function bindWbPicker(
           // 搜索词命中条目时，自动展开该书并懒加载（让结果可见）
           if (q && (entryHit || bookHit) && entriesBox.hasAttribute('hidden')) {
             entriesBox.removeAttribute('hidden');
-            const caret = grp.querySelector('.th-wbp-caret');
-            caret?.classList.remove('fa-chevron-right'); caret?.classList.add('fa-chevron-down');
+            replaceCaretIcon(grp.querySelector('.th-wbp-caret'), 'down');
             if (!entriesBox.getAttribute('data-loaded')) {
               const bk = entriesBox.getAttribute('data-wbp-entries') || '';
               if (bk) void fillEntries(bk, entriesBox, getKeys).then(() => applyFilter());

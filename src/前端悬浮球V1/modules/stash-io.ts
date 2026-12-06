@@ -15,7 +15,6 @@ import {
   getManagedItems,
   setCurrentManagedItems,
   addManagedItem,
-  saveManagedOverrides,
   loadTags,
   saveTags,
   getStashKindCfg,
@@ -30,9 +29,9 @@ import {
   getNPCs,
   openModal2,
   closeModal2,
-} from '../status-bar-init';
-import { getCharWorldbookList, rerenderManagedGrid } from './managed-modal';
-import { getCurrentStashTab, openStashModal } from './stash-modal';
+} from '../lib/status-bar-bridge';
+import { getCharWorldbookList } from './managed-modal-helpers';
+import { rerenderManagedGrid, getCurrentStashTab, openStashModal } from '../lib/managed-modal-bridge';
 import { jsonrepair } from 'jsonrepair';
 import { parse as yamlParse } from 'yaml';
 import { z } from 'zod';
@@ -98,11 +97,10 @@ function normalizeImportItem(raw: any, _kind: string, kindTags: Record<string, T
   const newTags: string[] = [];
   for (const t of rawTags) {
     const ts = String(t).trim();
-    if (!ts) continue;
+    if (!ts || tags.includes(ts)) continue;
     tags.push(ts);
     // 记录不存在的标签，交给调用方按真实 kind 新建
-    if (!kindTags[ts]) newTags.push(ts);
-    break;
+    if (!kindTags[ts] && !newTags.includes(ts)) newTags.push(ts);
   }
   const injectRaw = raw.inject;
   const inject = (typeof injectRaw === 'string' && injectRaw.trim()) ? injectRaw.trim() : undefined;
@@ -248,18 +246,44 @@ export async function readInitialDataFromWorldbook(): Promise<ParsedImport> {
   const books = getCharWorldbookList();
   if (!books.length) return { byKind, warnTags };
 
-  // 收集每个初始条目的 content(同名条目合并)
-  const entryContents: Record<string, string> = {};
+  // 收集每个初始条目的 content(同名条目按 JSON 结构安全合并，非 JSON 则换行拼接)
+  const entryParts: Record<string, string[]> = {};
   for (const book of books) {
     const entries = await safeGetWorldbook(book);
     for (const entry of entries) {
-      if (entry.name in INITIAL_ENTRY_KINDS) {
-        // 多本世界书可能有同名条目,内容用换行拼接(后续按 JSON 解析会失败则单独处理)
-        entryContents[entry.name] = entryContents[entry.name]
-          ? entryContents[entry.name] + '\n' + (entry.content || '')
-          : (entry.content || '');
+      if (entry.name in INITIAL_ENTRY_KINDS && (entry.content || '').trim()) {
+        (entryParts[entry.name] ||= []).push(entry.content || '');
       }
     }
+  }
+  const entryContents: Record<string, string> = {};
+  for (const [name, parts] of Object.entries(entryParts)) {
+    if (parts.length <= 1) { entryContents[name] = parts[0] || ''; continue; }
+    try {
+      const parsed = parts.map(p => JSON.parse(p));
+      if (parsed.every(x => Array.isArray(x))) {
+        entryContents[name] = JSON.stringify((parsed as unknown[][]).flat());
+        continue;
+      }
+      if (parsed.every(x => x && typeof x === 'object' && !Array.isArray(x))) {
+        const mergeObj = (acc: Record<string, unknown>, cur: Record<string, unknown>): Record<string, unknown> => {
+          for (const [k, v] of Object.entries(cur)) {
+            const prev = acc[k];
+            if (Array.isArray(prev) && Array.isArray(v)) acc[k] = [...prev, ...v];
+            else if (prev && typeof prev === 'object' && !Array.isArray(prev) && v && typeof v === 'object' && !Array.isArray(v)) {
+              acc[k] = mergeObj({ ...(prev as Record<string, unknown>) }, v as Record<string, unknown>);
+            } else {
+              acc[k] = v;
+            }
+          }
+          return acc;
+        };
+        const merged = (parsed as Record<string, unknown>[]).reduce((acc, cur) => mergeObj(acc, cur), {} as Record<string, unknown>);
+        entryContents[name] = JSON.stringify(merged);
+        continue;
+      }
+    } catch { /* 非纯 JSON 条目回退换行拼接 */ }
+    entryContents[name] = parts.join('\n');
   }
   return parseInitialEntryContents(entryContents);
 }
@@ -330,10 +354,9 @@ export async function mergeInitialDataIntoLocal(parsed: ParsedImport, opts?: { o
     for (const { name, item } of items) {
       if (current[name]) {
         skipped++;
-        // 本地已有,仅增量合并 links(不取并集,保留本地原有)
+        // 本地已有,仅增量合并 links(不取并集,保留本地原有); 通过 addManagedItem 同步内存缓存防覆写丢卡
         if (item.links && !current[name].links) {
-          current[name].links = item.links;
-          saveManagedOverrides(kind);
+          addManagedItem(kind, name, { ...current[name], links: item.links });
         }
         continue;
       }
@@ -427,7 +450,7 @@ function mergeStashInitialContent(oldContent: string, newJson: string): string {
       oldGroups = (parsed && parsed.groups) ? parsed.groups : {};
     } catch { /* 旧 content 非法,忽略 */ }
   }
-  let newGroups: Record<string, { name: string; desc: string; tags?: string[] }[]> = {};
+  let newGroups: Record<string, { name: string; desc: string; tags?: string[] }[]>;
   try {
     const parsed = JSON.parse(newJson);
     newGroups = (parsed && parsed.groups) ? parsed.groups : {};
@@ -547,7 +570,7 @@ function getInitialEntryNameForKind(kind:ManagedKind): string|null {
   return null;
 }
 function toInitialWriteItem(name:string, item:ManagedItemV2): InitialWriteItem {
-  return { name, desc:item.desc??'', tags:(item.tags||[]).slice(0,1), inject:item.inject||undefined, links:item.links };
+  return { name, desc:item.desc??'', tags:[...(item.tags||[])], inject:item.inject||undefined, links:item.links };
 }
 function canonicalInitialItem(item:InitialWriteItem): string {
   return JSON.stringify({ name:item.name, desc:item.desc??'', tags:item.tags||[], inject:item.inject||undefined, links:item.links||undefined });
@@ -582,7 +605,7 @@ export async function writeInitialItemsForKind(kind:ManagedKind, items:InitialWr
   const targetName=getInitialEntryNameForKind(kind);
   if(!targetName) return { written:0, skipped:0, book:'', created:false };
   const found=await findInitialEntry(targetName);
-  let written=0, skipped=0, content='';
+  let written=0, skipped=0, content: string;
   if(targetName===INITIAL_ENTRY_NAMES.stash){
     const groups=readInitialGroups(found.content);
     const existing=groups[kind]||[];
@@ -618,7 +641,7 @@ export async function setInitialItemsForKind(kind: ManagedKind, items: InitialWr
   const targetName = getInitialEntryNameForKind(kind);
   if (!targetName) return { written: 0, book: '', created: false };
   const found = await findInitialEntry(targetName);
-  let content = '';
+  let content: string;
   if (targetName === INITIAL_ENTRY_NAMES.stash) {
     const groups = readInitialGroups(found.content);
     groups[kind] = items.slice();
@@ -633,65 +656,6 @@ export async function setInitialItemsForKind(kind: ManagedKind, items: InitialWr
 // 把 ManagedItemV2 字典转成初始写入项数组（供 init-cards 层 → 世界书）。导出供 init-manager 复用。
 export function managedMapToInitialItems(map: Record<string, ManagedItemV2>): InitialWriteItem[] {
   return Object.entries(map).map(([name, item]) => toInitialWriteItem(name, item));
-}
-
-export function openWriteInitialDataModal(defaultKinds:ManagedKind[]) {
-  const available = Array.from(new Set(defaultKinds.filter(k=>!!getInitialEntryNameForKind(k))));
-  const allTags=loadTags();
-  let h=`<div class="th-write-initial" style="padding:12px;display:grid;gap:12px">
-    <div style="color:var(--tx2);font-size:13px;line-height:1.7">将当前本地卡片写入世界书初始数据。可选择类别与单一标签；“检测重名写入”只有名称、简介、标签、注入、关联字段全部一致才跳过，否则同名也保留为副本。</div>
-    <div style="display:grid;gap:8px">`;
-  for(const kind of available){
-    const cfg=getStashKindCfg(kind); const tagNames=Object.keys(allTags[kind]||{});
-    h+=`<label style="display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;background:var(--bg3);padding:8px 10px;border-radius:10px">
-      <input type="checkbox" data-init-kind="${kind}" checked>
-      <span><i class="${cfg.icon}"></i> ${esc(cfg.label)}</span>
-      <select class="th-edit-select" data-init-tag-kind="${kind}">
-        <option value="__all__">全部标签</option>
-        <option value="__none__">未分类</option>
-        ${tagNames.map(t=>`<option value="${escAttr(t)}">${esc(t)}</option>`).join('')}
-      </select>
-    </label>`;
-  }
-  h+=`</div>
-    <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
-      <label><input type="radio" name="th-init-mode" value="dedupe" checked> 检测重名写入</label>
-      <label><input type="radio" name="th-init-mode" value="append"> 增量写入</label>
-    </div>
-    <div style="display:flex;gap:8px;justify-content:flex-end">
-      <button class="th-btn" id="th-write-initial-cancel">取消</button>
-      <button class="th-btn th-btn-primary" id="th-write-initial-confirm"><i class="fa-solid fa-file-import"></i> 确认写入</button>
-    </div>
-  </div>`;
-  openModal2('写入初始数据',h);
-  setTimeout(()=>{
-    qs('#th-write-initial-cancel')?.addEventListener('click',closeModal2);
-    qs('#th-write-initial-confirm')?.addEventListener('click',async()=>{
-      const mode=(qs<HTMLInputElement>('input[name="th-init-mode"]:checked')?.value||'dedupe') as InitialWriteMode;
-      const selectedKinds=qsa<HTMLInputElement>('input[data-init-kind]:checked');
-      if(!selectedKinds.length){ toastr?.warning?.('请至少选择一个类别'); return; }
-      try{
-        let totalWritten=0,totalSkipped=0; const books:string[]=[];
-        for(const cb of Array.from(selectedKinds)){
-          const kind=cb.getAttribute('data-init-kind') as ManagedKind;
-          const tag=(qs<HTMLSelectElement>(`select[data-init-tag-kind="${kind}"]`)?.value||'__all__');
-          const source=getManagedItems(kind);
-          const items=Object.entries(source).filter(([,item])=>{
-            const tags=item.tags||[];
-            if(tag==='__all__') return true;
-            if(tag==='__none__') return !tags.length;
-            return tags.includes(tag);
-          }).map(([name,item])=>toInitialWriteItem(name,item));
-          if(!items.length) continue;
-          const res=await writeInitialItemsForKind(kind,items,mode);
-          totalWritten+=res.written; totalSkipped+=res.skipped;
-          if(res.book&&!books.includes(res.book)) books.push(res.book);
-        }
-        closeModal2();
-        toastr?.success?.(`已写入 ${totalWritten} 条初始数据${totalSkipped?`，跳过 ${totalSkipped} 条完全重复`:''}${books.length?`\n世界书：${books.join('、')}`:''}`);
-      }catch(e){ console.warn('[写入初始数据] 失败',e); toastr?.error?.('写入初始数据失败：'+(e as Error).message); }
-    });
-  },40);
 }
 
 // 运行时数据导入复选 modal
@@ -915,11 +879,18 @@ export function openImportWithTagModal(targetKind: ManagedKind | '__all__', text
 
   const label = targetKind === '__all__' ? '储藏间' : getStashKindCfg(targetKind).label;
 
+  const safeTagCss = (c?: string) => {
+    const raw = String(c || '').trim();
+    if (/^#[0-9a-f]{3,8}$/i.test(raw)) return raw;
+    if (/^[a-z0-9-]+$/i.test(raw)) return `var(--${raw})`;
+    return 'var(--lav)';
+  };
   const tagOptionsHtml = tagNames.map(tagName => {
     const tag = kindTags[tagName];
+    const col = safeTagCss(tag?.color);
     return `<label class="th-radio-label" style="display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:8px;cursor:pointer;">
-      <input type="radio" name="import-tag" value="${escAttr(tagName)}" style="accent-color:${tag.color}">
-      <span class="th-tag-color-dot" style="background:${tag.color}"></span>
+      <input type="radio" name="import-tag" value="${escAttr(tagName)}" style="accent-color:${col}">
+      <span class="th-tag-color-dot" style="background:${col}"></span>
       <span>${esc(tagName)}</span>
     </label>`;
   }).join('');
@@ -944,7 +915,7 @@ export function openImportWithTagModal(targetKind: ManagedKind | '__all__', text
     </div>
   </div>`;
 
-  openModal2(`导入 · ${label}`, html, { maxWidth: '400px' });
+  openModal2(`导入 · ${esc(label)}`, html, { maxWidth: '400px' });
 
   // 新建标签选择时启用输入框
   qsa('input[name="import-tag"]').forEach(input => {
@@ -966,7 +937,7 @@ export function openImportWithTagModal(targetKind: ManagedKind | '__all__', text
       applyTag = newTagName;
       // 保存新标签
       if (targetKind !== '__all__') {
-        saveImportTag(targetKind, newTagName, { color: '#8884d8', desc: '导入时新建' });
+        saveImportTag(targetKind, newTagName, { color: 'lav', desc: '导入时新建' });
       }
     }
 
@@ -989,8 +960,8 @@ export function exportStashKindByTag(kind: ManagedKind, tagName: string) {
   for (const [name, item] of Object.entries(items)) {
     if (tagName === '__no_tag__') {
       if (!item.tags || item.tags.length === 0) filtered[name] = item;
-    } else {
-      if (item.tags?.includes(tagName)) filtered[name] = item;
+    } else if (item.tags?.includes(tagName)) {
+      filtered[name] = item;
     }
   }
   if (!Object.keys(filtered).length) {
@@ -1009,12 +980,19 @@ export function openExportByTagModal(kind: ManagedKind) {
   const kindTags = allTags[kind] || {};
   const tagNames = Object.keys(kindTags);
 
+  const safeTagCss = (c?: string) => {
+    const raw = String(c || '').trim();
+    if (/^#[0-9a-f]{3,8}$/i.test(raw)) return raw;
+    if (/^[a-z0-9-]+$/i.test(raw)) return `var(--${raw})`;
+    return 'var(--lav)';
+  };
   const optionsHtml = tagNames.map(tagName => {
     const tag = kindTags[tagName];
+    const col = safeTagCss(tag?.color);
     const count = Object.values(getManagedItems(kind)).filter(item => item.tags?.includes(tagName)).length;
     return `<label class="th-radio-label" style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:8px;cursor:pointer;">
-      <input type="radio" name="export-tag" value="${escAttr(tagName)}" style="accent-color:${tag.color}">
-      <span class="th-tag-color-dot" style="background:${tag.color}"></span>
+      <input type="radio" name="export-tag" value="${escAttr(tagName)}" style="accent-color:${col}">
+      <span class="th-tag-color-dot" style="background:${col}"></span>
       <span>${esc(tagName)}</span>
       <span style="color:#999;margin-left:auto;">${count} 张</span>
     </label>`;
@@ -1036,7 +1014,7 @@ export function openExportByTagModal(kind: ManagedKind) {
     </div>
   </div>`;
 
-  openModal2(`按标签导出 · ${cfg.label}`, html, { maxWidth: '400px' });
+  openModal2(`按标签导出 · ${esc(cfg.label)}`, html, { maxWidth: '400px' });
 
   qs('#export-tag-cancel')?.addEventListener('click', closeModal2);
   qs('#export-tag-confirm')?.addEventListener('click', () => {
@@ -1126,7 +1104,7 @@ export function validateInitPayload(text: string, type: InitPayloadType): { ok: 
   const trimmed = (text || '').trim();
   if (!trimmed) return { ok: false, errors: ['内容为空'] };
   const errors: string[] = [];
-  let parsed: any = null;
+  let parsed: any;
   let repairedText: string | undefined;
   // 优先按 JSON（jsonrepair 容错）
   const looksJson = trimmed.startsWith('{') || trimmed.startsWith('[') || trimmed.startsWith('th-');
@@ -1182,16 +1160,25 @@ export function validateInitPayload(text: string, type: InitPayloadType): { ok: 
 function inferStashKindsFromPayload(text: string): InitPayloadType {
   const t = (text || '').trim();
   if (t.includes('"format":"th-links-graph-v1"') || t.includes("'format':'th-links-graph-v1'")) return 'links';
+  if (t.startsWith('[')) return 'location'; // 单类别 JSON 数组走数组 Schema 校验
   if (t.startsWith('{') || t.includes('"groups"') || t.includes("'groups'")) return 'stash';
-  // 数组则需调用方定 kind，这里默认 stash 物品兜底
   return 'stash';
 }
 
 // 导入前置闸门：在 importStashKind/importAllStashKinds 调用前校验，坏数据 toast 拦截并 return false。
 // 成功返回 true。不接管后续同名覆盖 confirm 逻辑。
 function assertImportPayload(text: string, label: string): boolean {
-  const type = inferStashKindsFromPayload(text);
-  const v = validateInitPayload(text, type === 'stash' ? 'stash' : 'links');
+  const trimmed = (text || '').trim();
+  if (!trimmed) {
+    toastr?.error?.(`导入失败：${label}内容为空`);
+    return false;
+  }
+  // 兼容旧 TSV 格式（非 JSON/YAML 对象数组且含制表符），放行至 parseManagedImport 处理
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[') && trimmed.includes('\t')) {
+    return true;
+  }
+  const type = inferStashKindsFromPayload(trimmed);
+  const v = validateInitPayload(trimmed, type);
   if (!v.ok) {
     toastr?.error?.(`导入失败：${label}数据格式不合法\n${v.errors.slice(0, 3).join('；')}`);
     console.warn('[初始化校验闸门] 拦截坏数据', label, v.errors);

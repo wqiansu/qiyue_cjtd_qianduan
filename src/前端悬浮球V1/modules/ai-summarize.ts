@@ -1,29 +1,36 @@
 import { esc, escAttr, qs, qsa, __doc } from '../lib/dom-utils';
-import { openModal2, closeModal2, closeAllModal2 } from '../status-bar-init';
-import { safeGetWorldbook } from '../lib/tavern-api';
-import { getCharWorldbookList } from './managed-modal';
-import { AI_SUMMARY_SYSTEM_PROMPT, type AiSummaryPrompt, type AiSummaryPromptKind } from '../lib/config';
+import { openModal2, closeModal2, closeAllModal2 } from '../lib/status-bar-bridge';
+import { safeGetWorldbook, getRoot } from '../lib/tavern-api';
+import { getCharWorldbookList } from './managed-modal-helpers';
+import { AI_SUMMARY_SYSTEM_PROMPT, MANAGED_CFG, type ManagedKind, type AiSummaryPrompt, type AiSummaryPromptKind } from '../lib/config';
 import {
   getTasks, addTask, removeTask, moveTask, updateTask, clearTasks,
   getIncrEnabled, setIncrEnabled, isIncrChanged, recordIncrSent, clearIncrMap,
   getLastPromptId, setLastPromptId,
   getLastDrillBook, setLastDrillBook,
   getAiStyleSuffix,
-  getActivePersonaText,
-  getActiveJailbreakText,
   getPlans, savePlan, deletePlan,
   type AiTask,
 } from '../lib/ai-summary-store';
 import { getAllAsSummaryPrompts } from '../lib/prompt-registry';
 import { openPromptSettings } from './prompt-settings';
-import { buildJsonSchema, parseAiResult, normalizeItems, type NormalizedItem } from '../lib/ai-summary-schema';
+import { buildSummaryEnvelopeSchema, validateSummaryData, SUMMARY_EXTRACT_ACTION_ID, normalizeItems, repairSummaryJson, type NormalizedItem } from '../lib/ai-summary-schema';
+import { requestJsonWithRetry, isJsonEnvelopeSuccess } from '../lib/json-envelope';
+import { compilePromptGroup, readPromptGroup, type PromptSegment } from '../lib/prompt-composer';
 import { resolveGenerateApiConfig } from '../lib/preset-env';
 import { getManagedItems, addManagedItem } from '../lib/managed-store';
 import { thConfirm } from '../lib/world/ui-kit';
 import { getSnapshots, rollbackSnapshot, deleteSnapshot, pushSnapshot, clearSnapshots } from '../lib/ai-snapshots';
-import { MANAGED_CFG, type ManagedKind } from '../lib/config';
-import { getRoot } from '../lib/tavern-api';
 import { writeInitialItemsForKind, type InitialWriteItem, type InitialWriteMode } from './stash-io';
+import {
+  normalizeModelMessages,
+  sanitizeSamplingForModel,
+  normalizeWireJsonSchema,
+  isWireSchemaFallbackCached,
+  rememberWireSchemaFallback,
+  isWireSchemaRejectionError,
+  type NormalizeModelMessagesResult,
+} from '../lib/world/model-capabilities';
 
 function allPrompts(): AiSummaryPrompt[] {
   return getAllAsSummaryPrompts();
@@ -239,11 +246,8 @@ function renderTaskpool(): string {
   </div>`;
 }
 
-function bindPanelEvents(): void {
-  qs('#th-ai-close')?.addEventListener('click', closeModal2);
-  qs('#th-ai-send')?.addEventListener('click', onSend);
+function bindSelectorEvents(): void {
   qs('#th-ai-add')?.addEventListener('click', onAddToPool);
-  qs('#th-ai-preview')?.addEventListener('click', () => { void openSendPreview(); });
   qs('#th-ai-prompt')?.addEventListener('change', e => {
     ST.promptId = (e.target as HTMLSelectElement).value;
     setLastPromptId(ST.promptId);
@@ -279,7 +283,9 @@ function bindPanelEvents(): void {
   if (sel && ST.promptId) sel.value = ST.promptId;
 
   bindBodyEvents();
+}
 
+function bindTaskpoolEvents(): void {
   qs('.th-ai-tasks')?.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     const btn = t.closest('[data-act]') as HTMLElement | null;
@@ -309,6 +315,14 @@ function bindPanelEvents(): void {
   });
   qs('#th-ai-plan-save')?.addEventListener('click', onSavePlan);
   qs('#th-ai-plan-load')?.addEventListener('click', openLoadPlanModal);
+}
+
+function bindPanelEvents(): void {
+  qs('#th-ai-close')?.addEventListener('click', closeModal2);
+  qs('#th-ai-send')?.addEventListener('click', onSend);
+  qs('#th-ai-preview')?.addEventListener('click', () => { void openSendPreview(); });
+  bindSelectorEvents();
+  bindTaskpoolEvents();
 }
 
 function onSavePlan(): void {
@@ -445,7 +459,8 @@ function showEntryPreview(anchor: HTMLElement, key: string): void {
   hideEntryPreview();
   const el = __doc.createElement('div');
   el.className = 'th-ai-entry-preview';
-  el.textContent = content.slice(0, 1200) + (content.length > 1200 ? '\n…（已截断）' : '');
+  // Keep the source entry intact; constrain the preview box instead of silently dropping text.
+  el.textContent = content;
   __doc.body.appendChild(el);
   const r = anchor.getBoundingClientRect();
   const w = 320;
@@ -454,6 +469,10 @@ function showEntryPreview(anchor: HTMLElement, key: string): void {
   el.style.left = `${left}px`;
   el.style.top = `${Math.max(8, r.top)}px`;
   el.style.maxWidth = `${w}px`;
+  el.style.maxHeight = `${Math.max(180, Math.min(520, (__doc.defaultView?.innerHeight || 720) - 32))}px`;
+  el.style.overflowY = 'auto';
+  el.style.whiteSpace = 'pre-wrap';
+  el.style.overflowWrap = 'anywhere';
   _previewEl = el;
 }
 function hideEntryPreview(): void {
@@ -519,7 +538,7 @@ function onAddToPool(): void {
 
 function rerenderSelector(): void {
   const slot = qs('.th-ai-sel');
-  if (slot) { slot.outerHTML = renderSelector(); bindPanelEvents(); }
+  if (slot) { slot.outerHTML = renderSelector(); bindSelectorEvents(); }
 }
 function rerenderBody(): void {
   const body = qs('.th-ai-body');
@@ -562,7 +581,7 @@ function bindBodyEvents(): void {
 }
 function rerenderTaskpool(): void {
   const slot = qs('.th-ai-pool');
-  if (slot) { slot.outerHTML = renderTaskpool(); bindPanelEvents(); }
+  if (slot) { slot.outerHTML = renderTaskpool(); bindTaskpoolEvents(); }
 }
 
 // 用 generateRaw + ordered_prompts 不带酒馆预设/世界书/聊天历史
@@ -625,8 +644,9 @@ function getRecentChatSummary(n = 5): string {
   return '';
 }
 
-type Bucket = { kind: AiSummaryPromptKind; tasks: AiTask[] };
+type Bucket = { key?: string; kind: AiSummaryPromptKind; tasks: AiTask[] };
 type BucketResult = {
+  bucketKey?: string;
   kind: AiSummaryPromptKind;
   ok: boolean;
   error?: string;
@@ -634,13 +654,18 @@ type BucketResult = {
   taskIds: string[];
 };
 
+function bucketKeyOf(b: { key?: string; kind: AiSummaryPromptKind; tasks?: AiTask[] }): string {
+  return b.key || `${b.kind}::${b.tasks?.[0]?.promptId || ''}`;
+}
+
 function bucketTasks(tasks: AiTask[]): Bucket[] {
-  const map = new Map<AiSummaryPromptKind, AiTask[]>();
+  const map = new Map<string, Bucket>();
   for (const t of tasks) {
-    if (!map.has(t.kind)) map.set(t.kind, []);
-    map.get(t.kind)!.push(t);
+    const key = `${t.kind}::${t.promptId || ''}`;
+    if (!map.has(key)) map.set(key, { key, kind: t.kind, tasks: [] });
+    map.get(key)!.tasks.push(t);
   }
-  return Array.from(map.entries()).map(([kind, ts]) => ({ kind, tasks: ts }));
+  return Array.from(map.values());
 }
 
 async function loadTaskContents(tasks: AiTask[]): Promise<Map<string, string>> {
@@ -658,21 +683,38 @@ async function loadTaskContents(tasks: AiTask[]): Promise<Map<string, string>> {
   return out;
 }
 
-// 粗估 token（中文约 1.5 字/token）
-function estimateTokens(text: string): number {
-  return Math.ceil((text || '').length / 1.5);
-}
-
 function buildBucketInput(bucket: Bucket, contents: Map<string, string>, prompt: AiSummaryPrompt): string {
   const blocks: string[] = [];
-  blocks.push(`【提取任务】本次需按 task_id 分别提取 ${bucket.tasks.length} 个任务，全部输出为「${prompt.label}」。`);
+  blocks.push(`【本轮任务清单】共 ${bucket.tasks.length} 个任务（类别：${prompt.label}），请按 task_id 逐一提取并返回 {"results":[{"task_id":"...","items":[...]}]}。`);
+  // 同桶多任务共用同一世界书条目原文时，抽取共享 <materials>（M1/M2...）仅发一遍，省 50%+ 重复输入 Token
+  const contentCounts = new Map<string, number>();
+  for (const t of bucket.tasks) {
+    const c = (contents.get(t.taskId) || '').trim();
+    if (c.length >= 80) contentCounts.set(c, (contentCounts.get(c) || 0) + 1);
+  }
+  const sharedMatId = new Map<string, string>();
+  const sharedMatBlocks: string[] = [];
+  let matIdx = 0;
+  for (const [text, cnt] of contentCounts) {
+    if (cnt >= 2) {
+      const id = `M${++matIdx}`;
+      sharedMatId.set(text, id);
+      sharedMatBlocks.push(`[${id}]\n${text}`);
+    }
+  }
+  if (sharedMatBlocks.length) {
+    blocks.push(`<materials>\n${sharedMatBlocks.join('\n\n')}\n</materials>`);
+  }
   for (const t of bucket.tasks) {
     const instr = t.customInstruction ? `\n[本任务附加指令] ${t.customInstruction}` : '';
-    blocks.push(`--- task_id: ${t.taskId} ---${instr}\n【条目原文】\n${contents.get(t.taskId) || '(空)'}`);
+    const rawBody = contents.get(t.taskId) || '(空)';
+    const refId = sharedMatId.get(rawBody.trim());
+    blocks.push(`--- task_id: ${t.taskId} ---${instr}\n${refId ? `（原文见上方 <materials> [${refId}]）` : rawBody}`);
   }
   let tmpl = prompt.template
-    .replace(/\{\{条目原文\}\}/g, '见上方各 task_id 块')
-    .replace(/\{\{自定义指令\}\}/g, bucket.tasks.some(t => t.customInstruction) ? '各任务附加指令见上方块。' : '');
+    .replace(/【条目原文】\s*\n?\s*\{\{条目原文\}\}/g, '【条目原文】见下方各 task_id 块')
+    .replace(/\{\{条目原文\}\}/g, '见下方各 task_id 块')
+    .replace(/\{\{自定义指令\}\}/g, bucket.tasks.some(t => t.customInstruction) ? '（各任务附加指令见下方对应块）' : '');
   if (tmpl.includes('{{当前卡片名列表}}')) {
     const names = Object.keys(getManagedItems(bucket.kind as ManagedKind));
     tmpl = tmpl.replace(/\{\{当前卡片名列表\}\}/g, names.length ? names.join('、') : '（本类别暂无卡片）');
@@ -693,37 +735,251 @@ function buildBucketInput(bucket: Bucket, contents: Map<string, string>, prompt:
     else if (hi) lines.push(`每项 desc/简介控制在 ${hi} 字以内`);
     else if (lo) lines.push(`每项 desc/简介不少于 ${lo} 字`);
     if (c.maxItems && c.maxItems > 0) lines.push(`单个任务最多提取 ${c.maxItems} 个条目（按重要性取前 ${c.maxItems} 个）`);
-    if (lines.length) tmpl += `\n\n【提取约束】${lines.map(l => '- ' + l).join('\n')}`;
+    if (lines.length) tmpl += `\n\n【提取约束】\n${lines.map(l => '- ' + l).join('\n')}`;
   }
   return `${tmpl}\n\n${blocks.join('\n\n')}`;
 }
 
+/** 跨多类（地点/事件/物品/技能/DLC等）合并为单次请求的共享 <materials> 拼装器。 */
+function buildCombinedBucketsInput(buckets: Bucket[], contents: Map<string, string>): string {
+  const matIdByKey = new Map<string, string>();
+  const sharedMatBlocks: string[] = [];
+  let matSeq = 0;
+  for (const b of buckets) {
+    for (const t of b.tasks) {
+      const matKey = `${t.book}::${t.entryName}`;
+      if (!matIdByKey.has(matKey)) {
+        const rawBody = contents.get(t.taskId) || '（条目为空）';
+        const refId = `M${++matSeq}`;
+        matIdByKey.set(matKey, refId);
+        sharedMatBlocks.push(`[${refId}] 《${t.entryName}》（来源：${t.book}）\n${rawBody}`);
+      }
+    }
+  }
+  const sections: string[] = [];
+  if (sharedMatBlocks.length) {
+    sections.push(`<materials>\n${sharedMatBlocks.join('\n\n')}\n</materials>`);
+  }
+  const charName = getCurrentCharName() || '（未知角色）';
+  const recentChat = getRecentChatSummary(5) || '（无最近聊天记录）';
+  for (const b of buckets) {
+    const prompt = promptById(b.tasks[0]?.promptId);
+    const bKey = b.key || `${b.kind}::${b.tasks[0]?.promptId || ''}`;
+    let tmpl = (prompt?.template || '').trim()
+      .replace(/【条目原文】\s*\n?\s*\{\{条目原文\}\}/g, '【条目原文】见下方本桶 task_id 对应的 <materials> 引用')
+      .replace(/\{\{条目原文\}\}/g, '见下方本桶 task_id 对应的 <materials> 引用')
+      .replace(/\{\{自定义指令\}\}/g, b.tasks.some(t => t.customInstruction) ? '见下方对应 task_id 的自定义要求' : '')
+      .replace(/\{\{角色名\}\}/g, charName)
+      .replace(/\{\{最近剧情\}\}/g, recentChat)
+      // 多桶合并时由外层统一约束 {"buckets":{...}}，去掉单桶模板末尾的 {"results":[...]} 外壳指令避免与外层冲突
+      .replace(/(?:^|\n)输出格式[：:]\s*\{[^\n]*"results"[^\n]*\}\s*$/gm, '')
+      .trim();
+    const existingNames = Object.keys(getManagedItems(b.kind as ManagedKind));
+    tmpl = tmpl.replace(/\{\{当前卡片名列表\}\}/g, existingNames.length ? existingNames.join('、') : '（本类别暂无卡片）');
+    const c = prompt?.constraints;
+    if (c) {
+      const lines: string[] = [];
+      const lo = c.descMinChars && c.descMinChars > 0 ? c.descMinChars : 0;
+      const hi = c.descMaxChars && c.descMaxChars > 0 ? c.descMaxChars : 0;
+      if (lo && hi) lines.push(`每项 desc/简介控制在 ${lo}~${hi} 字之间`);
+      else if (hi) lines.push(`每项 desc/简介控制在 ${hi} 字以内`);
+      else if (lo) lines.push(`每项 desc/简介不少于 ${lo} 字`);
+      if (c.maxItems && c.maxItems > 0) lines.push(`单个任务最多提取 ${c.maxItems} 个条目`);
+      if (lines.length) tmpl += `\n【提取约束】${lines.join('；')}`;
+    }
+    const taskLines = b.tasks.map(t => {
+      const refId = matIdByKey.get(`${t.book}::${t.entryName}`) || '';
+      const instr = t.customInstruction ? `\n自定义要求：${t.customInstruction}` : '';
+      return `--- task_id: ${t.taskId} ---${instr}\n原文引用：<materials> [${refId}]（《${t.entryName}》）`;
+    }).join('\n');
+    sections.push(`=== 桶 bucket_key: ${bKey}（类别：${prompt?.label || b.kind}）===\n${tmpl}\n${taskLines}`);
+  }
+  const keyList = buckets.map(b => `"${b.key || `${b.kind}::${b.tasks[0]?.promptId || ''}`}"`).join(', ');
+  return `请一次性完成以下 ${buckets.length} 类世界书提取，所有类别共用上方 <materials> 原文，不要重复复述原文。\n`
+    + `严格只输出一个 JSON 对象：{"buckets":{ ${keyList} }}，其中每个 bucket_key 的值都是 {"results":[{"task_id":"...","items":[...]}]}。\n\n`
+    + sections.join('\n\n');
+}
+
+function buildCombinedBucketsRequest(buckets: Bucket[], contents: Map<string, string>, retryInput?: string) {
+  const userInput = retryInput ?? buildCombinedBucketsInput(buckets, contents);
+  const allExisting = buckets.map(b => {
+    const names = Object.keys(getManagedItems(b.kind as ManagedKind));
+    return `${MANAGED_CFG[b.kind as ManagedKind]?.label || b.kind}：${names.length ? names.join('、') : '无'}`;
+  }).join('；');
+  const variables: Record<string, string> = {
+    角色名: getCurrentCharName() || '（未知角色）',
+    最近剧情: getRecentChatSummary(5) || '（无最近聊天记录）',
+    当前卡片名列表: allExisting || '（暂无卡片）',
+    条目原文: '见 user_input 共享 <materials> 与各 bucket_key 任务块',
+    自定义指令: buckets.some(b => b.tasks.some(t => t.customInstruction)) ? '见各任务块' : '',
+  };
+  const dynamicSegments: PromptSegment[] = [
+    {
+      id: 'runtime.summary.business',
+      label: '主面板字段体系与当前风格',
+      content:
+        AI_SUMMARY_SYSTEM_PROMPT +
+        getAiStyleSuffix() +
+        '\n\n【本次为多类合并提取】最外层唯一返回对象格式固定为 {"buckets":{"<bucket_key>":{"results":[{"task_id":"任务编号","items":[...]}]}}}；请把每一类的 {"results":[...]} 放进对应 bucket_key 下，不要省略外层 buckets 键。',
+      position: 'body',
+      order: 60,
+      role: 'system',
+      enabled: true,
+      deletable: false,
+      scope: 'summary',
+      kind: 'context',
+      jsonCompatible: true,
+      mainSlot: '',
+      source: '主面板字段规范（运行时）',
+    },
+  ];
+  const compiled = compilePromptGroup(readPromptGroup('summary'), {
+    scope: 'summary',
+    userInput,
+    jsonMode: true,
+    disableIdentity: true,
+    mergeAdjacentSystem: true,
+    dynamicSegments,
+    softTokenLimit: 18000,
+    variables,
+  });
+  const bucketProps: Record<string, unknown> = {};
+  const requiredKeys: string[] = [];
+  for (const b of buckets) {
+    const bKey = b.key || `${b.kind}::${b.tasks[0]?.promptId || ''}`;
+    bucketProps[bKey] = buildSummaryEnvelopeSchema(b.kind);
+    requiredKeys.push(bKey);
+  }
+  const rawSchema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['buckets'],
+    properties: {
+      buckets: {
+        type: 'object',
+        additionalProperties: false,
+        required: requiredKeys,
+        properties: bucketProps,
+      },
+    },
+  };
+  const jsonSchema = typeof normalizeWireJsonSchema === 'function' ? normalizeWireJsonSchema(rawSchema) : rawSchema;
+  return { userInput, compiled, orderedPrompts: compiled.orderedPrompts, jsonSchema };
+}
+
+/** 预览、首次发送和纠错重试共用；纯业务 JSON 输出、静态规则前置合并。 */
+function buildBucketRequest(bucket: Bucket, contents: Map<string, string>, prompt: AiSummaryPrompt | undefined, retryInput?: string) {
+  if (!prompt) throw new Error('本桶提示词已不存在，请重新选择任务提示词');
+  const userInput = retryInput ?? buildBucketInput(bucket, contents, prompt);
+  const existingNames = Object.keys(getManagedItems(bucket.kind as ManagedKind));
+  const variables: Record<string, string> = {
+    角色名: getCurrentCharName() || '（未知角色）',
+    最近剧情: getRecentChatSummary(5) || '（无最近聊天记录）',
+    当前卡片名列表: existingNames.length ? existingNames.join('、') : '（本类别暂无卡片）',
+    条目原文: '见 user_input 各 task_id 块',
+    自定义指令: bucket.tasks.some(t => t.customInstruction) ? '见各任务块' : '',
+  };
+  const dynamicSegments: PromptSegment[] = [
+    {
+      id: 'runtime.summary.business',
+      label: '主面板字段体系与当前风格',
+      content:
+        AI_SUMMARY_SYSTEM_PROMPT +
+        getAiStyleSuffix(),
+      position: 'body',
+      order: 60,
+      role: 'system',
+      enabled: true,
+      deletable: false,
+      scope: 'summary',
+      kind: 'context',
+      jsonCompatible: true,
+      mainSlot: '',
+      source: '主面板字段规范（运行时）',
+    },
+  ];
+  const compiled = compilePromptGroup(readPromptGroup('summary'), {
+    scope: 'summary',
+    userInput,
+    jsonMode: true,
+    disableIdentity: true,
+    mergeAdjacentSystem: true,
+    dynamicSegments,
+    softTokenLimit: 16000,
+    variables,
+  });
+  const rawSchema = buildSummaryEnvelopeSchema(bucket.kind);
+  const jsonSchema = typeof normalizeWireJsonSchema === 'function' ? normalizeWireJsonSchema(rawSchema) : rawSchema;
+  return { userInput, compiled, orderedPrompts: compiled.orderedPrompts, jsonSchema };
+}
+
+function adaptSummaryRequest(request: ReturnType<typeof buildBucketRequest>, cfg: ReturnType<typeof resolveGenerateApiConfig>) {
+  // Keep the extracted offline summary fixture usable without loading the
+  // browser-only adapter module; the real bundle always has the adapter.
+  const modelCompatibility: NormalizeModelMessagesResult = typeof normalizeModelMessages === 'function'
+    ? normalizeModelMessages({
+      provider: cfg.custom_api?.source,
+      model: cfg.custom_api?.model,
+      messages: request.orderedPrompts,
+      terminalUser: 'user_input',
+    })
+    : {
+      messages: [...request.orderedPrompts],
+      capability: { provider: '', model: '', supportsAssistantPrefill: true, reason: '离线提取夹具未加载模型能力适配器。' },
+      changed: false,
+      removedAssistantPrefillCount: 0,
+      appendedTerminalUser: false,
+      reasons: [],
+    };
+  return {
+    ...request,
+    orderedPrompts: modelCompatibility.messages as typeof request.orderedPrompts,
+    modelCompatibility,
+  };
+}
+
+function assertSummaryCompiled(request: ReturnType<typeof buildBucketRequest>): void {
+  const errors = request.compiled.diagnostics.filter(d => d.level === 'error');
+  if (errors.length) throw new Error(`提示词编译失败，未发送请求：${errors.map(d => d.message).join('；')}`);
+}
+
+function requestDiagnosticsHtml(request: ReturnType<typeof buildBucketRequest>): string {
+  const messages = [
+    ...request.compiled.diagnostics.map(d => d.message),
+    ...request.compiled.filteredSegments.map(f => `${f.segment.label}：${f.reason}`),
+  ];
+  return messages.length ? `<div style="font-size:11px;color:var(--gold)">${messages.map(esc).join('<br>')}</div>` : '';
+}
+
 async function dryRunPreview(buckets: Bucket[], contents: Map<string, string>): Promise<boolean> {
   const cfg = resolveGenerateApiConfig();
-  const systemText = (getActiveJailbreakText() ? getActiveJailbreakText() + '\n\n' : '') + getActivePersonaText() + AI_SUMMARY_SYSTEM_PROMPT + getAiStyleSuffix();
-  const bucketTok: number[] = [];
-  for (const b of buckets) {
-    const prompt = promptById(b.tasks[0].promptId);
-    const userText = prompt ? buildBucketInput(b, contents, prompt) : '';
-    bucketTok.push(estimateTokens(systemText + userText));
+  const isMerged = buckets.length > 1;
+  const requests = isMerged
+    ? [adaptSummaryRequest(buildCombinedBucketsRequest(buckets, contents), cfg)]
+    : buckets.map(b => adaptSummaryRequest(buildBucketRequest(b, contents, promptById(b.tasks[0].promptId)), cfg));
+  if (requests.some(request => request.compiled.diagnostics.some(d => d.level === 'error'))) {
+    toastr?.error?.('提示词编译存在错误，已阻止发送；请打开发送前预览查看诊断并修正段落');
+    return false;
   }
-  const totalTokens = bucketTok.reduce((s, n) => s + n, 0);
+  const totalTokens = requests.reduce((s, r) => s + r.compiled.estimatedTokens, 0);
   const bucketLines = buckets.map((b, i) => {
     const prompt = promptById(b.tasks[0].promptId);
     return `<div style="padding:5px 10px;background:var(--bg3);border-radius:8px;font-size:13px;display:flex;align-items:center;gap:6px">
       <i class="${MANAGED_CFG[b.kind as ManagedKind].icon}" style="color:var(--pink)"></i>
-      <span style="flex:1">${esc(prompt?.label || b.kind)} · ${b.tasks.length} 个任务 → 1 次请求</span>
-      <span style="font-size:11px;color:var(--tx3)">≈${bucketTok[i]} tok</span>
+      <span style="flex:1">${esc(prompt?.label || b.kind)} · ${b.tasks.length} 个任务${isMerged ? '（合入单次请求）' : ' → 1 次请求'}</span>
+      <span style="font-size:11px;color:var(--tx3)">${isMerged ? '共享 <materials>' : `≈${requests[i]?.compiled.estimatedTokens ?? 0} tok`}</span>
     </div>`;
   }).join('');
   const apiName = cfg.usedApiPresetName || '(活动预设)';
   const hasApi = !!cfg.custom_api;
   const html = `<div class="th-ai-dry" style="padding:14px;display:grid;gap:12px">
     <div style="font-size:13px;line-height:1.7;color:var(--tx2)">
-      将发送 <b>${buckets.length}</b> 桶（串行），预估输入合计约 <b>${totalTokens}</b> token。<br>
+      ${isMerged ? `已合并 <b>${buckets.length}</b> 类为 <b>1 次请求</b>（共用 &lt;materials&gt; 去重原文，异常时自动按桶兜底）` : `将发送 <b>1</b> 次请求`}，预估输入约 <b>${totalTokens}</b> token。<br>
       API 预设：<b>${esc(apiName)}</b>${hasApi ? '' : ' <span style="color:var(--gold)">（未配置 custom_api，将走酒馆当前源）</span>'} · 提示词：<b>内置提取提示词</b>（generateRaw，不携带酒馆预设/世界书）
     </div>
     <div style="display:grid;gap:6px">${bucketLines}</div>
+    ${requests.map(request => requestDiagnosticsHtml(request) + (request.modelCompatibility.reasons.length
+      ? `<div style="font-size:11px;color:var(--gold)">${request.modelCompatibility.reasons.map(esc).join('<br>')}</div>` : '')).join('')}
     <div style="display:flex;justify-content:flex-end;gap:8px">
       <button class="th-btn" id="th-dry-cancel">取消</button>
       <button class="th-btn th-btn-primary" id="th-dry-go"><i class="fa-solid fa-paper-plane"></i> 确认发送</button>
@@ -741,29 +997,30 @@ async function openSendPreview(): Promise<void> {
   if (!tasks.length) { toastr?.warning?.('任务池为空，先从左侧加入条目'); return; }
   toastr?.info?.('正在读取条目原文以拼装预览…');
   const contents = await loadTaskContents(tasks);
+  const cfg = resolveGenerateApiConfig();
   const buckets = bucketTasks(tasks);
-  const jbText = getActiveJailbreakText().trim();
-  const systemText = (jbText ? jbText + '\n\n' : '') + getActivePersonaText() + AI_SUMMARY_SYSTEM_PROMPT + getAiStyleSuffix();
-  const sysTok = estimateTokens(systemText);
   const blocks = buckets.map((b, i) => {
     const prompt = promptById(b.tasks[0].promptId);
-    const userText = buildBucketInput(b, contents, prompt!);
-    const tok = estimateTokens(systemText + userText);
+    const request = adaptSummaryRequest(buildBucketRequest(b, contents, prompt), cfg);
+    const { userInput: userText, compiled } = request;
+    const tok = compiled.estimatedTokens;
+    const messagesHtml = request.orderedPrompts.map((m, idx) => m === 'user_input'
+      ? ''
+      : `<div style="font-size:11px;color:var(--tx3)">消息 ${idx + 1} · [${esc(m.role)}]</div><pre class="th-ai-raw" style="white-space:pre-wrap;word-break:break-word;font-size:11px;background:var(--bg2);padding:8px;max-height:200px;overflow:auto">${esc(m.content)}</pre>`).join('');
     return `<div style="display:flex;flex-direction:column;gap:4px">
       <div style="display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--bg3);border-radius:8px;font-size:12px">
         <i class="${MANAGED_CFG[b.kind as ManagedKind].icon}" style="color:var(--pink)"></i>
         <span style="flex:1;font-weight:600">桶 ${i + 1}：${esc(prompt?.label || b.kind)}（${b.tasks.length} 个任务）</span>
         <span style="font-size:11px;color:var(--tx3)">≈${tok} tok</span>
       </div>
-      <div style="font-size:11px;color:var(--tx3);margin-top:2px">【system：${jbText ? '破限 + ' : ''}人格 + 系统提示词 + 风格后缀】</div>
-      <pre class="th-ai-raw" style="white-space:pre-wrap;word-break:break-word;font-family:monospace;font-size:11px;background:var(--bg2);border-radius:8px;padding:8px 10px;max-height:180px;overflow:auto;margin:0">${esc(systemText)}</pre>
-      <div style="font-size:11px;color:var(--tx3);margin-top:2px">【user_input：提示词模板 + 约束 + 各 task 条目原文】</div>
+      ${messagesHtml}${requestDiagnosticsHtml(request)}
+      <div style="font-size:11px;color:var(--tx3);margin-top:2px">【user_input：提取模板 + 约束 + 各 task 条目原文】</div>
       <pre class="th-ai-raw" style="white-space:pre-wrap;word-break:break-word;font-family:monospace;font-size:11px;background:var(--bg2);border-radius:8px;padding:8px 10px;max-height:220px;overflow:auto;margin:0">${esc(userText)}</pre>
+      <details><summary style="font-size:11px;color:var(--tx3)">本桶 JSON Schema（纯业务结构）</summary><pre class="th-ai-raw" style="white-space:pre-wrap;word-break:break-word;font-size:11px;background:var(--bg2);padding:8px;max-height:200px;overflow:auto">${esc(JSON.stringify(request.jsonSchema, null, 2))}</pre></details>
     </div>`;
   }).join('');
-  const persona = getActivePersonaText().trim();
   const html = `<div class="th-ai-sendpv" style="padding:14px;display:flex;flex-direction:column;gap:10px;height:min(620px,80vh)">
-    <div style="font-size:13px;color:var(--tx2);line-height:1.6">这是最终拼装给 AI 的完整文本（${buckets.length} 桶，串行发送）。系统提示词 ≈${sysTok} tok，每桶独立计入。${jbText ? '已启用破限。' : ''}${persona ? '已启用头部人格。' : '未启用头部人格。'}</div>
+    <div style="font-size:13px;color:var(--tx2);line-height:1.6">这是实际发送使用的编译顺序（${buckets.length} 桶，串行发送）。每桶独立计入全部段落与唯一 user_input；token 为粗估。</div>
     <div style="flex:1;overflow:auto;display:flex;flex-direction:column;gap:12px;padding-right:4px">${blocks}</div>
     <div style="display:flex;justify-content:flex-end"><button class="th-btn" id="th-ai-sendpv-close">关闭</button></div>
   </div>`;
@@ -781,10 +1038,9 @@ async function onSend(): Promise<void> {
   const contents = await loadTaskContents(tasks);
 
   let toSend = tasks;
-  let skippedIncr = 0;
   if (getIncrEnabled()) {
     toSend = tasks.filter(t => isIncrChanged(t.book, t.entryName, contents.get(t.taskId) || ''));
-    skippedIncr = tasks.length - toSend.length;
+    const skippedIncr = tasks.length - toSend.length;
     if (skippedIncr > 0) toastr?.info?.(`增量模式：跳过 ${skippedIncr} 个未变更条目，发送 ${toSend.length} 个`);
     if (!toSend.length) {
       toastr?.success?.('全部条目内容未变更，无需发送');
@@ -802,28 +1058,185 @@ async function onSend(): Promise<void> {
   showOutputPreview(buckets, raws, contents);
 }
 
+let _sendCancelled = false;
+let _activeSummaryGenId = '';
+function stopActiveSummaryGen(): void {
+  if (!_activeSummaryGenId) return;
+  try {
+    const w = window as any;
+    const stop = typeof w.stopGenerationById === 'function' ? w.stopGenerationById : (getRoot() as any)?.stopGenerationById;
+    if (typeof stop === 'function') stop(_activeSummaryGenId);
+  } catch (e) { void e; }
+}
+
+function resolveSummarySkipWireSchema(
+  cfg: ReturnType<typeof resolveGenerateApiConfig>,
+  safeCustomApi: { apiurl?: unknown; model?: unknown } | undefined,
+): boolean {
+  if (cfg.wireSchemaMode === 'off') return true;
+  if (cfg.wireSchemaMode === 'strict') return false;
+  return typeof isWireSchemaFallbackCached === 'function' && isWireSchemaFallbackCached(safeCustomApi);
+}
+
+async function callSummaryGenerateRaw(
+  generateRaw: (c: any) => Promise<unknown>,
+  genCfg: any,
+  timeoutSec?: number,
+): Promise<unknown> {
+  const ms = typeof timeoutSec === 'number' && Number.isFinite(timeoutSec) && timeoutSec > 0 ? timeoutSec * 1000 : 0;
+  if (!ms) return await generateRaw(genCfg);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      generateRaw(genCfg),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          stopActiveSummaryGen();
+          reject(new Error(`生成超时（超过 ${Math.round(ms / 1000)} 秒）`));
+        }, ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function sendCombinedBuckets(
+  buckets: Bucket[], contents: Map<string, string>,
+  cfg: ReturnType<typeof resolveGenerateApiConfig>, generateRaw: (c: any) => Promise<unknown>,
+): Promise<BucketRaw[] | null> {
+  try {
+    const requestPreview = adaptSummaryRequest(buildCombinedBucketsRequest(buckets, contents), cfg);
+    assertSummaryCompiled(requestPreview);
+    const safeCustomApi = cfg.custom_api && typeof sanitizeSamplingForModel === 'function'
+      ? sanitizeSamplingForModel(cfg.custom_api as Record<string, unknown>).customApi
+      : cfg.custom_api;
+    let skipWireSchema = resolveSummarySkipWireSchema(cfg, safeCustomApi);
+    const snapshot = {
+      actionId: `${SUMMARY_EXTRACT_ACTION_ID}.combined`,
+      promptId: buckets.map(b => b.kind).join('+'),
+      userInput: requestPreview.userInput,
+      compiled: { ...requestPreview.compiled, orderedPrompts: requestPreview.orderedPrompts },
+      jsonSchema: { name: `${SUMMARY_EXTRACT_ACTION_ID}_combined`, value: requestPreview.jsonSchema },
+      createdAt: new Date().toISOString(),
+    };
+    const result = await requestJsonWithRetry({
+      kind: `${SUMMARY_EXTRACT_ACTION_ID}.combined`,
+      userInput: requestPreview.userInput,
+      requireEnvelope: false,
+      recoverableParse: true,
+      repairJson: typeof repairSummaryJson === 'function' ? repairSummaryJson : undefined,
+      isCancelled: () => typeof _sendCancelled === 'boolean' && _sendCancelled,
+      request: async (input, attempt) => {
+        const genId = `th-sum-all-${Date.now().toString(36)}-${attempt}`;
+        if (typeof _activeSummaryGenId === 'string') _activeSummaryGenId = genId;
+        const makeCfg = (noSchema: boolean) => {
+          const genCfg: any = {
+            user_input: input,
+            ordered_prompts: requestPreview.orderedPrompts,
+            should_silence: true,
+            should_stream: cfg.should_stream ?? true,
+            generation_id: genId,
+          };
+          if (!noSchema) genCfg.json_schema = { name: `${SUMMARY_EXTRACT_ACTION_ID}_combined`, value: requestPreview.jsonSchema };
+          if (safeCustomApi) genCfg.custom_api = safeCustomApi;
+          return genCfg;
+        };
+        try {
+          return await callSummaryGenerateRaw(generateRaw, makeCfg(skipWireSchema), cfg.timeoutSec);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const isReject = typeof isWireSchemaRejectionError === 'function'
+            ? isWireSchemaRejectionError(msg)
+            : /bad request|400|422|response_format|json_schema/i.test(msg);
+          if (skipWireSchema || !isReject) throw err;
+          skipWireSchema = true;
+          if (typeof rememberWireSchemaFallback === 'function') rememberWireSchemaFallback(safeCustomApi);
+          return await callSummaryGenerateRaw(generateRaw, makeCfg(true), cfg.timeoutSec);
+        }
+      },
+      validate: value => {
+        const obj = value as any;
+        const map = obj && typeof obj === 'object' && obj.buckets && typeof obj.buckets === 'object' ? obj.buckets : null;
+        if (!map) throw new Error('合并提取结果缺少 buckets 字段');
+        const out: BucketResult[] = [];
+        for (const b of buckets) {
+          const bKey = b.key || `${b.kind}::${b.tasks[0]?.promptId || ''}`;
+          const bucketPayload = map[bKey] ?? map[b.kind];
+          const parsed = validateSummaryData(b.kind, bucketPayload, b.tasks.map(t => t.taskId));
+          const allItems: any[] = [];
+          for (const r of parsed.results) allItems.push(...(r.items || []));
+          out.push({ bucketKey: bKey, kind: b.kind, ok: true, items: normalizeItems(b.kind, allItems).items, taskIds: b.tasks.map(t => t.taskId) });
+        }
+        return out;
+      },
+    });
+    try {
+      const w = (typeof window !== 'undefined' ? window : globalThis) as any;
+      w.__th_summary_last_request__ = { preview: snapshot, result };
+    } catch { /* ignore */ }
+    if (isJsonEnvelopeSuccess(result.envelope)) {
+      return result.envelope.data.map((res, idx) => ({
+        kind: buckets[idx].kind,
+        ok: true,
+        raw: result.raw,
+        taskIds: buckets[idx].tasks.map(t => t.taskId),
+        retryCount: result.retryCount,
+        requestId: result.requestId,
+        result: res,
+      }));
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function runSendLoop(buckets: Bucket[], contents: Map<string, string>): Promise<BucketRaw[]> {
   const cfg = resolveGenerateApiConfig();
   const generateRaw = getGenerateRaw();
   if (!generateRaw) { toastr?.error?.('当前环境无 generateRaw 接口'); return []; }
+  _sendCancelled = false;
+  _activeSummaryGenId = '';
   openProgressModal();
   startStreamListener();
   const raws: BucketRaw[] = [];
+  if (buckets.length > 1) {
+    const totalTasks = buckets.reduce((s, b) => s + b.tasks.length, 0);
+    setProgress(`合并单次发送：${buckets.length} 类共 ${totalTasks} 个任务（共用 <materials>）…`, 0, 1);
+    setStream('');
+    const merged = await sendCombinedBuckets(buckets, contents, cfg, generateRaw);
+    if (merged && merged.length === buckets.length && !_sendCancelled) {
+      raws.push(...merged);
+      appendLog(`✓ 已用 1 次合并请求完成全部 ${buckets.length} 类提取（共 ${merged[0]?.raw.length || 0} 字${merged[0]?.retryCount ? `，纠错重试 ${merged[0].retryCount} 次` : ''}）`);
+      _activeSummaryGenId = '';
+      setProgress('发送完成', 1, 1);
+      stopStreamListener();
+      return raws;
+    }
+    if (!_sendCancelled) appendLog('合并单次提取未完整命中，自动降级为逐桶发送…');
+  }
   for (let i = 0; i < buckets.length; i++) {
+    if (_sendCancelled) {
+      appendLog('已取消剩余任务');
+      break;
+    }
     const b = buckets[i];
     const prompt = promptById(b.tasks[0].promptId);
     setProgress(`(${i + 1}/${buckets.length}) 发送：${prompt?.label || b.kind}（${b.tasks.length} 个任务）…`, i, buckets.length);
     setStream('');
     const r = await sendOneBucket(b, contents, prompt, cfg, generateRaw);
     raws.push(r);
+    if (_sendCancelled) {
+      appendLog(`✗ ${prompt?.label || b.kind} 已取消`);
+      break;
+    }
     if (r.ok) {
-      if (getIncrEnabled()) {
-        for (const t of b.tasks) recordIncrSent(t.book, t.entryName, contents.get(t.taskId) || '');
-      }
-      appendLog(`✓ ${prompt?.label || b.kind}：已收到 ${r.raw.length} 字输出`);
+      appendLog(`✓ ${prompt?.label || b.kind}：已收到 ${r.raw.length} 字输出${r.retryCount ? `（纠错重试 ${r.retryCount} 次）` : ''}`);
     } else appendLog(`✗ ${prompt?.label || b.kind} 失败：${r.error}`);
   }
-  setProgress('发送完成', buckets.length, buckets.length);
+  _activeSummaryGenId = '';
+  setProgress(_sendCancelled ? '已取消' : '发送完成', _sendCancelled ? raws.length : buckets.length, buckets.length);
   stopStreamListener();
   return raws;
 }
@@ -832,16 +1245,23 @@ function openProgressModal(): void {
   openModal2('AI 总结中', `<div class="th-ai-progress" style="padding:18px;display:grid;gap:10px">
     <div id="th-ai-prog-text" style="font-size:14px">准备发送…</div>
     <div style="height:8px;background:var(--bg3);border-radius:4px;overflow:hidden"><div id="th-ai-prog-bar" style="height:100%;width:0;background:var(--pink);transition:width .3s"></div></div>
-    <div style="display:flex;align-items:center;gap:8px"><span style="font-size:12px;color:var(--tx3)">实时输出</span><button class="th-btn th-btn-mini" id="th-ai-prog-copy" style="margin-left:auto"><i class="fa-solid fa-copy"></i> 复制</button></div>
+    <div style="display:flex;align-items:center;gap:8px"><span style="font-size:12px;color:var(--tx3)">实时输出</span><button class="th-btn th-btn-mini" id="th-ai-prog-copy" style="margin-left:auto"><i class="fa-solid fa-copy"></i> 复制</button><button class="th-btn th-btn-mini" id="th-ai-prog-cancel" style="color:var(--crimson)"><i class="fa-solid fa-stop"></i> 取消</button></div>
     <div id="th-ai-prog-stream" class="th-ai-stream" style="font-size:11px;color:var(--tx2);background:var(--bg2);border-radius:8px;padding:8px 10px;max-height:280px;overflow:auto;font-family:monospace;white-space:pre-wrap;min-height:48px"></div>
     <div id="th-ai-prog-log" style="font-size:12px;color:var(--tx3);max-height:120px;overflow:auto"></div>
   </div>`, { replace: true });
   qs('#th-ai-prog-copy')?.addEventListener('click', () => { copyText(_streamText); toastr?.success?.('已复制当前输出'); });
+  qs('#th-ai-prog-cancel')?.addEventListener('click', () => {
+    _sendCancelled = true;
+    stopActiveSummaryGen();
+    const btn = qs<HTMLButtonElement>('#th-ai-prog-cancel');
+    if (btn) { btn.disabled = true; btn.textContent = '取消中…'; }
+    toastr?.info?.('正在中止当前总结请求…');
+  });
 }
 
 function showOutputPreview(buckets: Bucket[], raws: BucketRaw[], contents: Map<string, string>): void {
   const anyOk = raws.some(r => r.ok && r.raw);
-  const allText = raws.filter(r => r.ok).map(r => r.raw).join('\n\n----\n\n');
+  const allText = raws.map(r => r.raw).filter(Boolean).join('\n\n----\n\n');
   const blocksHtml = raws.map((r, i) => {
     const prompt = promptById(buckets[i].tasks[0].promptId);
     const head = `<div style="display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--bg3);border-radius:8px;font-size:12px">
@@ -851,13 +1271,13 @@ function showOutputPreview(buckets: Bucket[], raws: BucketRaw[], contents: Map<s
     </div>`;
     const body = r.ok
       ? `<pre class="th-ai-raw" style="white-space:pre-wrap;word-break:break-word;font-family:monospace;font-size:11px;background:var(--bg2);border-radius:8px;padding:8px 10px;max-height:200px;overflow:auto;margin:4px 0 10px">${esc(r.raw)}</pre>`
-      : `<div style="font-size:11px;color:var(--gold);padding:6px 10px;margin-bottom:10px">${esc(r.error || '失败')}</div>`;
-    return head + body;
+      : `<div style="font-size:11px;color:var(--gold);padding:6px 10px">${esc(r.error || '失败')} · 未提交业务数据</div><pre class="th-ai-raw" style="white-space:pre-wrap;word-break:break-word;max-height:200px;overflow:auto;font-size:11px">${esc(r.raw || '（无返回原文）')}</pre>`;
+    return head + body + `<div style="font-size:11px;color:var(--tx3)">请求 ${esc(r.requestId || '未发出')} · 纠错重试 ${r.retryCount || 0} 次</div>`;
   }).join('');
   const html = `<div class="th-ai-preview" style="padding:14px;display:flex;flex-direction:column;gap:10px;height:min(560px,74vh)">
     <div style="font-size:13px;color:var(--tx2);line-height:1.6">${anyOk ? 'AI 已返回输出，确认后解析并注入。可先复制查看原文。' : '全部任务失败或返回为空，可重试发送或返回。'}</div>
     <div style="display:flex;justify-content:flex-end;gap:8px">
-      <button class="th-btn th-btn-mini" id="th-ai-pv-copy" ${anyOk ? '' : 'disabled'}><i class="fa-solid fa-copy"></i> 复制全部</button>
+      <button class="th-btn th-btn-mini" id="th-ai-pv-copy" ${allText ? '' : 'disabled'}><i class="fa-solid fa-copy"></i> 复制全部原文</button>
     </div>
     <div style="flex:1;overflow:auto;display:flex;flex-direction:column;gap:4px;padding-right:4px">${blocksHtml}</div>
     <div style="display:flex;justify-content:flex-end;gap:8px">
@@ -877,7 +1297,7 @@ function showOutputPreview(buckets: Bucket[], raws: BucketRaw[], contents: Map<s
     const results: BucketResult[] = [];
     for (let i = 0; i < raws.length; i++) {
       if (!raws[i].ok || !raws[i].raw) continue;
-      results.push(parseBucketRaw(buckets[i], raws[i].raw));
+      if (raws[i].result) results.push(raws[i].result!);
     }
     const totalItems = results.reduce((s, r) => s + r.items.length, 0);
     if (totalItems === 0) {
@@ -889,51 +1309,81 @@ function showOutputPreview(buckets: Bucket[], raws: BucketRaw[], contents: Map<s
   });
 }
 
-type BucketRaw = { kind: AiSummaryPromptKind; ok: boolean; raw: string; error?: string; taskIds: string[] };
+type BucketRaw = { kind: AiSummaryPromptKind; ok: boolean; raw: string; error?: string; taskIds: string[]; retryCount?: number; requestId?: string; result?: BucketResult };
 
 async function sendOneBucket(
   b: Bucket, contents: Map<string, string>, prompt: AiSummaryPrompt | undefined,
   cfg: ReturnType<typeof resolveGenerateApiConfig>, generateRaw: (c: any) => Promise<unknown>,
 ): Promise<BucketRaw> {
   try {
-    const userInput = buildBucketInput(b, contents, prompt!);
-    // 破限提示词置于 ordered_prompts[0]（一切之前），未启用则不加。
-    const ordered: any[] = [];
-    const jb = getActiveJailbreakText().trim();
-    if (jb) ordered.push({ role: 'system', content: jb });
-    ordered.push({ role: 'system', content: getActivePersonaText() + AI_SUMMARY_SYSTEM_PROMPT + getAiStyleSuffix() });
-    ordered.push('user_input');
-    const genCfg: any = {
-      user_input: userInput,
-      // ordered_prompts 自定义预设，绕开酒馆 RP 预设([Start a new chat])与绑定世界书
-      ordered_prompts: ordered,
-      json_schema: { name: 'ai_summary', value: buildJsonSchema(b.kind) },
-      should_silence: true,
-      should_stream: true,
+    const requestPreview = adaptSummaryRequest(buildBucketRequest(b, contents, prompt), cfg);
+    assertSummaryCompiled(requestPreview);
+    const bKey = b.key || `${b.kind}::${b.tasks[0]?.promptId || ''}`;
+    const safeCustomApi = cfg.custom_api && typeof sanitizeSamplingForModel === 'function'
+      ? sanitizeSamplingForModel(cfg.custom_api as Record<string, unknown>).customApi
+      : cfg.custom_api;
+    let skipWireSchema = resolveSummarySkipWireSchema(cfg, safeCustomApi);
+    const snapshot = {
+      actionId: SUMMARY_EXTRACT_ACTION_ID,
+      promptId: prompt?.label || b.kind,
+      userInput: requestPreview.userInput,
+      compiled: { ...requestPreview.compiled, orderedPrompts: requestPreview.orderedPrompts },
+      jsonSchema: { name: SUMMARY_EXTRACT_ACTION_ID, value: requestPreview.jsonSchema },
+      createdAt: new Date().toISOString(),
     };
-    if (cfg.custom_api) genCfg.custom_api = cfg.custom_api;
-    const ret = await generateRaw(genCfg);
-    const raw = typeof ret === 'string'
-      ? ret
-      : (ret && typeof ret === 'object' && 'content' in (ret as any)) ? String((ret as any).content) : JSON.stringify(ret);
-    if (!raw || !raw.trim()) return { kind: b.kind, ok: false, raw: '', error: 'AI 返回为空', taskIds: b.tasks.map(t => t.taskId) };
-    return { kind: b.kind, ok: true, raw, taskIds: b.tasks.map(t => t.taskId) };
+    const result = await requestJsonWithRetry({
+      kind: SUMMARY_EXTRACT_ACTION_ID,
+      userInput: requestPreview.userInput,
+      requireEnvelope: false,
+      recoverableParse: true,
+      repairJson: typeof repairSummaryJson === 'function' ? repairSummaryJson : undefined,
+      isCancelled: () => typeof _sendCancelled === 'boolean' && _sendCancelled,
+      request: async (input, attempt) => {
+        const genId = `th-sum-${Date.now().toString(36)}-${attempt}`;
+        if (typeof _activeSummaryGenId === 'string') _activeSummaryGenId = genId;
+        const makeCfg = (noSchema: boolean) => {
+          const genCfg: any = {
+            user_input: input,
+            ordered_prompts: requestPreview.orderedPrompts,
+            should_silence: true,
+            should_stream: cfg.should_stream ?? true,
+            generation_id: genId,
+          };
+          if (!noSchema) genCfg.json_schema = { name: SUMMARY_EXTRACT_ACTION_ID, value: requestPreview.jsonSchema };
+          if (safeCustomApi) genCfg.custom_api = safeCustomApi;
+          return genCfg;
+        };
+        try {
+          return await callSummaryGenerateRaw(generateRaw, makeCfg(skipWireSchema), cfg.timeoutSec);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const isReject = typeof isWireSchemaRejectionError === 'function'
+            ? isWireSchemaRejectionError(msg)
+            : /bad request|400|422|response_format|json_schema/i.test(msg);
+          if (skipWireSchema || !isReject) throw err;
+          skipWireSchema = true;
+          if (typeof rememberWireSchemaFallback === 'function') rememberWireSchemaFallback(safeCustomApi);
+          return await callSummaryGenerateRaw(generateRaw, makeCfg(true), cfg.timeoutSec);
+        }
+      },
+      validate: value => {
+        const parsed = validateSummaryData(b.kind, value, b.tasks.map(t => t.taskId));
+        const allItems: any[] = [];
+        for (const r of parsed.results) allItems.push(...(r.items || []));
+        return { bucketKey: bKey, kind: b.kind, ok: true, items: normalizeItems(b.kind, allItems).items, taskIds: b.tasks.map(t => t.taskId) };
+      },
+    });
+    try {
+      const w = (typeof window !== 'undefined' ? window : globalThis) as any;
+      w.__th_summary_last_request__ = { preview: snapshot, result };
+    } catch { /* ignore */ }
+    if (isJsonEnvelopeSuccess(result.envelope)) {
+      return { kind: b.kind, ok: true, raw: result.raw, taskIds: b.tasks.map(t => t.taskId), retryCount: result.retryCount, requestId: result.requestId, result: result.envelope.data };
+    }
+    return { kind: b.kind, ok: false, raw: result.raw, error: result.envelope.error, taskIds: b.tasks.map(t => t.taskId), retryCount: result.retryCount, requestId: result.requestId };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return { kind: b.kind, ok: false, raw: '', error: msg, taskIds: b.tasks.map(t => t.taskId) };
-  }
-}
-
-function parseBucketRaw(b: Bucket, raw: string): BucketResult {
-  try {
-    const parsed = parseAiResult(raw);
-    const allItems: any[] = [];
-    for (const r of parsed.results) allItems.push(...(r.items || []));
-    const norm = normalizeItems(b.kind, allItems);
-    return { kind: b.kind, ok: true, items: norm.items, taskIds: b.tasks.map(t => t.taskId) };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return { kind: b.kind, ok: false, error: msg, items: [], taskIds: b.tasks.map(t => t.taskId) };
   }
 }
 
@@ -969,13 +1419,23 @@ function startStreamListener(): void {
     const w = window as any;
     const root = getRoot();
     const evOn = (typeof w.eventOn === 'function' ? w.eventOn : null) || (root && typeof root.eventOn === 'function' ? root.eventOn : null);
-    const evOff = (typeof w.eventOff === 'function' ? w.eventOff : null) || (root && typeof root.eventOff === 'function' ? root.eventOff : null);
+    const evOff = (typeof w.eventRemoveListener === 'function' ? w.eventRemoveListener : null)
+      || (root && typeof root.eventRemoveListener === 'function' ? root.eventRemoveListener : null)
+      || (typeof w.eventOff === 'function' ? w.eventOff : null)
+      || (root && typeof root.eventOff === 'function' ? root.eventOff : null);
     const events = (w.iframe_events) || (root && root.iframe_events);
     if (typeof evOn !== 'function' || !events?.STREAM_TOKEN_RECEIVED_FULLY) return;
-    const handler = (fullText: string) => { setStream(String(fullText || '')); };
+    const handler = (fullText: string, eventGenId?: unknown) => {
+      if (_activeSummaryGenId && typeof eventGenId === 'string' && eventGenId && eventGenId !== _activeSummaryGenId) return;
+      setStream(String(fullText || ''));
+    };
     const ret = evOn(events.STREAM_TOKEN_RECEIVED_FULLY, handler);
-    // eventOn 返回卸载句柄（EventOnReturn），优先用它；否则记 evOff 兜底
-    _streamOff = typeof ret === 'function' ? ret : (typeof evOff === 'function' ? () => { try { evOff(events.STREAM_TOKEN_RECEIVED_FULLY, handler); } catch (e) { void e; } } : null);
+    // eventOn 返回卸载句柄（{ stop } 或函数），优先用它；否则记 evOff 兜底
+    _streamOff = typeof ret?.stop === 'function'
+      ? () => { try { ret.stop(); } catch (e) { void e; } }
+      : typeof ret === 'function'
+        ? ret
+        : (typeof evOff === 'function' ? () => { try { evOff(events.STREAM_TOKEN_RECEIVED_FULLY, handler); } catch (e) { void e; } } : null);
   } catch (e) { console.warn('[ai-summarize] 流式监听启动失败', e); }
 }
 function stopStreamListener(): void {
@@ -1090,7 +1550,7 @@ function openInjectConfirm(results: BucketResult[]): void {
     const wbMode = (qs<HTMLSelectElement>('#th-ai-wb-mode')?.value || 'dedupe') as InitialWriteMode;
     const picks = collectPicks(injectables);
     if (!picks.length) { toastr?.warning?.('未勾选任何项'); return; }
-    void doInject(injectables, picks, writeback, wbMode, results.flatMap(r => r.taskIds || []));
+    void doInject(injectables, picks, writeback, wbMode, results, LAST_SEND?.contents);
   });
   qs('#th-ai-inj-ctx')?.addEventListener('click', () => {
     const picks = collectPicks(injectables);
@@ -1178,20 +1638,27 @@ async function rerollBucket(kind: AiSummaryPromptKind, btn: HTMLButtonElement): 
   if (!LAST_SEND) { toastr?.warning?.('无可重生的上下文'); return; }
   const generateRaw = getGenerateRaw();
   if (!generateRaw) { toastr?.error?.('当前环境无 generateRaw 接口'); return; }
-  const bucket = LAST_SEND.buckets.find(b => b.kind === kind);
-  const ri = LAST_SEND.results.findIndex(r => r.kind === kind);
-  if (!bucket || ri < 0) { toastr?.warning?.('未找到该桶任务'); return; }
-  const prompt = promptById(bucket.tasks[0].promptId);
+  const matchingBuckets = LAST_SEND.buckets.filter(b => b.kind === kind);
+  if (!matchingBuckets.length) { toastr?.warning?.('未找到该桶任务'); return; }
   const cfg = resolveGenerateApiConfig();
   btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 重生中…';
-  toastr?.info?.(`正在重新生成「${prompt?.label || kind}」…`);
-  const raw = await sendOneBucket(bucket, LAST_SEND.contents, prompt, cfg, generateRaw);
-  const newRes: BucketResult = raw.ok && raw.raw
-    ? parseBucketRaw(bucket, raw.raw)
-    : { kind, ok: false, error: raw.error, items: [], taskIds: bucket.tasks.map(t => t.taskId) };
-  LAST_SEND.results[ri] = newRes;
-  if (newRes.ok) toastr?.success?.(`已重新生成「${prompt?.label || kind}」：${newRes.items.length} 项`);
-  else toastr?.error?.(`重生失败：${newRes.error}`);
+  let totalItems = 0;
+  let lastErr = '';
+  for (const bucket of matchingBuckets) {
+    const bKey = bucketKeyOf(bucket);
+    const ri = LAST_SEND.results.findIndex(r => (r.bucketKey ? r.bucketKey === bKey : r.kind === kind));
+    const prompt = promptById(bucket.tasks[0].promptId);
+    const raw = await sendOneBucket(bucket, LAST_SEND.contents, prompt, cfg, generateRaw);
+    const newRes: BucketResult = raw.ok && raw.result
+      ? raw.result
+      : { bucketKey: bKey, kind, ok: false, error: raw.error, items: [], taskIds: bucket.tasks.map(t => t.taskId) };
+    if (ri >= 0) LAST_SEND.results[ri] = newRes;
+    else LAST_SEND.results.push(newRes);
+    if (newRes.ok) totalItems += newRes.items.length;
+    else lastErr = newRes.error || '未知错误';
+  }
+  if (!lastErr) toastr?.success?.(`已重新生成「${MANAGED_CFG[kind as ManagedKind]?.label || kind}」：${totalItems} 项`);
+  else toastr?.error?.(`部分或全部重生失败：${lastErr}`);
   openInjectConfirm(LAST_SEND.results);
 }
 
@@ -1200,9 +1667,11 @@ async function doInject(
   picks: { idx: number; conflict: 'skip' | 'overwrite' | 'merge' | 'copy' }[],
   writeback: boolean,
   wbMode: InitialWriteMode,
-  taskIds: string[],
+  results: BucketResult[],
+  contents?: Map<string, string>,
 ): Promise<void> {
   let injected = 0, skipped = 0, copied = 0, merged = 0;
+  const committedKinds = new Set<AiSummaryPromptKind>();
   const wbByKind = new Map<ManagedKind, InitialWriteItem[]>();
   const addWb = (kind: ManagedKind, item: InitialWriteItem) => {
     if (!wbByKind.has(kind)) wbByKind.set(kind, []);
@@ -1243,7 +1712,8 @@ async function doInject(
     const mergedTags = (it.exists && p.conflict === 'merge' && existingItem) ? existingItem.tags : it.tags;
     const keepLinks = (it.exists && p.conflict === 'merge' && existingItem) ? existingItem.links : undefined;
     const keepInject = (it.exists && p.conflict === 'merge' && existingItem) ? existingItem.inject : undefined;
-    addManagedItem(kindKey, name, { desc, tags: mergedTags, links: keepLinks, inject: keepInject });
+    addManagedItem(kindKey, name, { favorite: existingItem?.favorite, locked: existingItem?.locked, order: existingItem?.order, desc, tags: mergedTags, links: keepLinks, inject: keepInject });
+    committedKinds.add(it.kind);
     if (writeback) addWb(kindKey, { name, desc, tags: mergedTags });
   }
 
@@ -1261,8 +1731,19 @@ async function doInject(
 
   closeModal2();
   toastr?.success?.(`已注入 ${injected} 项${merged ? `、合并 ${merged} 项` : ''}${copied ? `、建副本 ${copied} 项` : ''}${skipped ? `、跳过 ${skipped} 项` : ''}${wbSummary}`);
+  // 只有用户确认并确实写入/合并/复制了至少一项后，才消耗对应桶的增量指纹。
+  // 发送成功但取消、全选跳过或解析后无可注入内容，都不会让下一轮误跳过原条目。
+  const committedTaskIds = new Set<string>();
+  for (const result of results) {
+    if (!committedKinds.has(result.kind)) continue;
+    for (const taskId of result.taskIds || []) {
+      committedTaskIds.add(taskId);
+      const task = getTasks().find(t => t.taskId === taskId);
+      if (getIncrEnabled() && task && contents) recordIncrSent(task.book, task.entryName, contents.get(taskId) || '');
+    }
+  }
   // 只清本轮已执行的任务（按 taskId），其它排队任务保留
-  for (const id of taskIds) { try { removeTask(id); } catch (e) { void e; } }
+  for (const id of committedTaskIds) { try { removeTask(id); } catch (e) { void e; } }
   renderPanel();
 }
 

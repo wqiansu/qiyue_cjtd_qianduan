@@ -1,0 +1,473 @@
+/* ══════════════════════════════════════════════════════════════════════════
+   外观引擎层（status-bar-粉白-appearance.css）
+   ──────────────────────────────────────────────────────────────────────────
+   这一层的唯一职责：把 modules/appearance-settings.ts 注入的 `--ap-*` 变量
+   接到**真实载体**上。
+
+   起因是一个结构性错误。上一版外观设置把所有控制都写在 `.th-status-wrapper`
+   上（data-radius / style.fontSize / style.filter），但实测 DOM 链是：
+
+       .thw-app → .th-phone-stage → .th-phone-screen → .th-phone-frame
+               → .th-phone.th-phone-pad → .th-modal-body-2 → .th-center-body
+
+   20 个 app **压根不在 .th-status-wrapper 里面**，于是那些设置全成空转：
+   全站 `[data-radius]` 0 处、"字号"只改了面板里几个字、饱和度对 app 无效。
+
+   现在统一走 `:root` 上的 CSS 变量（唯一同时罩住面板与 app 的层），
+   由本文件逐类接上。所有默认值与改造前**逐项对齐**，不改设置时不产生视觉差：
+
+       载体            改造前      默认令牌
+       卡片圆角         16px      --ap-r-card    = 16
+       按钮圆角          9px      --ap-r-btn     = 9
+       面板圆角         24px      --ap-r-panel   = 24
+       弹窗圆角         20px      --ap-r-modal   = 20
+       卡片内边距  15/17/17       --card-pad     = 15px 17px 17px
+       卡片边框    1px #f2ebf0    --ap-line-w/c  = 1px #f2ebf0
+       缩放              1        --ap-fs        = 1
+
+   ★ 一条硬约束（Shell.vue 里写着，踩过）：
+     `.th-fab-panel` 上**不能**出现 filter / backdrop-filter / transform /
+     perspective —— 它会变成面板内 position:fixed 子元素的包含块，顶栏弹窗、
+     悬停提示、大图覆盖层全部定位错乱。所以：
+       · "色彩浓度"不用 filter，改为在 JS 里调色板饱和度（见 ts 的 saturate()）
+       · "玻璃强度"只落在侧栏/顶栏/浮层卡这类叶子容器上
+   ══════════════════════════════════════════════════════════════════════════ */
+
+
+/* ── 1. 圆角 ─────────────────────────────────────────────────────────────
+   只改「有形状意义」的七类载具：面板 / 弹窗 / 卡片 / 按钮 / 输入 / 徽标 /
+   导航选中。不逐个改 app 内部的小圆角 —— 那些是排版细节（气泡尾巴、进度条、
+   封面遮罩），跟着档位跳动反而会破版。
+
+   ★ 选择器为什么是「.thw-content-pad > .thw-sec」而不是「-set-detail .thw-sec」：
+     实测微信设置页的祖先链是
+        .thw-sec → .thw-content-pad → .thw-content.thw-wx-settings → .thw-body → .thw-app
+     **没有 .thw-set2-detail**（微信设置是自带导航栏的一体页，不走「左导航 +
+     右详情」的骨架）。沿用 settings.css 那套 `:is(…-set-detail…)` 选择器，
+     微信、日记这类 app 一条都命中不了 —— 第一版引擎层就是栽在这里：
+     变量已经是 26px，卡片还是 16px。
+     改成「内容区直接子级」既覆盖到所有 app，又避开记忆右栏那种
+     `.thw-mem-insp > .thw-sec`（它是 12px 内边距的窄栏卡，不该被密度档拉宽）。
+
+   ★ 为什么用 !important：本层是**用户选择优先**的覆盖层，而各 app 有自己的
+     `.thw-app.thw-wx-app .thw-wx-settings .thw-sec`（0,4,0）这类规则。
+     不写 !important 时，同一属性在 20 个 app 里有的生效有的不生效 ——
+     那比不生效更难查。只对「圆角/内边距/边框/阴影」四个几何属性写，
+     不碰颜色。                                                          */
+.th-fab-panel {
+  border-radius: var(--ap-r-panel, 24px);
+}
+.th-modal-2,
+.th-modal-2 .th-modal-body-2 {
+  border-radius: var(--ap-r-modal, 20px);
+}
+.th-modal-2 .th-modal-body-2 {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.thw-app :is(.thw-content-pad, [class*="-set-detail"], .thw-set2-detail) > .thw-sec,
+.thw-app :is(.thw-set2-detail, [class*="-set-detail"]) .thw-sec,
+.thw-app .thw-set-card,
+.thw-app .thw-card {
+  border-radius: var(--ap-r-card, 16px) !important;
+}
+.thw-btn,
+.thw-btn-primary,
+.th-btn,
+.th-btn-primary,
+.th-btn-sm,
+.th-btn-xs,
+.thw-btn-mini {
+  border-radius: var(--ap-r-btn, 9px);
+}
+.thw-input,
+.th-input,
+.th-edit-input,
+.th-edit-select,
+.thw-select,
+.thw-textarea {
+  border-radius: var(--ap-r-input, 8px);
+}
+/* 导航选中态：原为 9~10px 的小圆角块 */
+.thw-set2-nav-on,
+.thw-set2-nav-item,
+[class*="setnav-on"],
+.th-center-nav-item,
+.thw-nav-item {
+  border-radius: var(--ap-r-nav, 12px);
+}
+/* 徽标/角标：本来就该跟着「软硬」走，胶囊模式变成小药片 */
+.thw-badge,
+.thw-chip,
+.thw-tag,
+.thw-wx-tab.on,
+.thw-seg.on {
+  border-radius: var(--ap-r-chip, 8px);
+}
+
+
+/* ── 2. 阴影 ─────────────────────────────────────────────────────────────
+   面板/弹窗用最大档（原来面板是 0 2px 8px + 0 18px 60px 双层自定义，
+   这里保留双层结构，只是把「远层」换成令牌，避免立体档位失效）。      */
+.th-fab-panel {
+  box-shadow: var(--ap-sh-1, 0 2px 8px rgba(90, 40, 70, .06)), var(--ap-sh-3, 0 24px 64px rgba(90, 40, 70, .16));
+}
+.th-modal-2 {
+  box-shadow: var(--ap-sh-3, 0 24px 64px rgba(90, 40, 70, .16));
+}
+.thw-app :is(.thw-content-pad, [class*="-set-detail"]) > .thw-sec,
+.thw-app :is(.thw-set2-detail) .thw-sec {
+  box-shadow: none; /* 设置页卡片一直是无影的：面靠线分，不靠影 */
+}
+/* 卡片只在「立体」档给一点点抬起，扁平/柔和两档保持无影 */
+:root[data-shadow="deep"] .thw-app .thw-sec {
+  box-shadow: var(--ap-sh-1, 0 2px 8px rgba(90, 40, 70, .06));
+}
+
+
+/* ── 3. 描边 ─────────────────────────────────────────────────────────────
+   无 / 细 / 明显 三档。这条是新增项，默认「细」= 现状 1px #f2ebf0。
+   注意：`border-width: 0` 会让卡片少 1px 高度，用 box-sizing 兜住即可。 */
+.thw-app :is(.thw-content-pad, [class*="-set-detail"]) > .thw-sec,
+.thw-app :is(.thw-set2-detail) .thw-sec {
+  border-width: var(--ap-line-w, 1px) !important;
+  border-color: var(--ap-line-c, #f2ebf0) !important;
+}
+.thw-app .thw-input,
+.thw-app .th-input,
+.thw-app .th-edit-input,
+.thw-app .th-edit-select {
+  border-width: var(--ap-line-w, 1px);
+  border-color: var(--ap-line-c, #f2ebf0);
+}
+
+
+/* ── 4. 密度 ─────────────────────────────────────────────────────────────
+   compact / normal / loose 三档，落到三个真正影响「一屏能看多少」的地方：
+   卡片内边距、卡片内元素间距、内容区留白。                            */
+.thw-app :is(.thw-content-pad, [class*="-set-detail"]) > .thw-sec,
+.thw-app :is(.thw-set2-detail) .thw-sec {
+  padding: var(--card-pad, 15px 17px 17px) !important;
+  gap: var(--card-gap, 12px);
+}
+.thw-app .thw-content-pad {
+  padding: var(--ap-pad-page, 16px 18px 18px);
+  gap: var(--card-gap, 12px);
+}
+/* 设置页左导航：密度档跟着缩，紧凑档一屏多放两项 */
+.thw-app .thw-set2-nav-item,
+.thw-app [class*="setnav"] {
+  padding-top: calc(6px * var(--ap-fs, 1));
+  padding-bottom: calc(6px * var(--ap-fs, 1));
+}
+
+
+/* ── 5. 字号 = 真缩放 ────────────────────────────────────────────────────
+   20 个 app 的字号全是写死的 px（全站 font-size 用 em/rem 的地方 0 处），
+   所以「改 wrapper 的 font-size」不可能有用 —— 这正是上一版字号无效的原因。
+
+   这里改用 zoom：
+     · app 侧：`.thw-app` 上直接 zoom。它是 flex:1 填满 phone 屏的，
+       实测 zoom 1.14 时布局宽 1136→996、视觉占位仍是 1136 —— 即
+       「画面不变大，内容整体变大」，正是用户想要的。
+     · 面板侧：`.th-status-wrapper` 上 zoom 必须同时把 width/height 除以
+       同一系数，否则布局盒被撑出面板（实测：zoom 后视觉盒 880×640 不变，
+       内容 772 布局宽 ×1.14 = 880，正好贴回原尺寸）。               */
+.thw-app {
+  zoom: var(--ap-fs, 1);
+}
+.th-status-wrapper {
+  zoom: var(--ap-fs, 1);
+  width: calc(100% / var(--ap-fs, 1));
+  height: calc(100% / var(--ap-fs, 1));
+}
+
+
+/* ── 6. 行高 ─────────────────────────────────────────────────────────────
+   `--pw-lh-base` 原本定义了却 0 处引用。行高设在这里做继承基线：
+   自己写了 line-height 的元素（标题、单行胶囊）不受影响，正文才会变。  */
+.thw-app,
+.th-fab-panel,
+.th-modal-2 {
+  line-height: var(--ap-lh, 1.62);
+}
+
+
+/* ── 7. 强调用法（实心 / 描边） ─────────────────────────────────────────
+   描边模式把「大块玫瑰」变成「白底 + 玫瑰字 + 玫瑰细线」，整站重色块
+   立刻少一半。这是新增项，默认实心 = 现状。
+
+   ★ 为什么这里必须 !important：第一版没加，probe 出来的结果是这样的 ——
+       微信主按钮 color = #813945（我的）、border = rgba(6,160,80,.35)（微信绿）
+     文字是玫瑰、边框是品牌绿，比不生效更难看。原因是各 app 自己写过
+     `.thw-wx-xxx .thw-btn-primary { border-color: … }` 这类 (0,3,0) 规则。
+     本层是「用户选择优先」的覆盖层，整层统一 !important，不逐个比特异性。 */
+.thw-app .thw-btn-primary:not(.thw-evo-hub-pulsebtn),
+.thw-app .th-btn-primary:not(.thw-evo-hub-pulsebtn),
+.th-modal-2 .th-btn-primary:not(.thw-evo-hub-pulsebtn) {
+  background: var(--ap-btn-bg, linear-gradient(180deg, #f1798d 0%, #ef6a80 100%)) !important;
+  color: var(--ap-btn-fg, #ffffff) !important;
+  border: 1px solid var(--ap-btn-bd, transparent) !important;
+  box-shadow: var(--ap-btn-sh, 0 4px 12px rgba(239, 106, 128, .28)) !important;
+}
+/* 选中态：实心=玫瑰底白字；描边=淡玫瑰底玫瑰字（不用纯白，否则和未选中撞） */
+.thw-app .thw-set2-nav-on,
+.thw-app [class*="setnav-on"] {
+  background: var(--ap-btn-bg, linear-gradient(180deg, #f1798d 0%, #ef6a80 100%)) !important;
+  color: var(--ap-btn-fg, #ffffff) !important;
+  box-shadow: var(--ap-btn-sh, 0 4px 12px rgba(239, 106, 128, .28)) !important;
+}
+
+
+/* ── 8. 头像形状 ─────────────────────────────────────────────────────────
+   三类命名并存（-av / -ava / -avatar / -portrait），一次覆盖。
+   `overflow: hidden` 必须给：方糖/方形下 img 会把圆角撑回来。
+   !important 是因为各 app 给头像写过 `border-radius:50%`（如 .thw-my-pe-av），
+   不压掉的话只有少数几个头像会变形 —— 局部变形比全不变形更难看。      */
+.thw-app [class$="-av"],
+.thw-app [class*="-ava"],
+.thw-app [class*="-avatar"],
+.thw-app [class*="-portrait"] {
+  border-radius: var(--ap-av-r, 50%) !important;
+  overflow: hidden;
+}
+.thw-app [class$="-av"] > img,
+.thw-app [class*="-ava"] > img {
+  border-radius: inherit;
+}
+
+
+/* ── 9. 面板通透度 ───────────────────────────────────────────────────────
+   100% = 纯白不透明（现状）；越小越能透出下面的底色与薄雾。
+   只作用在「卡片 / 侧栏 / 顶栏」这类大面积面，不动文字与按钮。        */
+.thw-app :is(.thw-set2-detail, [class*="-set-detail"], .thw-my-setdetail, .th-evo-setdetail) .thw-sec,
+.thw-app .thw-side,
+.thw-app [class*="-side"] {
+  background-color: var(--ap-surf, #ffffff);
+}
+.thw-app .thw-topbar,
+.th-status-wrapper .th-topbar {
+  background-color: var(--ap-surf-2, #fdfbfd);
+}
+
+
+/* ── 10. 玻璃强度 ────────────────────────────────────────────────────────
+   只落在叶子容器（侧栏 / 顶栏 / 速览卡），**绝不落在 .th-fab-panel 或
+   .th-modal-2** —— 见文件头那条硬约束。                               */
+.thw-app .thw-side,
+.thw-app [class$="-side"],
+.th-fab-snap,
+.th-center-nav {
+  -webkit-backdrop-filter: blur(var(--ap-glass-blur, 0px));
+  backdrop-filter: blur(var(--ap-glass-blur, 0px));
+}
+
+
+/* ── 11. 底色与背景浓度 ──────────────────────────────────────────────────
+   底色原来只画在 `.th-status-wrapper` 上（settings.css 的 [data-bg] 八条），
+   而 app 在 phone 框里，所以「进 app 就看不见底色」。这里把同一张渐变
+   补到 phone 屏上，并用一层白纱实现「背景浓度」（0% = 全白纱 → 看不见底色）。
+   白纱用 linear-gradient 叠在渐变之前，不需要 color-mix，老内核也认。 */
+.th-phone-screen,
+.th-phone-frame {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, var(--ap-bg-veil, 0)), rgba(255, 255, 255, var(--ap-bg-veil, 0))),
+    var(--ap-bg-img, none);
+  background-size: auto, auto;
+}
+.th-status-wrapper {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, var(--ap-bg-veil, 0)), rgba(255, 255, 255, var(--ap-bg-veil, 0))),
+    var(--ap-bg-img, none);
+}
+/* 没有实底色的 app 也不要紧：给出极淡的底色反光即可（.thw-app 自己多为白底） */
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+   12. 外观面板本身：新增控件的样式
+   ──────────────────────────────────────────────────────────────────────────
+   这一版新增了三类控件，都是老面板里没有的：
+     · 辅助色行（1 个「跟随」+ 14 个素色小块）
+     · 滑块（背景浓度 / 通透度 / 玻璃强度）带数值标签
+     · 头像形状小样（圆 / 方糖 / 方）
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* 14 色 + 自定义 = 15 格。5 列 × 3 行正好排满，不留孤儿。 */
+.th-modal-2.th-center .th-ap-sws {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px 4px;
+}
+
+/* —— 辅助色：一行放得下「跟随 + 14 色」—— */
+.th-modal-2.th-center .th-ap-a2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.th-modal-2.th-center .th-ap-sw-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px 0 6px;
+  border: 1px solid #f0e2ea;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 10.5px;
+  color: #8b7383;
+}
+.th-modal-2.th-center .th-ap-sw-auto i.th-ap-sw-auto-ico {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: conic-gradient(from 210deg, #ef6a80, #a874f0, #4aa6e0, #3fae86, #ef6a80);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .7);
+}
+.th-modal-2.th-center .th-ap-sw-auto.on {
+  border-color: #f2b6c6;
+  background: #fdf1f5;
+  color: #a8455f;
+  font-weight: 700;
+}
+/* 素色小块：18px 圆点，没有文字，密集排列时像一排真实颜料 */
+.th-modal-2.th-center .th-ap-sw-mini {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid #efe4ea;
+  background: none;
+  overflow: hidden;
+  transition: transform .12s ease;
+}
+.th-modal-2.th-center .th-ap-sw-mini > i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+.th-modal-2.th-center .th-ap-sw-mini:hover { transform: scale(1.12); }
+.th-modal-2.th-center .th-ap-sw-mini.on {
+  border-color: transparent;
+  box-shadow: 0 0 0 1.5px #fff, 0 0 0 3px currentColor;
+  color: #ef6a80;
+}
+
+/* —— 滑块：轨道 4px、白底钮、右侧数值贴右 —— */
+.th-modal-2.th-center .th-ap-slider {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.th-modal-2.th-center .th-ap-slider input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 18px;
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  background: none;
+  cursor: pointer;
+}
+.th-modal-2.th-center .th-ap-slider input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 3px;
+  background: #f2e4ec;
+}
+.th-modal-2.th-center .th-ap-slider input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid #ef6a80;
+  box-shadow: 0 1px 4px rgba(150, 60, 100, .22);
+}
+.th-modal-2.th-center .th-ap-slider > b {
+  flex: 0 0 auto;
+  min-width: 34px;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #a8455f;
+}
+
+/* —— 标签第二行小字（「面板通透度 / 越小越能透出底色」）—— */
+.th-modal-2.th-center .th-ap-lab small {
+  display: block;
+  margin-top: 2px;
+  font-size: 9.5px;
+  font-weight: 400;
+  line-height: 1.35;
+  color: #b39caa;
+  letter-spacing: 0;
+}
+
+/* —— 头像形状小样：8px 的方块，圆角演示形状本身 —— */
+.th-modal-2.th-center .th-ap-avs {
+  display: block;
+  width: 9px;
+  height: 9px;
+  margin-right: 4px;
+  background: currentColor;
+  opacity: .55;
+}
+.th-modal-2.th-center .th-ap-seg.on .th-ap-avs,
+.th-modal-2.th-center .th-ap-seg.on .th-ap-rs { opacity: 1; }
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+   13. 外观面板 · 控件排布修正（probe 之后）
+   ──────────────────────────────────────────────────────────────────────────
+   实测（1440 宽、面板内两栏各 310px）：
+     · `.th-ap-lab` 只有 62px —— 「面板通透度 / 越小越能透出底色」
+       「强调用法 / 实心按钮·选中块」四组提示语被压成竖排，行高忽高忽低
+     · `.th-ap-a2` 是 flex-wrap：一个 24px 的「跟随」药丸 + 14 个 18px 圆点
+       在 248px 里断成 10 + 5，且药丸与圆点基线差 3px，看着像没对齐
+
+   改两处：标签列 62 → 74；辅助色换栅格（「跟随」占 3 格），圆点与药丸
+   同一套 align-items: center。信息一个不删，只是把它们摆齐。
+   ══════════════════════════════════════════════════════════════════════════ */
+.th-modal-2.th-center .th-ap-lab {
+  flex: 0 0 74px;
+}
+.th-modal-2.th-center .th-ap-lab small {
+  font-size: 9px;
+  line-height: 1.35;
+}
+/* 8 列是有算过的：14 个圆点 + 「跟随」占 2 格 = 16 格 = 8×2，两行排满不留孤儿。
+   用 auto-fill 会算成 9 列 → 9 + 7，最后一行歪着挂两个，比现在难看。 */
+.th-modal-2.th-center .th-ap-a2 {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-items: center;
+  gap: 6px 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.th-modal-2.th-center .th-ap-a2 > .th-ap-sw-auto {
+  grid-column: span 2;
+  justify-self: stretch;
+}
+.th-modal-2.th-center .th-ap-a2 > .th-ap-sw-auto {
+  padding: 0 6px 0 5px;
+  justify-content: center;
+}
+/* 底色 14 块：4 列会排成 4/4/4/2（最后一行挂两个）。7×2 正好满。 */
+.th-modal-2.th-center .th-ap-bgs {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+/* ==================== Phase 2: 外观令牌全表面覆盖（悬浮球面板 / 速览卡 / 注入台） ==================== */
+.th-fab-panel, .th-fab-snap, .th-tap-modal {
+  border-color: var(--ap-line-c, var(--pw-line, #f2ebf0));
+  box-shadow: var(--ap-sh-3, var(--pw-sh-3, 0 24px 64px rgba(146, 58, 104, 0.16)));
+}
+.th-tap-modal {
+  border-radius: var(--ap-r-modal, 22px);
+}

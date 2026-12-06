@@ -1,5 +1,5 @@
 import re, os, glob
-base = 'c:/cursor/ewai/tavern_helper_template-main/src/前端悬浮球V1'
+base = 'c:/cursor/ewai/src/前端悬浮球V1'
 txt = open(base + '/lib/icons.ts', encoding='utf-8').read()
 reg = set()
 for m in re.finditer(r'''(?m)^\s*(['"]?)([A-Za-z0-9_-]+)\1\s*:\s*inner\(''', txt):

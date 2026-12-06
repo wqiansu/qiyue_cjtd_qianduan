@@ -1,6 +1,8 @@
 // 微信数据层：纯数据读写，落 _th_world_wechat_v1（单 blob）。不碰 DOM、不碰 generate。
 // 记忆 sessionId 约定：'wx_' + chatId（appId='wechat'），由 wechat.ts 在建会话时 ensureSession。
 import { WORLD_LS_KEYS, readWorldJson, writeWorldJson } from './world-store';
+import { getWorldBalance, setWorldBalance } from './wallet-store';
+import { builtinStickers, isBuiltinStickerId, LEGACY_BUILTIN_IDS } from './wx-stickers';
 
 export type WxMsgKind = 'text' | 'image' | 'sticker' | 'desc' | 'voice' | 'system' | 'transfer' | 'redpacket' | 'location' | 'call';
 export type WxMessage = {
@@ -30,7 +32,6 @@ export type WxMessage = {
 export type WxChatKind = 'single' | 'group';
 export type WxChatSettings = {
   readFloors: number;      // 读取酒馆正文楼数（0=不读）
-  injectEnabled: boolean;  // 把本次交互摘要注入下次酒馆生成（默认关）
   groupAutoSpeaker: boolean; // 群聊：true=AI 自选发言角色；false=玩家每轮指定
   aiPresetName?: string;   // 可选指定 API 预设（空=跟随全局）
   multiSpeaker?: boolean;  // 群聊：一轮允许多位成员发言（默认 true）
@@ -67,7 +68,7 @@ export type WxMoment = {
   comments: WxMomentComment[];
 };
 
-export type WxSticker = { id: string; name: string; url?: string; desc?: string };
+export type WxSticker = { id: string; name: string; url?: string; desc?: string; cat?: string };
 
 // 玩家个人资料：昵称/头像/签名/微信号/形象 tag
 export type WxUserInfo = {
@@ -80,7 +81,6 @@ export type WxUserInfo = {
 
 // 微信全局设置
 export type WxSettings = {
-  useWorldbook: boolean;      // 上下文注入世界书总开关
   worldbookIds: string[];     // [兼容旧数据] 整本绑定的世界书名
   worldbookEntryKeys?: string[]; // 条目级选择 `${book} ${entry}`，优先于 worldbookIds
   chatBg?: string;            // 聊天背景：URL 或预设关键字（dream/star/dark…）
@@ -124,13 +124,8 @@ export type WechatData = {
   wallet: WxWallet;
 };
 
-// 预置表情（emoji 文本占位，玩家可加自定义图）
-const BUILTIN_STICKERS: WxSticker[] = [
-  { id: 'st_smile', name: '😊 微笑' }, { id: 'st_laugh', name: '😂 大笑' },
-  { id: 'st_love', name: '😍 喜欢' }, { id: 'st_cry', name: '😭 大哭' },
-  { id: 'st_shy', name: '😳 害羞' }, { id: 'st_angry', name: '😠 生气' },
-  { id: 'st_ok', name: '👌 好的' }, { id: 'st_heart', name: '❤️ 爱心' },
-];
+// 预置表情：见 lib/world/wx-stickers.ts（8 类 emoji + 颜文字 + 网络梗图，共 310 个）。
+// 这里只保留「合并」逻辑：内置全量每次现算，localStorage 只存玩家自定义的那部分。
 
 function uid(p: string): string { return `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`; }
 export function wxChatId(): string { return uid('wx'); }
@@ -138,7 +133,7 @@ export function wxSessionId(chatId: string): string { return 'wx_' + chatId; }
 
 export const DEFAULT_USER_INFO: WxUserInfo = { name: '', avatar: '', signature: '', wxid: '', naiTags: '' };
 export const DEFAULT_WX_SETTINGS: WxSettings = {
-  useWorldbook: false, worldbookIds: [], chatBg: '', bubbleCss: '',
+  worldbookIds: [], chatBg: '', bubbleCss: '',
   syncEnabled: false, memoryEnabled: true, readFloorsGlobal: 0,   // 世界书同步默认关，防止玩家不知情时往角色卡世界书注入大量 token
   timelineMode: 'world', worldAnchorText: '', worldAnchorTs: 0, affinityAffects: true,
   proactiveEnabled: true, proactiveLastFloor: 0,
@@ -158,18 +153,24 @@ export function getWechatData(): WechatData {
     chats: Array.isArray(raw.chats) ? raw.chats : [],
     messages: raw.messages && typeof raw.messages === 'object' ? raw.messages : {},
     moments: Array.isArray(raw.moments) ? raw.moments : [],
-    stickers: Array.isArray(raw.stickers) && raw.stickers.length ? raw.stickers : BUILTIN_STICKERS.slice(),
+    stickers: (Array.isArray(raw.stickers) ? raw.stickers : [])
+      // 老版本那 8 个内置占位混在自定义里，升级后必须剔掉，否则和新库重复
+      .filter(s => s && typeof s.id === 'string' && !isBuiltinStickerId(s.id) && !LEGACY_BUILTIN_IDS.has(s.id)),
     userInfo: { ...DEFAULT_USER_INFO, ...ui },
     settings: { ...DEFAULT_WX_SETTINGS, ...st },
     wallet: { ...DEFAULT_WALLET, ...wl },
   };
 }
 function saveWechatData(d: WechatData): void {
-  writeWorldJson(WORLD_LS_KEYS.wechat, d);
+  // 内置那 310 个每次由 builtinStickers() 现算，不落库 —— 否则每次存盘都白写十几 KB
+  writeWorldJson(WORLD_LS_KEYS.wechat, {
+    ...d,
+    stickers: d.stickers.filter(s => !isBuiltinStickerId(s.id)),
+  });
 }
 
 export const DEFAULT_CHAT_SETTINGS: WxChatSettings = {
-  readFloors: 0, injectEnabled: false, groupAutoSpeaker: true,
+  readFloors: 0, groupAutoSpeaker: true,
   multiSpeaker: true, maxSpeakers: 3, maxBubbles: 5, readReceipt: true,
 };
 
@@ -324,13 +325,14 @@ export function addMomentComment(momentId: string, authorId: string, text: strin
 }
 
 // ==================== 表情 ====================
-export function getStickers(): WxSticker[] { return getWechatData().stickers; }
+export function getStickers(): WxSticker[] { return [...builtinStickers(), ...getWechatData().stickers]; }
 export function addSticker(name: string, url?: string, desc?: string): void {
   const d = getWechatData();
-  d.stickers.push({ id: uid('st'), name: name.trim() || '表情', url, desc });
+  d.stickers.push({ id: uid('st'), name: name.trim() || '表情', url, desc, cat: 'mine' });
   saveWechatData(d);
 }
 export function deleteSticker(id: string): void {
+  if (isBuiltinStickerId(id)) return;   // 内置表情不可删（面板里也不给删除按钮）
   const d = getWechatData();
   d.stickers = d.stickers.filter(s => s.id !== id);
   saveWechatData(d);
@@ -364,10 +366,13 @@ export function updateWxSettings(patch: Partial<WxSettings>): void {
   saveWechatData(d);
 }
 export function getWallet(): WxWallet {
-  return getWechatData().wallet;
+  return { ...getWechatData().wallet, balance: getWorldBalance() };
 }
 export function updateWallet(patch: Partial<WxWallet>): void {
   const d = getWechatData();
+  if (typeof patch.balance === 'number' && Number.isFinite(patch.balance)) {
+    patch = { ...patch, balance: setWorldBalance(patch.balance, '微信零钱变动', 'wechat') };
+  }
   d.wallet = { ...d.wallet, ...patch };
   saveWechatData(d);
 }
@@ -385,7 +390,7 @@ export function clearAllMoments(): void {
 }
 export function resetAllWechat(): void {
   writeWorldJson(WORLD_LS_KEYS.wechat, {
-    chats: [], messages: {}, moments: [], stickers: BUILTIN_STICKERS.slice(),
+    chats: [], messages: {}, moments: [], stickers: [],
     userInfo: { ...DEFAULT_USER_INFO }, settings: { ...DEFAULT_WX_SETTINGS }, wallet: { ...DEFAULT_WALLET },
   });
 }

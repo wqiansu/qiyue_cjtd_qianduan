@@ -39,14 +39,7 @@ function normOverride(v: string | OverrideVal | undefined): OverrideVal | undefi
 }
 
 // ==================== 额外注册（接口预留）====================
-// 未来其它功能（NPC 档案/润色/续写）可在模块初始化时 registerExtra 挂入一条提示词，
-// 设置面板与查询接口会自动包含它。extra 默认不持久化（重新注册即可），编辑走 override 同内置。
 const extraRegistry: PromptEntry[] = [];
-export function registerExtra(e: Omit<PromptEntry, 'overridden'>): void {
-  const idx = extraRegistry.findIndex(x => x.id === e.id);
-  const entry: PromptEntry = { ...e };
-  if (idx >= 0) extraRegistry[idx] = entry; else extraRegistry.push(entry);
-}
 
 // ==================== 查询 ====================
 
@@ -104,9 +97,4 @@ export function deletePrompt(id: string): void {
 export function resetBuiltin(id: string): void {
   const m = readOverrides();
   if (id in m) { delete m[id]; writeOverrides(m); }
-}
-
-// 是否内置 id（label/kind 不可改，只可改 template）。
-export function isBuiltinId(id: string): boolean {
-  return AI_SUMMARY_PROMPTS.some(p => p.id === id) || extraRegistry.some(e => e.id === id);
 }

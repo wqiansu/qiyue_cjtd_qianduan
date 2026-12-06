@@ -1,0 +1,335 @@
+/* ============================================================================
+   此间天地 · 粉白版设计令牌层（tokens）
+   ----------------------------------------------------------------------------
+   定位：粉白改造的「地基」。只定义变量、动效曲线与通用工具，不针对任何具体元素写版式。
+   层级：status-bar.css（基座）→ 本文件 → status-bar-粉白-fonts.css → 粉白.css → 粉白-apps.css
+   规则：
+     1. 全部选择器用 :where() 包裹，特异性为 0——apps.css 后加载也不会被反压。
+     2. 命名统一 --pw-*（pink-white），不与基座 --pink/--tx/--thw-* 冲突。
+     3. 动效时长一律走 --pw-dur-*，跟随外观设置的四档 data-motion 自动缩放。
+     4. 只动 transform/opacity，避免触发布局。
+   ============================================================================ */
+
+/* ============================================================================
+   1. 色阶（糖果甜：粉为主，薰衣草/天蓝/薄荷只做点缀，正解冷调近白）
+   ============================================================================ */
+:where(:root, .th-status-wrapper, .thw-app, .th-modal, .th-fab-dock, .th-fab-panel, .th-fab-snap, .th-tap-overlay, .th-tap-modal, .th-phone, .th-toast-host) {
+  /* —— 玫瑰粉：主色（500 是品牌粉，600 是「点」用的实心玫瑰） —— */
+  --pw-rose-50:  #fff7fa;
+  --pw-rose-100: #ffeff5;
+  --pw-rose-200: #ffdfea;
+  --pw-rose-300: #ffc6d9;
+  --pw-rose-400: #ffa8c2;
+  --pw-rose-500: #ff7b9d;
+  --pw-rose-600: #ef6a80;
+  --pw-rose-700: #d13e66;
+  --pw-rose-800: #a52d4e;
+  --pw-rose-900: #7a1f39;
+
+  /* —— 薰衣草：次强调（梦境、夜间禁用，只做淡淡的一层） —— */
+  --pw-lav-50:  #faf6ff;
+  --pw-lav-100: #f3e9ff;
+  --pw-lav-200: #e6d4ff;
+  --pw-lav-300: #d3b6ff;
+  --pw-lav-400: #bf94ff;
+  --pw-lav-500: #a874f0;
+
+  /* —— 天蓝：流光尾段与信息态 —— */
+  --pw-sky-50:  #f4fbff;
+  --pw-sky-100: #e6f6ff;
+  --pw-sky-200: #cbeaff;
+  --pw-sky-300: #a5dbff;
+  --pw-sky-400: #7cc9f7;
+
+  /* —— 薄荷：成功/在线 —— */
+  --pw-mint-50:  #f1fdf8;
+  --pw-mint-100: #dffaef;
+  --pw-mint-200: #bdf2dc;
+  --pw-mint-300: #8fe6c2;
+
+  /* —— 蜜糖金：神评、奖章、票券描边（永远小面积） —— */
+  --pw-gold-50:  #fffaf0;
+  --pw-gold-100: #fff2d9;
+  --pw-gold-200: #ffe3ad;
+  --pw-gold-300: #ffd07a;
+
+  /* —— 语义色（面/点分离：面永远是白或极淡中性色，点才是实心玫瑰） —— */
+  --pw-bg:        #fdf8fb;   /* 页面底：冷调近白，B ≥ R，不发黄 */
+  --pw-surface:   #fffdfe;   /* 卡片面 */
+  --pw-surface-2: #fdf7fb;   /* 内嵌面/次级面 */
+  --pw-surface-3: #fbf1f7;   /* 第三级面（表头、轨道） */
+  --pw-line:        #f2ebf0; /* 1px 线 */
+  --pw-line-soft:   #f8f2f6;
+  --pw-line-strong: #e8dbe6;
+
+  --pw-ink:    #2d1b2e;   /* 正文（暖黑，不用纯黑） */
+  --pw-ink-2:  #5a3d5c;   /* 次级正文 */
+  --pw-muted:  #8b6d8e;   /* 说明文字 */
+  --pw-faint:  #b39fb5;   /* 更弱（时间戳、占位） */
+
+  --pw-accent:      #ef6a80; /* 「点」：实心玫瑰，按钮/选中态/徽标 */
+  --pw-accent-2:    #ff9eb8; /* 浅一档，渐变的浅端 */
+  --pw-accent-soft: #ffe4ec; /* 选中底 */
+  --pw-accent-ink:  #a52d4e; /* 强调色上的文字/图标（深玫瑰） */
+  --pw-info:        #5a9ef0;
+  --pw-success:     #3fae86;
+  --pw-warn:        #e08a3c;
+  --pw-danger:      #d9534a;
+
+  /* 签名流光：粉 → 薰衣草 → 天蓝（只用在顶边 1px / 标题下划线） */
+  --pw-signature: linear-gradient(90deg, #ff9eb8 0%, #c88aff 46%, #5ad0ee 100%);
+}
+
+/* ============================================================================
+   2. 字阶与字体
+   展示字：团圆体（内嵌子集，见 status-bar-粉白-fonts.css）；正文：系统无衬线
+   ============================================================================ */
+:where(:root, .th-status-wrapper, .thw-app, .th-modal, .th-fab-dock, .th-fab-panel, .th-fab-snap, .th-tap-overlay, .th-tap-modal, .th-phone, .th-toast-host) {
+  --pw-font-display: "PW Round", "ChillRoundF", "寒蝉全圆体", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --pw-font-body: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", system-ui, sans-serif;
+  --pw-font-num: "DIN Alternate", "SF Pro Display", "PingFang SC", system-ui, sans-serif;
+
+  --pw-t-hero:  26px;  /* 页面级大标题（世界名、剧目名） */
+  --pw-t-title: 20px;  /* 弹窗标题 */
+  --pw-t-lg:    17px;  /* 区块标题 */
+  --pw-t-md:    14.5px;/* 正文 */
+  --pw-t-sm:    13px;  /* 次级正文 */
+  --pw-t-xs:    11.5px;/* 标签、元信息 */
+  --pw-t-micro: 10px;  /* 角标、时间戳 */
+
+  --pw-lh-tight: 1.3;
+  --pw-lh-base:  1.65;
+  --pw-lh-airy:  1.85;
+
+  --pw-ls-hero: -0.01em;
+  --pw-ls-body: 0.01em;
+  --pw-ls-label: 0.08em; /* 小写标签拉开字距=高级感的廉价来源 */
+}
+
+/* ============================================================================
+   3. 间距 / 圆角 / 阴影 / 层级
+   ============================================================================ */
+:where(:root, .th-status-wrapper, .thw-app, .th-modal, .th-fab-dock, .th-fab-panel, .th-fab-snap, .th-tap-overlay, .th-tap-modal, .th-phone, .th-toast-host) {
+  --pw-s-1: 2px;
+  --pw-s-2: 4px;
+  --pw-s-3: 6px;
+  --pw-s-4: 8px;
+  --pw-s-5: 12px;
+  --pw-s-6: 16px;
+  --pw-s-7: 20px;
+  --pw-s-8: 24px;
+  --pw-s-9: 32px;
+  --pw-s-10: 44px;
+
+  --pw-r-xs: 8px;
+  --pw-r-sm: 12px;
+  --pw-r-md: 16px;
+  --pw-r-lg: 20px;
+  --pw-r-xl: 24px;
+  --pw-r-pill: 999px;
+
+  /* 三级高度：Y 偏移 2 / 8 / 24，阴影带粉紫环境色而非纯黑 */
+  --pw-sh-1: 0 2px 8px rgba(146, 58, 104, 0.06);
+  --pw-sh-2: 0 8px 24px rgba(146, 58, 104, 0.10);
+  --pw-sh-3: 0 24px 64px rgba(146, 58, 104, 0.16);
+  /* 内高光：玻璃拟态的一线白边 */
+  --pw-hi: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+
+  --pw-z-atmo: 0;
+  --pw-z-content: 1;
+  --pw-z-sticky: 10;
+  --pw-z-overlay: 100;
+  --pw-z-modal: 110;
+  --pw-z-toast: 1000;
+}
+
+/* ============================================================================
+   4. 动效令牌
+   四档跟随外观设置（data-motion 写在 .th-status-wrapper 与 <html> 上，两处都兜）
+     off 关 / light 轻 / normal 标准 / strong 强
+   ============================================================================ */
+:where(:root, .th-status-wrapper, .thw-app, .th-modal, .th-fab-dock, .th-fab-panel, .th-fab-snap, .th-tap-overlay, .th-tap-modal, .th-phone, .th-toast-host) {
+  --pw-dur-fast:   160ms; /* 微交互：hover / press */
+  --pw-dur-base:   240ms; /* 常规：颜色、位移、展开 */
+  --pw-dur-slow:   380ms; /* 场景：弹窗、页面切换 */
+  --pw-dur-stagger: 60ms; /* 错峰步进 */
+
+  --pw-ease-out:    cubic-bezier(0.16, 1, 0.3, 1);    /* 出场：快起慢落 */
+  --pw-ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);/* 弹性：果冻感 */
+  --pw-ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);     /* 平滑：颜色渐变 */
+  --pw-ease-in:     cubic-bezier(0.4, 0, 1, 1);       /* 离场 */
+}
+
+/* 轻：动效压到 60%，弹性降为平滑（尾巴不抖） */
+:where([data-motion="light"]) {
+  --pw-dur-fast: 100ms;
+  --pw-dur-base: 150ms;
+  --pw-dur-slow: 220ms;
+  --pw-ease-bounce: cubic-bezier(0.3, 1.12, 0.6, 1);
+}
+/* 标准：默认值，无需覆盖 */
+/* 强：时长放长、弹性更明显（给喜欢仪式感的人） */
+:where([data-motion="strong"]) {
+  --pw-dur-fast: 200ms;
+  --pw-dur-base: 300ms;
+  --pw-dur-slow: 520ms;
+  --pw-dur-stagger: 80ms;
+  --pw-ease-bounce: cubic-bezier(0.34, 1.7, 0.64, 1);
+}
+/* 关：全部归零，并且让遗留动画一并停掉（兜底，作用域限本 UI） */
+:where([data-motion="off"]) {
+  --pw-dur-fast: 0ms;
+  --pw-dur-base: 0ms;
+  --pw-dur-slow: 0ms;
+  --pw-dur-stagger: 0ms;
+}
+:where([data-motion="off"]) :where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) :where(*, *::before, *::after) {
+  animation-duration: 1ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+  transition-delay: 0ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* 系统级降级：用户明确要求减少动态，永远优先 */
+@media (prefers-reduced-motion: reduce) {
+  :where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .thw-app, .th-modal) {
+    --pw-dur-fast: 0ms;
+    --pw-dur-base: 0ms;
+    --pw-dur-slow: 0ms;
+    --pw-dur-stagger: 0ms;
+  }
+  :where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) :where(*, *::before, *::after) {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+/* ============================================================================
+   5. 通用动效关键帧（只翻译「入场/呼吸/流光」，不制造噪音）
+   ============================================================================ */
+@keyframes pw-rise {
+  from { opacity: 0; transform: translateY(12px) scale(0.985); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes pw-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes pw-pop {
+  0%   { opacity: 0; transform: scale(0.94); }
+  60%  { opacity: 1; transform: scale(1.012); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes pw-slide-left {
+  from { opacity: 0; transform: translateX(16px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes pw-breath {
+  0%, 100% { opacity: 0.55; transform: scale(0.98); }
+  50%      { opacity: 1;    transform: scale(1.02); }
+}
+@keyframes pw-shimmer {
+  0%   { background-position: -120% 0; }
+  100% { background-position: 220% 0; }
+}
+@keyframes pw-drift {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50%      { transform: translate3d(6px, -4px, 0); }
+}
+@keyframes pw-sparkle {
+  0%, 100% { opacity: 0; transform: scale(0.6) rotate(0deg); }
+  50%      { opacity: 0.9; transform: scale(1) rotate(18deg); }
+}
+
+/* 工具类：入场（配合 animation-delay 做错峰） */
+:where(.pw-in-rise) { animation: pw-rise var(--pw-dur-slow) var(--pw-ease-out) both; }
+:where(.pw-in-fade) { animation: pw-fade var(--pw-dur-base) var(--pw-ease-smooth) both; }
+:where(.pw-in-pop)  { animation: pw-pop var(--pw-dur-slow) var(--pw-ease-bounce) both; }
+:where(.pw-d1) { animation-delay: calc(var(--pw-dur-stagger) * 1); }
+:where(.pw-d2) { animation-delay: calc(var(--pw-dur-stagger) * 2); }
+:where(.pw-d3) { animation-delay: calc(var(--pw-dur-stagger) * 3); }
+:where(.pw-d4) { animation-delay: calc(var(--pw-dur-stagger) * 4); }
+:where(.pw-d5) { animation-delay: calc(var(--pw-dur-stagger) * 5); }
+:where(.pw-d6) { animation-delay: calc(var(--pw-dur-stagger) * 6); }
+
+/* ============================================================================
+   6. 氛围层（渐变网格 + 噪点）：不参与布局，不接事件
+   用法：给需要氛围的容器加 .pw-atmo，容器需 position:relative 或 fixed
+   ============================================================================ */
+:where(.pw-atmo) { position: relative; isolation: isolate; }
+:where(.pw-atmo)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: var(--pw-z-atmo);
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    radial-gradient(42rem 26rem at 8% -6%,  rgba(255, 158, 184, 0.28), transparent 62%),
+    radial-gradient(36rem 24rem at 102% 4%, rgba(200, 138, 255, 0.20), transparent 58%),
+    radial-gradient(30rem 22rem at 50% 108%, rgba(90, 208, 238, 0.14), transparent 60%);
+}
+/* 噪点：SVG feTurbulence，透明度极低，只为去掉「数字塑料感」 */
+:where(.pw-atmo)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: var(--pw-z-atmo);
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0.035;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ============================================================================
+   7. 通用「面」与「点」原语（后续所有 app / 弹窗复用）
+   ============================================================================ */
+/* 面：白或极淡中性色 + 1px 线 + 无影（或极浅影） */
+:where(.pw-card) {
+  background: var(--pw-surface);
+  border: 1px solid var(--pw-line);
+  border-radius: var(--pw-r-lg);
+  box-shadow: var(--pw-sh-1);
+}
+/* 面（内嵌）：比卡片再深一档，用于列表里套卡片 */
+:where(.pw-inset) {
+  background: var(--pw-surface-2);
+  border: 1px solid var(--pw-line-soft);
+  border-radius: var(--pw-r-md);
+}
+/* 点：实心玫瑰，无渐变无彩色投影 */
+:where(.pw-pill) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--pw-r-pill);
+  background: var(--pw-accent-soft);
+  color: var(--pw-accent-ink);
+  font-size: var(--pw-t-micro);
+  font-weight: 700;
+  line-height: 1.6;
+}
+:where(.pw-pill-solid) {
+  background: var(--pw-accent);
+  color: #fff;
+}
+/* 签名线：顶边 1px 流光，高级感的主要来源之一 */
+:where(.pw-signature-line) {
+  position: relative;
+}
+:where(.pw-signature-line)::before {
+  content: "";
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  top: 0;
+  height: 1px;
+  background: var(--pw-signature);
+  opacity: 0.55;
+  pointer-events: none;
+}

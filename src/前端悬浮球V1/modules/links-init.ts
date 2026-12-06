@@ -24,7 +24,7 @@ import { safeGetWorldbook, safeUpdateWorldbookWith } from '../lib/tavern-api';
 import { getCharWorldbookList } from './managed-modal';
 import { downloadText, createInitialWorldbookEntry } from './stash-io';
 import { esc, qs } from '../lib/dom-utils';
-import { openModal2, closeModal2 } from '../status-bar-init';
+import { openModal2, closeModal2 } from '../lib/status-bar-bridge';
 
 type LinkKind = 'location' | 'event' | 'dlc';
 type LinkField = 'locations' | 'events' | 'dlcs';
@@ -78,7 +78,7 @@ export async function readLinksGraphFromWorldbook(): Promise<LinksGraph> {
   if (!books.length) return empty;
   let merged: LinksGraph | null = null;
   for (const book of books) {
-    let entries: any[] = [];
+    let entries: any[];
     try { entries = await safeGetWorldbook(book); } catch (e) { console.warn('[links-init] 读取世界书失败', book, e); continue; }
     for (const entry of entries) {
       if (entry.name !== INITIAL_ENTRY_NAMES.links) continue;
@@ -215,12 +215,15 @@ function createPlaceholderCard(kind: LinkKind, name: string): boolean {
 // onChoose(placeholderNames) 回调：选忽略传 []，选建占位卡传建好的占位卡 [{kind,name}]。
 export function openOrphanLinksModal(orphans: OrphanLink[], onChoose: (built: { kind: LinkKind; name: string }[]) => void): void {
   if (!orphans.length) { onChoose([]); return; }
-  // 收敛孤儿目标卡片名（去重）：{kind → Set<name>}
+  // 收敛孤儿目标卡片名（去重）：{targetKind → Set<name>}，按 o.field 推导目标类别而非来源类别 o.kind
+  const fieldToKind = (field: OrphanLink['field']): LinkKind =>
+    field === 'locations' ? 'location' : field === 'events' ? 'event' : 'dlc';
   const byKind = new Map<LinkKind, Set<string>>();
   for (const o of orphans) {
+    const targetKind = fieldToKind(o.field);
     for (const r of o.refs) {
-      if (!byKind.has(o.kind)) byKind.set(o.kind, new Set());
-      byKind.get(o.kind)!.add(r);
+      if (!byKind.has(targetKind)) byKind.set(targetKind, new Set());
+      byKind.get(targetKind)!.add(r);
     }
   }
   const rows: string[] = [];

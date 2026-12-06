@@ -13,13 +13,24 @@ export async function loadReadme(url: string): Promise<boolean> {
 export function teleportStyle(
   append_to: JQuery.Selector | JQuery.htmlString | JQuery.TypeOrArray<Element | DocumentFragment> | JQuery = 'head',
 ): { destroy: () => void } {
-  const $div = $(`<div>`)
-    .attr('script_id', getScriptId())
-    .append($(`head > style`, document).clone())
-    .appendTo(append_to);
+  const scriptId = getScriptId();
+  const target = $(append_to as any)[0] as Element | undefined;
+  const srcStyles = Array.from(document.querySelectorAll('head > style'));
+  if (!target || !srcStyles.length) {
+    return { destroy: () => {} };
+  }
+  const doc = target.ownerDocument || document;
+  const merged = doc.createElement('style');
+  merged.setAttribute('script_id', scriptId);
+  merged.textContent = srcStyles.map(s => s.textContent || '').join('\n');
+  target.appendChild(merged);
+  // 宿主已接管样式，清理隐藏 iframe 内重复节点以降低双份 CSSOM 解析内存
+  if (doc !== document) {
+    for (const s of srcStyles) { try { s.remove(); } catch { /* ignore */ } }
+  }
 
   return {
-    destroy: () => $div.remove(),
+    destroy: () => { try { merged.remove(); } catch { /* ignore */ } },
   };
 }
 

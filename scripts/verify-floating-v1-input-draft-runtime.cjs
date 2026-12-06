@@ -1,0 +1,14 @@
+process.env.TS_NODE_COMPILER_OPTIONS = JSON.stringify({ module: 'commonjs', moduleResolution: 'node' });
+require('ts-node/register/transpile-only');
+const assert = (value, message) => { if (!value) throw new Error(message); };
+const textarea = { value: '已有草稿', dispatchEvent() {}, focus() {} };
+global.window = { parent: null, SillyTavern: { getCurrentChatId: () => 'chat-a' } };
+window.parent = window;
+global.document = { querySelector: selector => selector.includes('send_textarea') ? textarea : null };
+const adapter = require('../src/前端悬浮球V1/lib/world/input-draft-inject.ts');
+const applied = adapter.appendToInputDraft({ body: '新增资料', batchId: 'draft-fixture', expectedChatId: 'chat-a' });
+assert(applied.ok && textarea.value.includes('已有草稿') && textarea.value.includes('新增资料'), 'draft append must preserve existing input');
+textarea.value += ' 用户编辑';
+const conflict = adapter.undoInputDraft({ batchId: 'draft-fixture', afterHash: applied.afterHash, before: applied.before, expectedChatId: 'chat-a' });
+assert(!conflict.ok && conflict.code === 'undo-conflict', 'edited input must reject undo');
+console.log('PASS V1 input-draft conflict fixture');

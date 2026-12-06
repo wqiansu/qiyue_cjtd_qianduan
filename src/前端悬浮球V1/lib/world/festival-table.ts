@@ -1,10 +1,12 @@
 // 世界历节日与活动总表（festival-table.ts）
-// 唯一数据源：世界演化与日历 app 都读这份。风格化统一历（12 月 × 30 天），节日按名义月日落位。
+// 唯一数据源：世界演化与日历 app 都读这份。采用真实公历（12 月按实际大小月与闰年），节日按公历月日落位。
 // 类别 category：中=中国传统 · 西=西方/现代 · 节=二十四节气 · 院=星见丘学院(日式校历) · 宫=霜月仙宫 · 物=物候。
 //   允许同日多节重合；多天节日 duration>1。ambience=该日世界会发生什么（供 AI 当天带出节日感）。
+import { dayIndexOf, daysInYear, getWorldClock } from './world-clock';
+
 export type Festival = {
-  month: number;      // 1..12（名义月）
-  day: number;        // 1..30（名义日）
+  month: number;      // 1..12（公历月）
+  day: number;        // 1..31（公历日）
   title: string;
   category: string;   // 原始类别串，如 '中' / '中·院' / '西趣'
   duration?: number;  // 持续天数（>1 为多天节日）
@@ -18,7 +20,7 @@ export const SCHOOL_CALENDAR = [
   '三学期：1月始业 → 3月毕业式·结业 → 春假',
   '考试：中间考(学期中) · 期末考(学期末)',
 ];
-// 学期阶段（按名义月推断）
+// 学期阶段（按公历月推断）
 export function semesterOf(month: number): string {
   if (month >= 4 && month <= 7) return '一学期';
   if (month === 8) return '暑假';
@@ -37,7 +39,7 @@ export const PHENOLOGY: Record<string, string> = {
 export const FESTIVALS: Festival[] = [
   // ===== 1 月（隆冬·三学期始）=====
   { month: 1, day: 1, title: '岁首·新年', category: '中西', duration: 3, ambience: '爆竹与烟花在云海仙宫上空炸开，各殿门前红灯高挂、桃符换新；天地灵网全程直播跨年倒数，弹幕如潮；弟子们成群互道贺岁、发红包抢红包，邀月宫备下年夜灵宴，整座仙宫从深夜狂欢到天明' },
-  { month: 1, day: 1, title: '元旦', category: '西', ambience: '新历第一日，微博与灵网被"新年flag"刷屏，人人立誓今年要变强/变美/脱单，躺平部却发起"反flag宣言"' },
+  { month: 1, day: 1, title: '元旦', category: '西', ambience: '新历第一日，世界论坛与灵网被"新年flag"刷屏，人人立誓今年要变强/变美/脱单，躺平部却发起"反flag宣言"' },
   { month: 1, day: 3, title: '初三·赤口', category: '中', ambience: '传说易生口角，风纪委员这天格外忙；弟子多宅家守着年节余韵、补觉刷剧点外卖' },
   { month: 1, day: 5, title: '小寒', category: '节', ambience: '寒气渐盛，灵泉浴池成了最抢手的去处，玉桌上堆满自热火锅与热奶茶，凉亭围炉煮茶' },
   { month: 1, day: 7, title: '人日·七草', category: '中·院', ambience: '家政社煮七草粥分予众人祈一年安康，凝霜宫讲解人日典故，学院食堂限定七草膳' },
@@ -191,45 +193,50 @@ export const FESTIVALS: Festival[] = [
   { month: 12, day: 25, title: '圣诞节·圣诞会', category: '西·院', ambience: '圣诞树下交换礼物，班级派对热闹非凡，谁抽到谁的礼物、谁向谁表白，情侣圣诞的甜与单身圣诞的酸同时上演，家政社的圣诞大餐管够' },
   { month: 12, day: 28, title: '岁末灵网大赏', category: '宫', ambience: '年度万花镜总榜盖棺定论，年度顶流加冕，"年度名场面""年度CP""年度黑马"逐一颁奖，全宫盛装出席这场年终盛典' },
   { month: 12, day: 29, title: '御用纳·封印', category: '院', ambience: '年终封笔，各社团停止活动进入休整，风纪委员也难得松弛' },
-  { month: 12, day: 30, title: '除夕·大晦日', category: '中·院', ambience: '守岁到天明，邀月宫备下丰盛年夜饭，全宫围坐辞旧岁，跨年钟声在云海回荡，一年最后的团圆与狂欢，烟花预备迎接新岁' },
+  { month: 12, day: 31, title: '除夕·大晦日', category: '中·院', ambience: '守岁到天明，邀月宫备下丰盛年夜饭，全宫围坐辞旧岁，跨年钟声在云海回荡，一年最后的团圆与狂欢，烟花预备迎接新岁' },
 ];
 
 // ==================== 查询 API ====================
-// 某名义月日当天生效的节日（含跨多天覆盖到的）。
-export function festivalsOn(month: number, day: number): Festival[] {
+// 某公历月日当天生效的节日（含跨多天覆盖到的）。
+export function festivalsOn(month: number, day: number, year?: number): Festival[] {
+  const y = year ?? getWorldClock().year;
+  const total = daysInYear(y);
+  const cur = dayIndexOf(month, day, y);
   const out: Festival[] = [];
   for (const f of FESTIVALS) {
     const dur = f.duration || 1;
     if (f.month === month && f.day <= day && day < f.day + dur) { out.push(f); continue; }
-    // 跨月覆盖（如 duration 让节日延伸到下月）——按线性日序号判断
+    // 跨月/跨年覆盖（如 duration 让节日延伸到下月或次年）——按真实公历日序号判断
     if (dur > 1) {
-      const start = (f.month - 1) * 30 + (f.day - 1);
-      const cur = (month - 1) * 30 + (day - 1);
-      const rel = ((cur - start) % 360 + 360) % 360;
+      const start = dayIndexOf(f.month, f.day, y);
+      const rel = ((cur - start) % total + total) % total;
       if (rel > 0 && rel < dur) out.push(f);
     }
   }
   return out;
 }
-export function festivalTitleOn(month: number, day: number): string | undefined {
-  return festivalsOn(month, day)[0]?.title;
+export function festivalTitleOn(month: number, day: number, year?: number): string | undefined {
+  return festivalsOn(month, day, year)[0]?.title;
 }
-// ±N 天窗口（token 隔离）：以当前线性日序号为中心，取前后 N 天内的节日（取模绕年）。
+// ±N 天窗口（token 隔离）：以当前公历线性日序号为中心，取前后 N 天内的节日（取模绕年）。
 //   当天/进行中的给全详情；窗口内其余只给名称+日期。返回结构化，供注入组装。
-export function festivalsInWindow(curMonth: number, curDay: number, radius = 30): {
+export function festivalsInWindow(curMonth: number, curDay: number, radius = 30, year?: number): {
   today: Festival[];
   windowed: { month: number; day: number; title: string; category: string; offset: number }[];
 } {
-  const cur = (curMonth - 1) * 30 + (curDay - 1);
-  const today = festivalsOn(curMonth, curDay);
+  const y = year ?? getWorldClock().year;
+  const total = daysInYear(y);
+  const half = Math.floor(total / 2);
+  const cur = dayIndexOf(curMonth, curDay, y);
+  const today = festivalsOn(curMonth, curDay, y);
   const todaySet = new Set(today.map(f => f.title));
   const windowed: { month: number; day: number; title: string; category: string; offset: number }[] = [];
   for (const f of FESTIVALS) {
     if (todaySet.has(f.title)) continue;
-    const start = (f.month - 1) * 30 + (f.day - 1);
+    const start = dayIndexOf(f.month, f.day, y);
     // 绕年最短带符号距离
-    let diff = ((start - cur) % 360 + 360) % 360;
-    if (diff > 180) diff -= 360;
+    let diff = ((start - cur) % total + total) % total;
+    if (diff > half) diff -= total;
     if (Math.abs(diff) <= radius) windowed.push({ month: f.month, day: f.day, title: f.title, category: f.category, offset: diff });
   }
   windowed.sort((a, b) => a.offset - b.offset);

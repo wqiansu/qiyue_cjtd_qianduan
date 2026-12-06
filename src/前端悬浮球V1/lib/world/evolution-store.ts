@@ -1,14 +1,16 @@
-import { WORLD_LS_KEYS, readWorldJson, writeWorldJson } from './world-store';
+import { WORLD_LS_KEYS, readWorldJson, readWorldRaw, writeWorldJson, hasPendingWorldWrite } from './world-store';
 
 export type EvoSource = 'npc' | 'contact' | 'custom' | 'world';
 export type EvoWbRef = { book: string; uid: number; name: string };
 
-// 每个对象可持有若干开放式目标（盘算/心愿/正在张罗的事），由 AI 自主生成与推进
+// 每个对象可持有若干开放式目标（盘算/心愿/正在张罗的事），由 AI 自主生成、推进、受阻或转向
 export const GOAL_STAGES = ['起念', '张罗中', '临门一脚', '已办成', '余韵'] as const;
+export type EvoGoalStatus = 'active' | 'blocked' | 'pivoted' | 'done' | 'dropped';
 export type EvoGoal = {
   id: string;
   text: string;
   stage: number;         // 0-4 火候阶段（GOAL_STAGES）
+  status?: EvoGoalStatus;
   secret?: boolean;
   updatedAt: number;
   resolved?: boolean;
@@ -53,10 +55,10 @@ export type EvoActor = {
   growth?: EvoGrowth[];
   pinned?: boolean;
 };
-export type EvoGrowth = { ts: number; worldTime?: string; kind: EvoGrowthKind; text: string };
-export type EvoGrowthKind = 'skill' | 'realm' | 'knot' | 'past' | 'bond';
+export type EvoGrowth = { id?: string; ts: number; worldTime?: string; kind: EvoGrowthKind; text: string };
+export type EvoGrowthKind = 'skill' | 'realm' | 'knot' | 'past' | 'bond' | 'cost';
 export const GROWTH_KIND_LABEL: Record<EvoGrowthKind, string> = {
-  skill: '技艺', realm: '境界', knot: '心结', past: '过往', bond: '羁绊',
+  skill: '技艺', realm: '境界', knot: '心结', past: '过往', bond: '羁绊', cost: '代价',
 };
 export type EvoSubMode = 'packed' | 'fine';
 export type EvoSubscription = {
@@ -81,6 +83,7 @@ export const EVENT_STAGES: Record<EvoEventKind, string[]> = {
   relationship: ['暧昧', '试探', '捅破', '尘埃落定'],
   mystery: ['伏笔', '线索浮现', '逼近真相', '揭晓'],
 };
+export type EvoVisibility = 'hidden' | 'trace' | 'known' | 'direct';
 export type EvoWorldEvent = {
   id: string;
   name: string;
@@ -88,6 +91,8 @@ export type EvoWorldEvent = {
   desc: string;
   kind?: EvoEventKind;
   stage?: number;
+  visibility?: EvoVisibility;
+  publicTrace?: string;
   fromFestival?: string;
   updatedAt: number;
 };
@@ -109,7 +114,9 @@ export type EvolutionData = {
   lastReturnFloor?: number;
 };
 
-const BLANK: EvolutionData = { actors: [], subscriptions: [], worldEvents: [], chronicle: [], clockTurn: 0, lastReturnFloor: 0 };
+function blankEvoData(): EvolutionData {
+  return { actors: [], subscriptions: [], worldEvents: [], chronicle: [], clockTurn: 0, lastReturnFloor: 0 };
+}
 
 export type EvoConfig = {
   aiPresetName: string;
@@ -133,17 +140,19 @@ export type EvoConfig = {
   returnEveryFloors?: number;
   intensity?: number;
   genreKey?: string;
+  syncEvoToCharPool?: boolean;
 };
 export const DEFAULT_EVO_CONFIG: EvoConfig = {
   aiPresetName: '', readFloors: 0, injectRecent: 3, maxBatch: 6, globalWbRefs: [], tonePrompt: '', personaId: '', styleId: '', autoInterval: 0, lastFloor: 0,
-  toneKey: 'youth', defaultReflow: 'background', defaultSubMode: 'packed', rippleEnabled: true, rippleWeibo: true, rippleWechat: true, rippleNotify: true, returnBriefOn: true, returnEveryFloors: 30, intensity: 45, genreKey: 'xianxia_campus',
+  toneKey: 'natural', defaultReflow: 'background', defaultSubMode: 'packed', rippleEnabled: true, rippleWeibo: true, rippleWechat: true, rippleNotify: true, returnBriefOn: true, returnEveryFloors: 30, intensity: 45, genreKey: 'auto', syncEvoToCharPool: false,
 };
 const EVO_CFG_KEY = '_th_world_evo_config_v1';
 let _cfgCache: EvoConfig | null = null;
-let _cfgRaw: string | null = null;
+let _cfgRaw: string | null | undefined = null;
 export function getEvoConfig(): EvoConfig {
-  const raw = localStorage.getItem(EVO_CFG_KEY);
-  if (_cfgCache && raw === _cfgRaw) return _cfgCache;
+  const raw = readWorldRaw(EVO_CFG_KEY);
+  if (raw === undefined && _cfgCache) return _cfgCache;
+  if (_cfgCache && !hasPendingWorldWrite(EVO_CFG_KEY) && raw === _cfgRaw) return _cfgCache;
   _cfgRaw = raw;
   const parsed = readWorldJson<Partial<EvoConfig>>(EVO_CFG_KEY, {});
   _cfgCache = { ...DEFAULT_EVO_CONFIG, ...(parsed || {}) };
@@ -153,36 +162,47 @@ export function getEvoConfig(): EvoConfig {
 export function saveEvoConfig(patch: Partial<EvoConfig>): EvoConfig {
   const next = { ...getEvoConfig(), ...patch };
   _cfgCache = next;
-  writeWorldJson(EVO_CFG_KEY, next);
-  _cfgRaw = localStorage.getItem(EVO_CFG_KEY);
+  _cfgRaw = writeWorldJson(EVO_CFG_KEY, next) ? readWorldRaw(EVO_CFG_KEY) : undefined;
   return next;
 }
 
 export type EvoTone = { key: string; name: string; emoji: string; directive: string };
 export const EVO_TONES: EvoTone[] = [
   {
+    key: 'natural', name: '随设定自然', emoji: '🧭',
+    directive: '【基调·随设定自然】完全服从当前世界观包与绑定设定的固有氛围：该轻松时有生活烟火气与笑点，该认真时有利益权衡、阻力与真实后果，不强行美化、也不无故黑化。',
+  },
+  {
     key: 'youth', name: '青春喜剧', emoji: '🌸',
-    directive: '【基调·青春喜剧】明亮、轻松、甜，带点无厘头与吐槽。冲突都是「幸福的烦恼」，一顿饭一个拥抱就能化解；人物心理年龄都停在十几二十几岁，会青涩、会笨拙、会争风吃醋。没有阴暗面——不致郁、不虐、不写外部反派与沉重代价。',
+    directive: '【基调·青春喜剧】明亮、轻快、带点吐槽与日常反差；摩擦多为鸡毛蒜皮与青涩别扭，节奏活泼有笑点，落点温暖而不沉重。',
   },
   {
     key: 'healing', name: '温柔治愈', emoji: '🍃',
-    directive: '【基调·温柔治愈】舒缓、温暖、细腻，像午后的光。事件不求戏剧性，重在情绪的微妙流动与彼此的善意；节奏慢、留白多，让人读完心里软软的。仍然明亮无阴暗，不制造焦虑与冲突升级。',
+    directive: '【基调·温柔治愈】舒缓细腻，重在情绪微澜与善意照拂；节奏偏慢、留白克制，靠生活细节与人情温度打动人，不刻意制造狗血冲突。',
   },
   {
     key: 'sweet', name: '甜宠暧昧', emoji: '💗',
-    directive: '【基调·甜宠暧昧】围绕情感张力与暧昧拉扯，心动、吃醋、试探、靠近的小动作密集而细腻，甜度拉满。可有情趣氛围（本卡无外审、不中性化），但落点是「心动与亲昵」的甜，而非沉重。',
+    directive: '【基调·甜宠暧昧】聚焦情感张力与暧昧拉扯：试探、醋意、偏心与亲近的小动作具体细腻，甜度充足，落点在心动与羁绊升温。',
   },
   {
     key: 'sitcom', name: '欢乐情景剧', emoji: '🎭',
-    directive: '【基调·欢乐情景剧】节奏快、梗密、群像热闹，像一集情景喜剧：误会、巧合、整活、互相拆台又一笑泯恩仇。每段都要有笑点和反转的小钩子，气氛闹哄哄但温暖。',
+    directive: '【基调·欢乐情景剧】节奏明快、群像热闹，善用误会、巧合、互相拆台与乌龙反转，每段有具体笑点与生活闹剧感。',
   },
   {
     key: 'slowlife', name: '悠闲日常', emoji: '☕',
-    directive: '【基调·悠闲日常】慢生活流，聚焦柴米油盐、街角小店、四季流转里的小确幸。事件琐碎而真实，靠生活质感与烟火气取胜，不追求戏剧冲突，读来松弛惬意。',
+    directive: '【基调·悠闲日常】慢生活流，聚焦柴米油盐、四季物候与手头琐事，靠扎实的烟火质感取胜，松弛耐读。',
   },
   {
-    key: 'mystery', name: '轻悬念探秘', emoji: '🔍',
-    directive: '【基调·轻悬念探秘】在明亮日常里埋一点好奇心驱动的小谜题、小线索、欲言又止的伏笔，让人想往下追。悬念是「下一集预告」式的甜钩子，不制造真正的危险与黑暗，最终都温柔收束。',
+    key: 'mystery', name: '悬念探秘', emoji: '🔍',
+    directive: '【基调·悬念探秘】在日常表象下埋设未解线索、反常细节与欲言又止的伏笔，允许信息不对称与多方试探，步步推进谜团。',
+  },
+  {
+    key: 'dramatic', name: '正剧博弈', emoji: '♟️',
+    directive: '【基调·正剧博弈】写实推进势力角力、立场分歧与利益交换；计划可能受阻、妥协或付出代价，人物按自身立场做选择，不强行皆大欢喜。',
+  },
+  {
+    key: 'dark_edge', name: '暗涌危机', emoji: '🌒',
+    directive: '【基调·暗涌危机】压迫感与不确定性并存，资源短缺、秘密外泄、外部威胁或内部裂痕会造成真实损失与长期余波，克制直白而不廉价煽情。',
   },
 ];
 export function getEvoTone(key?: string): EvoTone {
@@ -194,8 +214,8 @@ export const WORLD_DIMENSIONS = ['势力动向', '民生经济', '天候环境',
 function uid(p = 'e'): string { return `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`; }
 
 function read(): EvolutionData {
-  const d = readWorldJson<EvolutionData>(WORLD_LS_KEYS.evolution, BLANK);
-  if (!d || !Array.isArray(d.actors)) return { actors: [], subscriptions: [], worldEvents: [], chronicle: [], clockTurn: 0, lastReturnFloor: 0 };
+  const d = readWorldJson<EvolutionData>(WORLD_LS_KEYS.evolution, blankEvoData());
+  if (!d || !Array.isArray(d.actors)) return blankEvoData();
   if (!Array.isArray(d.subscriptions)) d.subscriptions = [];
   if (!Array.isArray(d.worldEvents)) d.worldEvents = [];
   if (!Array.isArray(d.chronicle)) d.chronicle = [];
@@ -317,21 +337,33 @@ export function setActorGoals(actorId: string, goals: EvoGoal[]): void {
   const d = read(); const a = d.actors.find(x => x.id === actorId); if (!a) return;
   a.goals = goals; a.updatedAt = Date.now(); write(d);
 }
-// 合并 AI 返回的目标更新：按 text 模糊匹配既有目标→更新 stage/resolved；新目标追加。
-export function mergeActorGoals(actorId: string, incoming: { text: string; stage?: number; secret?: boolean; resolved?: boolean }[]): void {
+// 合并 AI 返回的目标更新：按 text 模糊匹配既有目标→更新 stage/status/resolved；新目标追加。
+export function mergeActorGoals(actorId: string, incoming: { text: string; stage?: number; status?: string; secret?: boolean; resolved?: boolean }[]): void {
   if (!incoming || !incoming.length) return;
   const d = read(); const a = d.actors.find(x => x.id === actorId); if (!a) return;
   const cur = a.goals || [];
+  const validStatuses = new Set<EvoGoalStatus>(['active', 'blocked', 'pivoted', 'done', 'dropped']);
   for (const g of incoming) {
     const text = String(g.text || '').trim(); if (!text) continue;
+    const status = validStatuses.has(g.status as EvoGoalStatus) ? (g.status as EvoGoalStatus) : undefined;
+    const resolvedFromStatus = status === 'done' || status === 'dropped';
     const hit = cur.find(x => x.text === text || (x.text.length > 4 && text.includes(x.text.slice(0, 6))));
     if (hit) {
       if (typeof g.stage === 'number' && Number.isFinite(g.stage)) hit.stage = Math.max(0, Math.min(4, g.stage));
+      if (status) hit.status = status;
       if (typeof g.resolved === 'boolean') hit.resolved = g.resolved;
+      else if (resolvedFromStatus) hit.resolved = true;
       if (typeof g.secret === 'boolean') hit.secret = g.secret;
       hit.updatedAt = Date.now();
     } else {
-      cur.push({ id: uid('g'), text, stage: Number.isFinite(g.stage as number) ? Math.max(0, Math.min(4, g.stage as number)) : 0, secret: !!g.secret, resolved: !!g.resolved, updatedAt: Date.now() });
+      cur.push({
+        id: uid('g'), text,
+        stage: Number.isFinite(g.stage as number) ? Math.max(0, Math.min(4, g.stage as number)) : 0,
+        status: status || (g.resolved ? 'done' : 'active'),
+        secret: !!g.secret,
+        resolved: typeof g.resolved === 'boolean' ? g.resolved : resolvedFromStatus,
+        updatedAt: Date.now(),
+      });
     }
   }
   // 收尾的目标保留但下沉；活跃目标上限 8 条，超出按更新时间裁剪（保留未收尾）
@@ -360,8 +392,8 @@ export function mergeActorGrowth(actorId: string, items: { kind?: string; text: 
   for (const it of items) {
     const text = String(it.text || '').trim();
     if (!text || seen.has(text)) continue;
-    const kind = (['skill', 'realm', 'knot', 'past', 'bond'].includes(it.kind || '') ? it.kind : 'skill') as EvoGrowthKind;
-    cur.push({ ts: Date.now(), worldTime: it.worldTime, kind, text });
+    const kind = (['skill', 'realm', 'knot', 'past', 'bond', 'cost'].includes(it.kind || '') ? it.kind : 'skill') as EvoGrowthKind;
+    cur.push({ id: uid('gr'), ts: Date.now(), worldTime: it.worldTime, kind, text });
     seen.add(text);
   }
   a.growth = cur.slice(-30); a.updatedAt = Date.now(); write(d);
@@ -382,21 +414,25 @@ export function deleteSubscription(id: string): void {
 }
 
 export function getWorldEvents(): EvoWorldEvent[] { return (read().worldEvents || []).slice(); }
-export function upsertWorldEvent(e: { id?: string; name: string; phase?: string; desc: string; kind?: EvoEventKind; stage?: number; fromFestival?: string }): void {
+export function upsertWorldEvent(e: { id?: string; name: string; phase?: string; desc: string; kind?: EvoEventKind; stage?: number; visibility?: EvoVisibility; publicTrace?: string; fromFestival?: string }): void {
   const d = read(); d.worldEvents ||= [];
   const kind = e.kind || 'progress';
   const stages = EVENT_STAGES[kind];
   const stage = typeof e.stage === 'number' ? Math.max(0, Math.min(stages.length - 1, e.stage)) : 0;
   const phase = e.phase || stages[stage];
+  const vis = (['hidden', 'trace', 'known', 'direct'].includes(String(e.visibility || '')) ? e.visibility : undefined) as EvoVisibility | undefined;
+  const publicTrace = e.publicTrace ? String(e.publicTrace).trim() : undefined;
   const hit = e.id ? d.worldEvents.find(x => x.id === e.id) : d.worldEvents.find(x => x.name === e.name);
   if (hit) {
     hit.phase = phase; hit.desc = e.desc; hit.name = e.name;
     if (e.kind) hit.kind = e.kind;
     if (typeof e.stage === 'number') hit.stage = stage;
+    if (vis) hit.visibility = vis;
+    if (publicTrace !== undefined) hit.publicTrace = publicTrace;
     if (e.fromFestival) hit.fromFestival = e.fromFestival;
     hit.updatedAt = Date.now();
   } else {
-    d.worldEvents.push({ id: uid('we'), name: e.name, phase, desc: e.desc, kind, stage, fromFestival: e.fromFestival, updatedAt: Date.now() });
+    d.worldEvents.push({ id: uid('we'), name: e.name, phase, desc: e.desc, kind, stage, visibility: vis, publicTrace, fromFestival: e.fromFestival, updatedAt: Date.now() });
   }
   write(d);
 }
@@ -410,6 +446,41 @@ export function advanceEventStage(id: string): string | null {
 }
 export function deleteWorldEvent(id: string): void {
   const d = read(); d.worldEvents = (d.worldEvents || []).filter(x => x.id !== id); write(d);
+}
+
+// ==================== 人物档案手工微调 CRUD（目标 / 关系网 / 成长轴）====================
+export function addActorGoalManual(actorId: string, text: string, secret = false): void {
+  const clean = String(text || '').trim(); if (!clean) return;
+  const d = read(); const a = d.actors.find(x => x.id === actorId); if (!a) return;
+  a.goals ||= [];
+  a.goals.unshift({ id: uid('gl'), text: clean, stage: 1, status: 'active', secret, resolved: false, updatedAt: Date.now() });
+  write(d);
+}
+export function toggleActorGoalResolved(actorId: string, goalId: string): void {
+  const d = read(); const a = d.actors.find(x => x.id === actorId); if (!a?.goals) return;
+  const g = a.goals.find(x => x.id === goalId); if (!g) return;
+  g.resolved = !g.resolved; g.status = g.resolved ? 'done' : 'active'; g.updatedAt = Date.now();
+  write(d);
+}
+export function deleteActorGoal(actorId: string, goalId: string): void {
+  const d = read(); const a = d.actors.find(x => x.id === actorId); if (!a?.goals) return;
+  a.goals = a.goals.filter(x => x.id !== goalId); write(d);
+}
+export function addActorRelationManual(actorId: string, to: string, tie: string): void {
+  const t = String(to || '').trim(), ti = String(tie || '').trim(); if (!t || !ti) return;
+  mergeActorRelations(actorId, [{ to: t, tie: ti }]);
+}
+export function deleteActorRelation(actorId: string, to: string): void {
+  const d = read(); const a = d.actors.find(x => x.id === actorId); if (!a?.relations) return;
+  a.relations = a.relations.filter(r => r.to !== to); write(d);
+}
+export function addActorGrowthManual(actorId: string, text: string, kind = 'bond'): void {
+  const clean = String(text || '').trim(); if (!clean) return;
+  mergeActorGrowth(actorId, [{ kind, text: clean }]);
+}
+export function deleteActorGrowth(actorId: string, growthId: string): void {
+  const d = read(); const a = d.actors.find(x => x.id === actorId); if (!a?.growth) return;
+  a.growth = a.growth.filter(g => (g.id || String(g.ts)) !== growthId); write(d);
 }
 
 // ==================== 编年史 / 大事记 ====================

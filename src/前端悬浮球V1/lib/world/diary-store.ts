@@ -35,10 +35,10 @@ export function moodOf(id?: string): { id: string; label: string; emoji: string;
 export type DiarySettings = {
   useFloors: boolean;
   floorCount: number;
-  useWorldbook: boolean;
   worldbookEntryKeys: string[];
   autoInterval: number;        // 每 N 楼自动写一篇角色日记，0=关
   lastFloor: number;
+  lastAutoContactId?: string;  // 上次自动轮转写日记的联系人 ID
   wordTarget: number;
   defaultPov: string;
   ecoErotic: number;           // 色情度浓度 0-100
@@ -48,7 +48,7 @@ export type DiarySettings = {
   syncEnabled: boolean;
 };
 export const DEFAULT_DIARY_SETTINGS: DiarySettings = {
-  useFloors: true, floorCount: 8, useWorldbook: false, worldbookEntryKeys: [],
+  useFloors: true, floorCount: 8, worldbookEntryKeys: [],
   autoInterval: 0, lastFloor: 0, wordTarget: 1000, defaultPov: 'char',
   ecoErotic: 50, ecoCarnal: 50, ecoDaily: 50, lockExcludeSync: true, syncEnabled: false,
 };
@@ -88,13 +88,13 @@ export function randomEntry(includeLocked = false): DiaryEntry | undefined {
   return list.length ? list[Math.floor(Math.random() * list.length)] : undefined;
 }
 
-export function addEntry(p: { title: string; body: string; author: string; pov: 'player' | 'char'; dateLabel?: string; weather?: string; mood?: string; locked?: boolean; tags?: string[]; book?: string }): DiaryEntry {
+export function addEntry(p: { title: string; body: string; author: string; pov: 'player' | 'char'; dateLabel?: string; weather?: string; mood?: string; locked?: boolean; tags?: string[]; book?: string; summary?: string }): DiaryEntry {
   const d = read();
   const e: DiaryEntry = {
     id: rid('dy'), title: p.title.slice(0, 80) || '（无题）', body: p.body, author: p.author || '我',
     pov: p.pov, dateLabel: p.dateLabel || new Date().toLocaleDateString('zh-CN'), weather: p.weather,
     mood: p.mood, locked: !!p.locked, book: p.book?.trim() || undefined,
-    tags: Array.isArray(p.tags) ? p.tags : [], ts: Date.now(),
+    tags: Array.isArray(p.tags) ? p.tags : [], summary: p.summary?.trim() || undefined, ts: Date.now(),
   };
   d.entries.unshift(e);
   write(d);

@@ -1,4 +1,5 @@
 import { WORLD_LS_KEYS, readWorldJson, writeWorldJson } from './world-store';
+import { getActiveWorldPack } from './world-pack';
 
 // ==================== 类型 ====================
 export type FanDish = { name: string; price: number; signature?: boolean; spicy?: number; imgDesc?: string; hidden?: boolean };
@@ -67,7 +68,7 @@ export type FanUser = {
 // ==================== 设置（对齐全 app 横切）====================
 export type FanSettings = {
   useFloors: boolean; floorCount: number;
-  useWorldbook: boolean; worldbookEntryKeys: string[];
+  worldbookEntryKeys: string[];
   // 生态浓度（0-200 五档，读设置不写死）
   ecoActivity: number;   // 开店/发笔记热闹度
   ecoTaste: number;      // 好评水平（真实黑红——低=水军满分，高=真实有踩雷）
@@ -87,7 +88,7 @@ export type FanSettings = {
 };
 export const DEFAULT_FAN_SETTINGS: FanSettings = {
   useFloors: true, floorCount: 6,
-  useWorldbook: true, worldbookEntryKeys: [],
+  worldbookEntryKeys: [],
   ecoActivity: 60, ecoTaste: 55, ecoHype: 50, ecoToxic: 25, ecoErotic: 20, ecoCarnal: 30,
   buddyPushWechat: true,
   memoryEnabled: true, syncEnabled: false, autoInterval: 0, lastFloor: 0,
@@ -166,7 +167,7 @@ function blankUser(): FanUser {
   return { collects: [], wantList: [], checkins: [], level: 1, exp: 0, badges: [], tasteTags: [], buddies: [], quests: [] };
 }
 function blank(): FanData {
-  return { shops: [], reviews: [], notes: [], ranks: [], user: blankUser(), settings: { ...DEFAULT_FAN_SETTINGS } };
+  return { shops: [], reviews: [], notes: [], ranks: [], user: blankUser(), settings: { ...DEFAULT_FAN_SETTINGS, customCats: [...DEFAULT_FAN_SETTINGS.customCats], catPrompts: { ...DEFAULT_FAN_SETTINGS.catPrompts } } };
 }
 function read(): FanData {
   const d = readWorldJson<FanData>(WORLD_LS_KEYS.fanfan, blank());
@@ -174,6 +175,7 @@ function read(): FanData {
   d.shops ||= []; d.reviews ||= []; d.notes ||= []; d.ranks ||= [];
   d.user = { ...blankUser(), ...(d.user || {}) };
   d.settings = { ...DEFAULT_FAN_SETTINGS, ...(d.settings || {}) };
+  d.settings.customCats = Array.isArray(d.settings.customCats) ? d.settings.customCats.map(c => ({ ...c })) : [];
   d.settings.catPrompts = { ...FAN_DEFAULT_CAT_PROMPTS, ...(d.settings.catPrompts || {}) };
   return d;
 }
@@ -368,17 +370,62 @@ export function getBuddies(): FanBuddy[] { return read().user.buddies.slice().so
 export function addBuddy(b: Omit<FanBuddy, 'id' | 'ts'>): FanBuddy { const d = read(); const bud: FanBuddy = { id: rid('fb'), ts: Date.now(), ...b }; d.user.buddies.unshift(bud); write(d); return bud; }
 export function removeBuddy(id: string): void { const d = read(); d.user.buddies = d.user.buddies.filter(x => x.id !== id); write(d); }
 export function getQuests(): FanQuest[] { return read().user.quests.slice().sort((a, b) => b.ts - a.ts); }
+export function getQuest(id: string): FanQuest | undefined { return read().user.quests.find(x => x.id === id); }
 export function addQuest(q: Omit<FanQuest, 'id' | 'ts' | 'status'> & { status?: FanQuest['status'] }): FanQuest {
-  const d = read(); const quest: FanQuest = { id: rid('fq'), ts: Date.now(), status: q.status || 'open', shopId: q.shopId, shopName: q.shopName, task: q.task, reward: q.reward };
+  const d = read();
+  const same = d.user.quests.find(existing =>
+    (existing.shopId || '') === (q.shopId || '') &&
+    existing.shopName.trim() === q.shopName.trim() &&
+    existing.task.trim() === q.task.trim() &&
+    existing.reward.trim() === q.reward.trim() &&
+    existing.status !== 'done',
+  );
+  if (same) return same;
+  const quest: FanQuest = { id: rid('fq'), ts: Date.now(), status: q.status || 'open', shopId: q.shopId, shopName: q.shopName, task: q.task, reward: q.reward };
   d.user.quests.unshift(quest); write(d); return quest;
 }
 export function setQuestStatus(id: string, status: FanQuest['status']): void { const d = read(); const q = d.user.quests.find(x => x.id === id); if (q) { q.status = status; write(d); } }
+/** 完成任务只允许发生一次，并在状态从未完成转为完成时发放一次经验。 */
+export function completeQuest(id: string): { changed: boolean; quest?: FanQuest; leveledUp: boolean } {
+  const d = read();
+  const q = d.user.quests.find(x => x.id === id);
+  if (!q || q.status === 'done') return { changed: false, quest: q, leveledUp: false };
+  q.status = 'done';
+  const leveledUp = grantExp(d, 20);
+  refreshBadges(d);
+  write(d);
+  return { changed: true, quest: q, leveledUp };
+}
 export function removeQuest(id: string): void { const d = read(); d.user.quests = d.user.quests.filter(x => x.id !== id); write(d); }
+
+// 通用世界观品类（非霜月仙宫世界包时自动切换，消除仙侠硬编码）
+export const FAN_CATS_UNIVERSAL: { name: string; icon: string }[] = [
+  { name: '招牌正餐', icon: 'fa-bowl-rice' },
+  { name: '茶饮甜点', icon: 'fa-mug-saucer' },
+  { name: '酒馆微醺', icon: 'fa-wine-bottle' },
+  { name: '异域风味', icon: 'fa-pepper-hot' },
+  { name: '深夜食堂', icon: 'fa-moon' },
+  { name: '养生汤锅', icon: 'fa-mortar-pestle' },
+  { name: '街头小吃', icon: 'fa-drumstick-bite' },
+  { name: '特色火锅', icon: 'fa-fire-burner' },
+  { name: '炭火烧烤', icon: 'fa-drumstick-bite' },
+  { name: '汤面粉铺', icon: 'fa-bowl-food' },
+  { name: '江河海鲜', icon: 'fa-fish' },
+  { name: '素食轻食', icon: 'fa-seedling' },
+  { name: '烘焙西点', icon: 'fa-cake-candles' },
+  { name: '咖啡馆', icon: 'fa-mug-hot' },
+  { name: '早茶点心', icon: 'fa-shrimp' },
+  { name: '私房菜', icon: 'fa-utensils' },
+  { name: '自助餐', icon: 'fa-plate-wheat' },
+  { name: '情调包厢', icon: 'fa-heart' },
+];
 
 // ---- 分类管理 ----
 export function getCategories(): { name: string; icon: string }[] {
+  const isFrostMoon = (() => { try { return getActiveWorldPack().id === 'frost_moon'; } catch { return true; } })();
+  const base = isFrostMoon ? FAN_CATS : FAN_CATS_UNIVERSAL;
   const custom = read().settings.customCats.map(c => ({ name: c.name, icon: 'fa-tag' }));
-  return [...FAN_CATS, ...custom];
+  return [...base, ...custom];
 }
 export function addCustomCat(name: string): void {
   const d = read(); const nm = name.trim(); if (!nm) return;

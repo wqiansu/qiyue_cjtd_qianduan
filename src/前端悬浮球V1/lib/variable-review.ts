@@ -8,13 +8,14 @@
 // - 依赖注入：Mvu API + currentMessageId 通过 configureReview() 注入
 //   （不直接 import Mvu，避免与 status-bar-init.ts 内部循环依赖）
 
-import { get as _get, set as _set, isEqual as _isEqual } from 'lodash';
+import { set as _set, unset as _unset, isEqual as _isEqual } from 'lodash';
 
 export type ReviewStatus = 'pending' | 'approved' | 'rejected' | 'edited';
 
 export interface ReviewItem {
   id: string;
   path: string;
+  pathSegs?: string[];
   oldValue: any;
   newValue: any;
   diff: any;
@@ -176,8 +177,8 @@ export function getPendingCount(): number {
 }
 
 // ============ 批量操作 ============
-export function approveAllPending(): void {
-  const pending = getPendingItems();
+export function approveAllPending(beforeMessageId?: number): void {
+  const pending = getPendingItems().filter(i => beforeMessageId == null || (typeof i.messageId === 'number' && i.messageId < beforeMessageId));
   if (!pending.length) return;
   const ids = new Set(pending.map(i => i.id));
   pending.forEach(i => { i.status = 'approved'; });
@@ -192,8 +193,8 @@ export async function rejectAllPending(): Promise<void> {
   const ids = new Set(pending.map(i => i.id));
   const mvu = getMvu();
   const msgId = getCurrentMessageId();
-  pending.forEach(i => { i.status = 'rejected'; });
-  if (!mvu?.getMvuData || !mvu?.replaceMvuData) {
+  if (!mvu?.getMvuData || !mvu?.replaceMvuData || msgId < 0) {
+    pending.forEach(i => { i.status = 'rejected'; });
     reviewQueue = reviewQueue.filter(i => !ids.has(i.id));
     saveReviewToStorage();
     notify();
@@ -201,9 +202,17 @@ export async function rejectAllPending(): Promise<void> {
   }
   await withReviewGuard(async () => {
     const currentData = mvu.getMvuData({ type: 'message', message_id: msgId });
-    const statData = _get(currentData, 'stat_data', {});
-    pending.forEach(i => { _set(statData, i.path, i.oldValue); });
+    if (!currentData || typeof currentData !== 'object') return;
+    if (!currentData.stat_data || typeof currentData.stat_data !== 'object') currentData.stat_data = {};
+    const statData = currentData.stat_data;
+    [...pending].reverse().forEach(i => {
+      const target = i.pathSegs?.length ? i.pathSegs : i.path;
+      if (i.oldValue === undefined) _unset(statData, target);
+      else _set(statData, target, i.oldValue);
+    });
     await mvu.replaceMvuData(currentData, { type: 'message', message_id: msgId });
+    setReviewBaseline(currentData.stat_data);
+    pending.forEach(i => { i.status = 'rejected'; });
     onWriteback();
   });
   reviewQueue = reviewQueue.filter(i => !ids.has(i.id));
@@ -221,33 +230,32 @@ export async function applyReviewItem(
   if (!item) return;
   if (action === 'approve') {
     item.status = 'approved';
-    saveReviewToStorage();
-    notify();
     removeItemFromQueue(id);
     return;
   }
   const mvu = getMvu();
   const msgId = getCurrentMessageId();
-  if (!mvu?.getMvuData || !mvu?.replaceMvuData) {
+  if (!mvu?.getMvuData || !mvu?.replaceMvuData || msgId < 0) {
     item.status = action === 'reject' ? 'rejected' : 'edited';
     if (action === 'edit') item.editedValue = editedValue;
-    saveReviewToStorage();
-    notify();
     removeItemFromQueue(id);
     return;
   }
   await withReviewGuard(async () => {
     const currentData = mvu.getMvuData({ type: 'message', message_id: msgId });
-    const statData = _get(currentData, 'stat_data', {});
+    if (!currentData || typeof currentData !== 'object') return;
+    if (!currentData.stat_data || typeof currentData.stat_data !== 'object') currentData.stat_data = {};
+    const statData = currentData.stat_data;
     const newValue = action === 'reject' ? item.oldValue : editedValue;
-    _set(statData, item.path, newValue);
+    const target = item.pathSegs?.length ? item.pathSegs : item.path;
+    if (action === 'reject' && newValue === undefined) _unset(statData, target);
+    else _set(statData, target, newValue);
     await mvu.replaceMvuData(currentData, { type: 'message', message_id: msgId });
+    setReviewBaseline(currentData.stat_data);
     item.status = action === 'reject' ? 'rejected' : 'edited';
     if (action === 'edit') item.editedValue = editedValue;
     onWriteback();
   });
-  saveReviewToStorage();
-  notify();
   removeItemFromQueue(id);
 }
 
@@ -288,10 +296,23 @@ export async function restoreSnapshot(id: string): Promise<void> {
   if (!mvu?.replaceMvuData) return;
   await withReviewGuard(async () => {
     const currentData = mvu.getMvuData({ type: 'message', message_id: msgId });
+    // 覆盖前自动保留一份当前状态保护快照，防止误操作回滚丢失最新数据（与 addSnapshot 同序：最新在队尾）
+    if (currentData?.stat_data) {
+      snapshotQueue.push({
+        id: 'snap_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        messageId: msgId,
+        timestamp: Date.now(),
+        stat_data: JSON.parse(JSON.stringify(currentData.stat_data)),
+      });
+      if (snapshotQueue.length > SNAPSHOT_MAX) snapshotQueue = snapshotQueue.slice(-SNAPSHOT_MAX);
+      saveSnapshotToStorage();
+    }
     const newData = { ...currentData, stat_data: JSON.parse(JSON.stringify(snap.stat_data)) };
     await mvu.replaceMvuData(newData, { type: 'message', message_id: msgId });
+    setReviewBaseline(newData.stat_data);
     onWriteback();
   });
+  notify();
 }
 
 // ============ 清空 ============
@@ -307,7 +328,7 @@ export function clearAll(): void {
 export function diffStatData(newData: any, oldData: any, messageId: number): ReviewItem[] {
   const items: ReviewItem[] = [];
   const timestamp = Date.now();
-  walk(newData, oldData, '', items, timestamp, messageId);
+  walk(newData, oldData, [], items, timestamp, messageId);
   return items;
 }
 
@@ -349,7 +370,8 @@ export function collectStatDataChange(newData: any, opts: CollectOptions = {}): 
   if (snapshot && count > 0) {
     try {
       const snapMsgId = msgId;
-      setTimeout(() => { try { addSnapshot(newData, snapMsgId, Date.now()); } catch (e) { void e; } }, 0);
+      const frozen = JSON.parse(JSON.stringify(newData));
+      setTimeout(() => { try { addSnapshot(frozen, snapMsgId, Date.now()); } catch (e) { void e; } }, 0);
     } catch (e) { void e; }
   }
   setReviewBaseline(newData);
@@ -365,7 +387,7 @@ export function collectStatDataChange(newData: any, opts: CollectOptions = {}): 
 function isContainer(v: any): boolean {
   return v !== null && typeof v === 'object' && !(v instanceof Date);
 }
-function walk(newObj: any, oldObj: any, prefix: string, out: ReviewItem[], ts: number, msgId: number): void {
+function walk(newObj: any, oldObj: any, segs: string[], out: ReviewItem[], ts: number, msgId: number): void {
   if (_isEqual(newObj, oldObj)) return;
   const newIsC = isContainer(newObj);
   const oldIsC = isContainer(oldObj);
@@ -377,17 +399,19 @@ function walk(newObj: any, oldObj: any, prefix: string, out: ReviewItem[], ts: n
     ]);
     // 空容器（如 {} / []）无键可下钻：视作无意义变更，跳过（不落整块 diff）。
     keys.forEach(k => {
-      const childPath = prefix ? `${prefix}.${k}` : k;
-      walk(newIsC ? _get(newObj, k) : undefined, oldIsC ? _get(oldObj, k) : undefined, childPath, out, ts, msgId);
+      const nv = newIsC && Object.prototype.hasOwnProperty.call(newObj, k) ? newObj[k] : undefined;
+      const ov = oldIsC && Object.prototype.hasOwnProperty.call(oldObj, k) ? oldObj[k] : undefined;
+      walk(nv, ov, [...segs, k], out, ts, msgId);
     });
     return;
   }
-  // 两侧都是基元 → 记录叶子变更。
+  // 两侧都是基元 → 记录叶子变更（同时保存 pathSegs 数组，防止键名含 "." / "[" 回滚写错路径）。
   const id = `r_${ts}_${Math.random().toString(36).slice(2, 10)}`;
   const diff = (typeof newObj === 'number' && typeof oldObj === 'number') ? newObj - oldObj : undefined;
   out.push({
     id,
-    path: prefix,
+    path: segs.join('.'),
+    pathSegs: segs.slice(),
     oldValue: oldObj,
     newValue: newObj,
     diff,

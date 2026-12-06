@@ -1,5 +1,5 @@
-// AI 总结 持久化层（任务池 + 自定义提示词）。命令式、纯 localStorage，不引 Vue。
-import type { AiSummaryPrompt, AiSummaryPromptKind } from './config';
+// AI 总结 持久化层（任务池 + 自定义提示词 + 文风）。命令式、纯 localStorage，不引 Vue。
+import { type AiSummaryPrompt, type AiSummaryPromptKind } from './config';
 
 const LS_TASKPOOL = '_th_ai_taskpool_v1';
 const LS_PROMPTS = '_th_ai_prompts_v1';
@@ -189,23 +189,25 @@ const LS_STYLES_CUSTOM = '_th_ai_styles_custom_v1';
 const LS_STYLE_OVERRIDES = '_th_ai_style_overrides_v1';
 export type AiStyle = { id: string; name: string; systemSuffix: string; builtin?: boolean };
 export const AI_STYLES_BUILTIN: AiStyle[] = [
-  { id: 'default', name: '默认（中性客观）', systemSuffix: '', builtin: true },
-  { id: 'dark', name: '暗黑', systemSuffix: '\n\n【文风要求】desc/简介/效果/评价等描述性字段一律采用阴郁、压抑、暗黑的笔调：多用冷色调与阴影意象，强调危险、腐朽、未知与不安，句式偏冷峻克制，营造令人脊背发凉的氛围。可点出隐患与代价，但绝不渲染至猎奇。（文风仅作用于描述字段，结构、字段名与原文事实不得改动；不编造原文没有的情节。）', builtin: true },
-  { id: 'humor', name: '幽默', systemSuffix: '\n\n【文风要求】desc/简介与评价字段采用轻松幽默、机灵俏皮的笔调：善用反差、吐槽、生活化的比喻和适度的网络梗调侃，读来会心一笑。评价字段可放开玩梗、打破第四面墙，但描述字段在搞笑之余仍要把信息讲清楚。（玩梗须立足原文，不得为了好笑而编造或扭曲事实，结构与字段名不变。）', builtin: true },
-  { id: 'serious', name: '严肃', systemSuffix: '\n\n【文风要求】desc/简介采用严肃、正式、考据式的笔调：用词精确克制，逻辑严密，像编写设定集词条或百科条目一样客观陈述，不抒情、不夸张、不卖关子。优先呈现事实与因果关系。（保持冷静中立，不添加主观臆测，结构与字段名及原文事实不变。）', builtin: true },
-  { id: 'gentle', name: '温柔治愈', systemSuffix: '\n\n【文风要求】desc/简介与评价采用温柔、治愈、舒缓的笔调：用词柔和亲切，语气温暖体贴，多用明亮温煦的意象，让人读来心安。即便描述冲突或危险，也以平和包容的口吻娓娓道来。（温柔只体现在措辞语气上，不软化或歪曲原文的客观信息，结构与字段名不变。）', builtin: true },
-  { id: 'hotblood', name: '热血燃', systemSuffix: '\n\n【文风要求】desc/简介与评价采用热血、激昂、充满张力的笔调：句式短促有力、富有节奏与冲劲，多用动感词汇与递进，点燃斗志与代入感，仿佛少年漫的旁白。（燃归燃，信息要素仍须准确齐全，不得为了气势而夸大或捏造原文没有的设定，结构与字段名不变。）', builtin: true },
-  { id: 'poetic', name: '诗意文学', systemSuffix: '\n\n【文风要求】desc/简介采用诗意、文学化、富有意象的笔调：讲究遣词造句的韵律与画面感，善用比喻、通感与留白，文字典雅隽永，如散文诗般耐人寻味。（在追求美感的同时不堆砌辞藻至晦涩，核心信息须清晰可辨，不脱离原文事实，结构与字段名不变。）', builtin: true },
-  { id: 'thriller', name: '悬疑惊悚', systemSuffix: '\n\n【文风要求】desc/简介采用悬疑、紧张、惊悚的笔调：留白与暗示并用，制造悬念与不祥的预感，节奏由缓入急，让读者心生警觉与好奇。可埋下伏笔、点到为止。（悬念基于原文已有信息来营造，不得凭空编造谜团或反转，结构与字段名及事实不变。）', builtin: true },
-  // 扩充题材风格（修仙/武侠/玄幻/西幻/科幻/赛博/古风/克苏鲁等），按题材调遣词与意象
-  { id: 'xianxia', name: '修仙·仙侠', systemSuffix: '\n\n【文风要求】desc/简介与评价采用修仙仙侠的笔调：多用「灵气、道韵、丹符、洞天、渡劫、心魔、机缘、因果」等修真意象，遣词清逸出尘又暗藏锋芒，营造缥缈仙气与大道苍茫之感。评价可带几分世外高人的点拨意味。（仙侠包装只作用于描述措辞，不得改动原文设定的数值、属性、类别与事实，结构与字段名不变。）', builtin: true },
-  { id: 'wuxia', name: '武侠·江湖', systemSuffix: '\n\n【文风要求】desc/简介与评价采用武侠江湖的笔调：用词带刀光剑影与侠气，善用「内力、招式、门派、恩怨、快意、江湖」等意象，句式凝练有顿挫，透出古龙式的洒脱或金庸式的厚重。评价可如说书人般点评几句江湖事。（江湖味只体现在文风，不得为渲染而虚构原文没有的招式、势力或情节，结构与字段名及事实不变。）', builtin: true },
-  { id: 'xuanhuan', name: '玄幻·东方奇幻', systemSuffix: '\n\n【文风要求】desc/简介采用东方玄幻的恢弘笔调：多用「九天、神魔、血脉、法则、大陆、纪元、禁地、传承」等磅礴意象，气象开阔、想象瑰丽，铺陈出上古洪荒般的宏大世界感。（恢弘只用于描述笔触，不得夸大或编造原文未写明的力量等级与设定，结构与字段名及事实不变。）', builtin: true },
-  { id: 'western-fantasy', name: '西幻·剑与魔法', systemSuffix: '\n\n【文风要求】desc/简介采用西方奇幻的笔调：贴合「剑与魔法、龙与地下城、骑士、法师、神祇、王国、符文、秘银」的中世纪幻想语境，措辞带译制文学的典雅腔调与史诗感，像吟游诗人词条或冒险者公会档案。（奇幻包装只作用于文风，不得篡改原文的物品/技能/数值等结构化事实，字段名与枚举值不变。）', builtin: true },
-  { id: 'scifi', name: '科幻·未来', systemSuffix: '\n\n【文风要求】desc/简介采用硬核科幻的笔调：善用「星舰、纳米、量子、AI、基因、轨道、纪元、文明」等未来科技意象，遣词冷峻精确、富有理性与疏离的宇宙尺度感，像未来档案库的条目记录。（科技语境只用于措辞，不得把原文的奇幻/现实设定强行改写成科技设定，结构与字段名及事实不变。）', builtin: true },
-  { id: 'cyberpunk', name: '赛博朋克', systemSuffix: '\n\n【文风要求】desc/简介与评价采用赛博朋克的笔调：霓虹与酸雨、义体与脑机、巨企与街头、数据洪流与底层挣扎，遣词冷硬、颓废而带电子噪点般的疏离感，营造高科技低生活的反乌托邦氛围。评价可带几分街头黑客式的讥诮。（赛博美学只作用于描述文风，不得编造原文没有的科技设定或势力，结构与字段名及事实不变。）', builtin: true },
-  { id: 'guofeng', name: '古风·诗词雅韵', systemSuffix: '\n\n【文风要求】desc/简介采用中国古典古风的笔调：措辞典雅，善用对仗、化用诗词意境与古意词汇（如「月白、霜重、檐角、青灯、故人」），含蓄隽永、余韵悠长，如古卷题跋。（古雅只体现在遣词造句，不堆砌至佶屈聱牙，核心信息须清晰，不脱离原文事实，结构与字段名不变。）', builtin: true },
-  { id: 'cthulhu', name: '克苏鲁·诡秘', systemSuffix: '\n\n【文风要求】desc/简介采用克苏鲁神话的诡秘笔调：渲染不可名状的恐惧、理智的消磨与古老存在的窥视，多用「无名、深渊、低语、非欧几何、禁忌、疯狂」等意象，语气阴郁神秘、暗示性强。（诡秘氛围基于原文营造，不得凭空捏造原文没有的邪神、仪式或情节，结构与字段名及事实不变。）', builtin: true },
+  { id: 'default', name: '默认（白描客观）', systemSuffix: '', builtin: true },
+  { id: 'concise', name: '极简词条（低字数高密度）', systemSuffix: '\n\n【文风】极简档案风：删去修饰语和铺垫，只保留决定性事实、功能与约束，每条描述尽量压在一句以内。', builtin: true },
+  { id: 'detailed', name: '详尽档案（多维留存）', systemSuffix: '\n\n【文风】详尽设定档案风：尽可能保留原文中的空间细节、材质特征、因果前提、使用条件与多方关联，行文分明有条理，不脑补原文未提事实。', builtin: true },
+  { id: 'system-panel', name: '系统面板（条目数据感）', systemSuffix: '\n\n【文风】克制的系统面板口吻：以分号或短句切分核心属性、条件与副作用，读起来像利落的游戏检视窗，不写抒情句。', builtin: true },
+  { id: 'dark', name: '冷峻暗黑', systemSuffix: '\n\n【文风】冷峻克制的暗调笔触：把重心放在隐患、磨损、代价与压迫感，用具体物象（潮气、锈迹、静默）交代氛围，不堆砌廉价恐怖形容词。', builtin: true },
+  { id: 'humor', name: '轻巧冷幽默', systemSuffix: '\n\n【文风】克制的反差与冷幽默：主体描述保持清晰准确，评价字段可用一两句贴近原文细节的犀利吐槽收尾，避免过时网络烂梗和强行卖萌。', builtin: true },
+  { id: 'serious', name: '严谨考据', systemSuffix: '\n\n【文风】史料/百科考据体：措辞精确、因果分明、情绪归零，按客观事实与限定条件陈述，不抒情、不卖关子。', builtin: true },
+  { id: 'gentle', name: '温润日常', systemSuffix: '\n\n【文风】平和温润的日常笔触：多留心光线、温度与生活使用痕迹，语气舒缓自然，不刻意拔高煽情，也不弱化原文中的客观风险。', builtin: true },
+  { id: 'hotblood', name: '明快张力', systemSuffix: '\n\n【文风】短句有力、动作感强的明快笔触：突出锋芒、速度与决断，删去拖沓虚词，但不虚夸原文未给出的战力层级。', builtin: true },
+  { id: 'poetic', name: '克制文学', systemSuffix: '\n\n【文风】含蓄有节制的文学散文感：选一个精准的感官或环境切面带出余韵，讲究句式长短错落，严禁堆砌陈旧比喻。', builtin: true },
+  { id: 'thriller', name: '悬疑留白', systemSuffix: '\n\n【文风】克制冷静的调查笔录感：点出原文已有的反常细节、信息缺口或潜藏矛盾，点到为止，不凭空编造反转。', builtin: true },
+  { id: 'xianxia', name: '修真·清逸', systemSuffix: '\n\n【文风】清雅克制的东方修真志异语感：句式简练有古意，偏重境界制约、器物来历与因果讲究，不机械堆砌仙侠陈词。', builtin: true },
+  { id: 'wuxia', name: '武侠·劲利', systemSuffix: '\n\n【文风】劲利干脆的江湖笔法：短句见骨，着眼招式路数、门第规矩与人情利害，如老江湖随口点破要害。', builtin: true },
+  { id: 'xuanhuan', name: '东方奇幻·厚重', systemSuffix: '\n\n【文风】沉厚开阔的东方幻想志怪语感：交代渊源、禁忌与代价，气象稳重不浮夸，不擅自拔高原文实力设定。', builtin: true },
+  { id: 'western-fantasy', name: '西幻·冒险日志', systemSuffix: '\n\n【文风】老练冒险者公会的检定手记口吻：看重材质工艺、法术制约、区域风险与实际盘缠价值，自然带些旧世界译文质感，不生硬套腔。', builtin: true },
+  { id: 'scifi', name: '硬核科幻·观测档', systemSuffix: '\n\n【文风】冷静理性的技术观测记录：强调结构原理、能耗限制与异常参数，句式干练克制，不把非科幻原设硬改写成科技。', builtin: true },
+  { id: 'cyberpunk', name: '赛博·街头黑话', systemSuffix: '\n\n【文风】冷硬带点街头讥诮的都市地下档口吻：盯紧实用价值、黑市流通、监控隐患与代价，不机械复读酸雨霓虹套话。', builtin: true },
+  { id: 'guofeng', name: '古风·笔记体', systemSuffix: '\n\n【文风】明清笔记小品式的雅致白话：简淡典雅、言简意赅，兼顾可读性与古韵，不堆砌生僻词。', builtin: true },
+  { id: 'cthulhu', name: '诡秘·调查档案', systemSuffix: '\n\n【文风】冷静克制的异常调查档案口吻：忠实记录目击现象、认知不适与未解矛盾，以平淡笔触衬出寒意，禁用廉价疯狂词堆砌。', builtin: true },
 ];
 export const AI_STYLES = AI_STYLES_BUILTIN;
 
@@ -254,122 +256,5 @@ export function resetAiStyle(id: string): void {
   const m = readStyleOverrides(); if (id in m) { delete m[id]; writeStyleOverrides(m); }
 }
 export function isBuiltinStyle(id: string): boolean { return AI_STYLES_BUILTIN.some(s => s.id === id); }
-
-// ==================== 头部人格（身份赋予，置于全部提示词最前）====================
-// 人格只影响语气与风趣点评，结构化字段仍须严格遵守格式契约（AiPersona.persona 文本内已声明）。
-// 内置来自 config.AI_PERSONAS；自定义存 _th_ai_personas_v1；内置编辑存 override _th_ai_persona_overrides_v1。
-// 当前选中人格 id 存 _th_ai_persona_active_v1（空 = 不启用人格）。
-import { AI_PERSONAS, type AiPersona } from './config';
-export type { AiPersona } from './config';
-const LS_PERSONAS_CUSTOM = '_th_ai_personas_v1';
-const LS_PERSONA_OVERRIDES = '_th_ai_persona_overrides_v1';
-const LS_PERSONA_ACTIVE = '_th_ai_persona_active_v1';
-
-function readPersonaOverrides(): Record<string, string> {
-  try { const o = JSON.parse(localStorage.getItem(LS_PERSONA_OVERRIDES) || '{}'); return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {}; } catch { return {}; }
-}
-function writePersonaOverrides(m: Record<string, string>): void {
-  try { localStorage.setItem(LS_PERSONA_OVERRIDES, JSON.stringify(m)); } catch (e) { void e; }
-}
-function readCustomPersonas(): AiPersona[] {
-  try { const a = JSON.parse(localStorage.getItem(LS_PERSONAS_CUSTOM) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; }
-}
-function writeCustomPersonas(a: AiPersona[]): void {
-  try { localStorage.setItem(LS_PERSONAS_CUSTOM, JSON.stringify(a)); } catch (e) { void e; }
-}
-
-export function getPersonaList(): (AiPersona & { overridden?: boolean })[] {
-  const ov = readPersonaOverrides();
-  const builtins = AI_PERSONAS.map(p => ({ ...p, persona: ov[p.id] != null ? ov[p.id] : p.persona, overridden: ov[p.id] != null }));
-  const customs = readCustomPersonas().map(p => ({ ...p, builtin: false }));
-  return [...builtins, ...customs];
-}
-export function getActivePersonaId(): string {
-  try { return localStorage.getItem(LS_PERSONA_ACTIVE) || ''; } catch { return ''; }
-}
-export function setActivePersonaId(id: string): void {
-  try { if (id) localStorage.setItem(LS_PERSONA_ACTIVE, id); else localStorage.removeItem(LS_PERSONA_ACTIVE); } catch (e) { void e; }
-}
-// 当前人格的 persona 文本（拼到 ordered_prompts[0] 最前）；未启用返回空串。
-export function getActivePersonaText(): string {
-  const id = getActivePersonaId();
-  if (!id) return '';
-  const p = getPersonaList().find(x => x.id === id);
-  return p ? p.persona + '\n\n' : '';
-}
-export function savePersona(p: AiPersona): void {
-  if (AI_PERSONAS.some(b => b.id === p.id)) {
-    const m = readPersonaOverrides(); m[p.id] = p.persona; writePersonaOverrides(m);
-  } else {
-    const list = readCustomPersonas(); const idx = list.findIndex(x => x.id === p.id);
-    if (idx >= 0) list[idx] = p; else list.push(p); writeCustomPersonas(list);
-  }
-}
-export function deletePersona(id: string): void {
-  writeCustomPersonas(readCustomPersonas().filter(p => p.id !== id));
-  if (getActivePersonaId() === id) setActivePersonaId('');
-}
-export function resetPersona(id: string): void {
-  const m = readPersonaOverrides(); if (id in m) { delete m[id]; writePersonaOverrides(m); }
-}
-export function isBuiltinPersona(id: string): boolean { return AI_PERSONAS.some(p => p.id === id); }
-
-// ==================== 破限提示词（破甲，置于全部提示词最前 ordered_prompts[0]）====================
-// 内置来自 config.AI_JAILBREAKS_BUILTIN；自定义存 _th_ai_jailbreaks_v1；内置编辑存 override _th_ai_jb_overrides_v1。
-// 当前选中破限 id 存 _th_ai_jb_active_v1（空 = 不启用破限）。与人格机制完全同构。
-import { AI_JAILBREAKS_BUILTIN, type AiJailbreak } from './config';
-export type { AiJailbreak } from './config';
-const LS_JB_CUSTOM = '_th_ai_jailbreaks_v1';
-const LS_JB_OVERRIDES = '_th_ai_jb_overrides_v1';
-const LS_JB_ACTIVE = '_th_ai_jb_active_v1';
-
-function readJbOverrides(): Record<string, string> {
-  try { const o = JSON.parse(localStorage.getItem(LS_JB_OVERRIDES) || '{}'); return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {}; } catch { return {}; }
-}
-function writeJbOverrides(m: Record<string, string>): void {
-  try { localStorage.setItem(LS_JB_OVERRIDES, JSON.stringify(m)); } catch (e) { void e; }
-}
-function readCustomJbs(): AiJailbreak[] {
-  try { const a = JSON.parse(localStorage.getItem(LS_JB_CUSTOM) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; }
-}
-function writeCustomJbs(a: AiJailbreak[]): void {
-  try { localStorage.setItem(LS_JB_CUSTOM, JSON.stringify(a)); } catch (e) { void e; }
-}
-
-export function getJailbreakList(): (AiJailbreak & { overridden?: boolean })[] {
-  const ov = readJbOverrides();
-  const builtins = AI_JAILBREAKS_BUILTIN.map(j => ({ ...j, text: ov[j.id] != null ? ov[j.id] : j.text, overridden: ov[j.id] != null }));
-  const customs = readCustomJbs().map(j => ({ ...j, builtin: false }));
-  return [...builtins, ...customs];
-}
-export function getActiveJailbreakId(): string {
-  try { return localStorage.getItem(LS_JB_ACTIVE) || ''; } catch { return ''; }
-}
-export function setActiveJailbreakId(id: string): void {
-  try { if (id) localStorage.setItem(LS_JB_ACTIVE, id); else localStorage.removeItem(LS_JB_ACTIVE); } catch (e) { void e; }
-}
-// 当前破限的文本（拼到 ordered_prompts[0]，即一切之前）；未启用返回空串。
-export function getActiveJailbreakText(): string {
-  const id = getActiveJailbreakId();
-  if (!id) return '';
-  const j = getJailbreakList().find(x => x.id === id);
-  return j ? j.text : '';
-}
-export function saveJailbreak(j: AiJailbreak): void {
-  if (AI_JAILBREAKS_BUILTIN.some(b => b.id === j.id)) {
-    const m = readJbOverrides(); m[j.id] = j.text; writeJbOverrides(m);
-  } else {
-    const list = readCustomJbs(); const idx = list.findIndex(x => x.id === j.id);
-    if (idx >= 0) list[idx] = j; else list.push(j); writeCustomJbs(list);
-  }
-}
-export function deleteJailbreak(id: string): void {
-  writeCustomJbs(readCustomJbs().filter(j => j.id !== id));
-  if (getActiveJailbreakId() === id) setActiveJailbreakId('');
-}
-export function resetJailbreak(id: string): void {
-  const m = readJbOverrides(); if (id in m) { delete m[id]; writeJbOverrides(m); }
-}
-export function isBuiltinJailbreak(id: string): boolean { return AI_JAILBREAKS_BUILTIN.some(j => j.id === id); }
 
 

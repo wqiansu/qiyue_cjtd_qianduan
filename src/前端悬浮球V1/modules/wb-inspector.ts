@@ -6,10 +6,10 @@ import { type InspectorEntry } from '../lib/managed-store';
 import { esc, escAttr, qs, qsa, clamp } from '../lib/dom-utils';
 import { safeGetWorldbook } from '../lib/tavern-api';
 import {
-  openModal,
   openModal2,
   closeModal2,
-} from '../status-bar-init';
+} from '../lib/status-bar-bridge';
+import { centerNav, registerCenterPage } from '../lib/settings-center';
 import {
   loadInspectorEntries,
   sortInspectorEntries,
@@ -25,15 +25,26 @@ import {
   boolFromSelect,
 } from './managed-modal';
 
+let wbLastSearch = '';
+let wbLastScrollTop = 0;
+
 export async function openWorldbookInspectorModal(filter='') {
+  wbLastSearch = filter;
   let entries:InspectorEntry[]=[];
   try { entries=await loadInspectorEntries(); }
   catch(e){ console.warn('[此间天地] 世界书读取失败',e); toastr?.warning?.('世界书读取失败，请确认当前角色卡已绑定世界书'); entries=[]; }
   entries=sortInspectorEntries(entries);
-  let h=`<div class=\"th-wb-tools\"><input class=\"th-wb-search th-edit-input\" id=\"th-wb-search\" placeholder=\"搜索世界书、条目名或内容...\" value=\"${escAttr(filter)}\"><button class=\"th-wb-refresh\" id=\"th-wb-refresh\"><i class=\"fa-solid fa-rotate\"></i> 刷新</button></div>`;
+  wbEntries=entries;
+  let h=`<div class="th-wb-tools"><input class="th-wb-search th-edit-input" id="th-wb-search" placeholder="搜索世界书、条目名或内容..." value="${escAttr(filter)}"><button class="th-wb-refresh" id="th-wb-refresh"><i class="fa-solid fa-rotate"></i> 刷新</button></div>`;
   h+=renderWorldbookInspectorBody(entries,filter);
-  openModal(`<i class=\"fa-solid fa-book-open\"></i> 世界书识别 <span class=\"th-modal-title-actions\"><button class=\"th-title-io-btn\" id=\"th-wb-title-refresh\" title=\"刷新\"><i class=\"fa-solid fa-rotate\"></i></button></span>`,h);
-  setTimeout(()=>bindWorldbookInspectorEvents(filter, entries),60);
+  openModal2(`<i class="fa-solid fa-book-open"></i> 世界书识别`,h,{ reset:true, revive:()=>{ void openWorldbookInspectorModal(wbLastSearch); }, nav:centerNav('worldbook') });
+  setTimeout(()=>{
+    bindWorldbookInspectorEvents(filter, entries);
+    if(wbLastScrollTop > 0){
+      const bodyWrap = qs('.th-modal-body-2') || qs('.th-modal-body');
+      if(bodyWrap) bodyWrap.scrollTop = wbLastScrollTop;
+    }
+  },60);
 }
 
 // IME 组字标志：避免 input 事件在拼音组字过程中触发搜索重渲染导致输入中断。
@@ -41,31 +52,95 @@ export async function openWorldbookInspectorModal(filter='') {
 let wbSearchComposing = false;
 let wbSearchTimer: ReturnType<typeof setTimeout> | null = null;
 
+// 570 条条目时最痛的是「一眼望不到头」：这里按世界书分组（可折叠）+ 快捷筛选，
+// 折叠状态存在模块闭包里，搜索/快捷筛选重渲染后依然保持。
+type WbQuick = 'all'|'on'|'off'|'raw';
+let wbQuick: WbQuick = 'all';
+const wbCollapsedBooks = new Set<string>();
+let wbEntries: InspectorEntry[] = [];
+
+const WB_QUICKS: [WbQuick, string][] = [['all','全部'],['on','已启用'],['off','未启用'],['raw','无前缀']];
+
+function wbPassQuick(item:InspectorEntry): boolean {
+  if(wbQuick==='on') return !!item.entry.enabled;
+  if(wbQuick==='off') return !item.entry.enabled;
+  if(wbQuick==='raw') return !item.managedKind;
+  return true;
+}
+
 function renderWorldbookInspectorBody(entries:InspectorEntry[], filter:string): string {
   const q=filter.trim().toLowerCase();
-  const filtered=q?entries.filter(item=>`${item.worldbookName} ${item.entry.name} ${item.entry.content}`.toLowerCase().includes(q)):entries;
-  if(!entries.length) return `<div class=\"th-wb-body\"><div class=\"th-empty\"><i class=\"fa-solid fa-book-open\"></i> 当前角色卡没有可读取的世界书条目</div></div>`;
-  return `<div class=\"th-wb-body\"><div class=\"th-wb-summary\"><i class=\"fa-solid fa-book\"></i> 已读取 ${entries.length} 个角色卡世界书条目，当前显示 ${filtered.length} 个</div><div class=\"th-wb-list\">${renderWorldbookInspectorList(filtered)}</div></div>`;
+  const hit=q?entries.filter(item=>`${item.worldbookName} ${item.entry.name} ${item.entry.content}`.toLowerCase().includes(q)):entries;
+  if(!entries.length) return `<div class="th-wb-body"><div class="th-empty"><i class="fa-solid fa-book-open"></i> 当前角色卡没有可读取的世界书条目</div></div>`;
+  const filtered=hit.filter(wbPassQuick);
+  /* 统计条按设计稿 .scan-cards / .scan-rate（L1626-1641）：先是四个数字格，
+     再是一条识别率进度条。数字全部由 entries 现算，不写死。 */
+  const total=entries.length;
+  const bound=entries.filter(item=>!!item.managedKind).length;
+  const books=new Set(entries.map(item=>item.worldbookName)).size;
+  const rate=total?Math.round((bound/total)*1000)/10:0;
+  const quicks=WB_QUICKS.map(([id,label])=>{
+    const cnt=id==='all'?entries.length:id==='on'?entries.filter(i=>i.entry.enabled).length
+      :id==='off'?entries.filter(i=>!i.entry.enabled).length:total-bound;
+    return `<button class="th-wb-quick ${wbQuick===id?'on':''}" data-wb-quick="${id}">${label}<b>${cnt}</b></button>`;
+  }).join('');
+  return `<div class="th-wb-body">
+    <div class="th-wb-scan">
+      <div class="th-wb-sc"><b>${total}</b><em>世界书条目</em></div>
+      <div class="th-wb-sc ok"><b>${bound}</b><em>带前缀</em></div>
+      <div class="th-wb-sc"><b>${total-bound}</b><em>无前缀</em></div>
+      <div class="th-wb-sc"><b>${books}</b><em>世界书</em></div>
+    </div>
+    <div class="th-wb-rate"><span>前缀识别率</span><b>${rate}%</b><i><u style="width:${rate}%"></u></i></div>
+    <div class="th-wb-bar">
+      <div class="th-wb-quicks">${quicks}</div>
+      <div class="th-wb-all"><button data-wb-all="open" title="展开全部分组">展开</button><button data-wb-all="close" title="折叠全部分组">折叠</button></div>
+    </div>
+    <div class="th-wb-summary"><i class="fa-solid fa-book"></i> 已读取 ${total} 个角色卡世界书条目，当前显示 ${filtered.length} 个</div>
+    <div class="th-wb-list">${filtered.length?renderWorldbookInspectorList(filtered):'<div class="th-wb-none"><i class="fa-regular fa-face-meh"></i> 没有符合条件的条目，换个筛选或搜索结果试试</div>'}</div>
+  </div>`;
+}
+
+function wbRowHtml(item:InspectorEntry): string {
+  const e=item.entry;
+  const managed=item.managedKind?`<span class="th-wb-prefix ${item.managedKind}">${MANAGED_CFG[item.managedKind].prefix}</span>`:'';
+  const strategy=e.strategy?.type||'constant';
+  const pos=e.position||{} as WorldbookEntry['position'];
+  const bm=e.enabled?`<span class="th-bm" data-st="on" aria-hidden="true"></span>`:'';
+  return `<div class="th-wb-row${e.enabled?'':' is-off'}" data-wb="${escAttr(item.worldbookName)}" data-uid="${e.uid}">
+      <div class="th-wb-row-main">
+        <span class="th-bm-slot">${bm}</span>
+        <div class="th-wb-row-title"><span class="th-wb-name">${managed}${esc(e.name)}</span><span class="th-wb-book">order ${esc(pos.order??0)}</span></div>
+      </div>
+      <div class="th-wb-row-actions">
+        <button class="th-wb-switch-mini ${e.enabled?'on':'off'}" data-wb-action="toggle" title="${e.enabled?'点击关闭':'点击开启'}" aria-label="开关"><span class="th-wb-switch-mini-track"><span class="th-wb-switch-mini-thumb"></span></span></button>
+        <button class="th-wb-chip strategy ${strategy}" data-wb-action="strategy">${strategyLabel(strategy)}</button>
+        <span class="th-wb-chip pos">${esc(positionLabel(pos.type))}</span>
+        <button class="th-wb-detail-btn" data-wb-action="detail"><i class="fa-solid fa-pen-to-square"></i> 详情</button>
+      </div>
+    </div>`;
 }
 
 function renderWorldbookInspectorList(items:InspectorEntry[]): string {
-  return items.map(item=>{
-    const e=item.entry;
-    const managed=item.managedKind?`<span class=\"th-wb-prefix ${item.managedKind}\">${MANAGED_CFG[item.managedKind].prefix}</span>`:'';
-    const strategy=e.strategy?.type||'constant';
-    const pos=e.position||{} as WorldbookEntry['position'];
-    const bm=e.enabled?`<span class=\"th-bm\" data-st=\"on\" aria-hidden=\"true\"></span>`:'';
-    return `<div class=\"th-wb-row\" data-wb=\"${escAttr(item.worldbookName)}\" data-uid=\"${e.uid}\">
-      <div class=\"th-wb-row-main\">
-        <span class=\"th-bm-slot\">${bm}</span>
-        <div class=\"th-wb-row-title\"><span class=\"th-wb-name\">${managed}${esc(e.name)}</span><span class=\"th-wb-book\"><i class=\"fa-solid fa-book\"></i> ${esc(item.worldbookName)} · order ${esc(pos.order??0)}</span></div>
-      </div>
-      <div class=\"th-wb-row-actions\">
-        <button class=\"th-wb-switch-mini ${e.enabled?'on':'off'}\" data-wb-action=\"toggle\" title=\"${e.enabled?'点击关闭':'点击开启'}\" aria-label=\"开关\"><span class=\"th-wb-switch-mini-track\"><span class=\"th-wb-switch-mini-thumb\"></span></span></button>
-        <button class=\"th-wb-chip strategy ${strategy}\" data-wb-action=\"strategy\">${strategyLabel(strategy)}</button>
-        <span class=\"th-wb-chip pos\">${esc(positionLabel(pos.type))}</span>
-        <button class=\"th-wb-detail-btn\" data-wb-action=\"detail\"><i class=\"fa-solid fa-pen-to-square\"></i> 详情</button>
-      </div>
+  // 按世界书分组（保持 sortInspectorEntries 的组内顺序），每组给计数与启用数。
+  const order: string[]=[]; const bucket=new Map<string,InspectorEntry[]>();
+  for(const it of items){
+    let arr=bucket.get(it.worldbookName);
+    if(!arr){ arr=[]; bucket.set(it.worldbookName,arr); order.push(it.worldbookName); }
+    arr.push(it);
+  }
+  return order.map(name=>{
+    const arr=bucket.get(name)!;
+    const on=arr.filter(it=>it.entry.enabled).length;
+    const collapsed=wbCollapsedBooks.has(name);
+    return `<div class="th-wb-grp" data-wb-grp="${escAttr(name)}" data-collapsed="${collapsed?'true':'false'}">
+      <button class="th-wb-grp-head" data-wb-grp-toggle="${escAttr(name)}" aria-expanded="${collapsed?'false':'true'}">
+        <i class="fa-solid fa-chevron-down th-wb-grp-caret"></i>
+        <span class="th-wb-grp-name">${esc(name)}</span>
+        <span class="th-wb-grp-cnt">${arr.length} 条</span>
+        <span class="th-wb-grp-on">${on} 启用</span>
+      </button>
+      <div class="th-wb-grp-body">${arr.map(wbRowHtml).join('')}</div>
     </div>`;
   }).join('');
 }
@@ -88,12 +163,45 @@ function bindWorldbookInspectorEvents(filter:string, entries:InspectorEntry[]) {
 }
 
 function renderWorldbookSearchBody(entries:InspectorEntry[], value:string) {
+  wbLastSearch = value;
   const body=qs('.th-wb-body');
   if(body) body.outerHTML=renderWorldbookInspectorBody(entries,value);
   bindWorldbookRows(value);
 }
 
 function bindWorldbookRows(filter:string) {
+  // 分组折叠：只改属性，不重渲染（保住滚动位置与搜索框焦点）
+  qsa('.th-wb-grp-head').forEach(hd=>hd.addEventListener('click',function(this:HTMLElement,e:Event){
+    e.stopPropagation();
+    const name=this.getAttribute('data-wb-grp-toggle')||'';
+    const grp=this.closest<HTMLElement>('.th-wb-grp');
+    if(!grp) return;
+    const next=grp.getAttribute('data-collapsed')==='true'?'false':'true';
+    grp.setAttribute('data-collapsed',next);
+    this.setAttribute('aria-expanded',next==='true'?'false':'true');
+    if(next==='true') wbCollapsedBooks.add(name); else wbCollapsedBooks.delete(name);
+  }));
+  qsa('[data-wb-all]').forEach(btn=>btn.addEventListener('click',function(this:HTMLElement,e:Event){
+    e.stopPropagation();
+    const close=this.getAttribute('data-wb-all')==='close';
+    qsa('.th-wb-grp').forEach(grp=>{
+      const name=grp.getAttribute('data-wb-grp')||'';
+      grp.setAttribute('data-collapsed',close?'true':'false');
+      const hd=grp.querySelector<HTMLElement>('.th-wb-grp-head');
+      if(hd) hd.setAttribute('aria-expanded',close?'false':'true');
+      if(close) wbCollapsedBooks.add(name); else wbCollapsedBooks.delete(name);
+    });
+  }));
+  qsa('[data-wb-quick]').forEach(btn=>btn.addEventListener('click',function(this:HTMLElement,e:Event){
+    e.stopPropagation();
+    const v=this.getAttribute('data-wb-quick') as WbQuick;
+    if(!v||v===wbQuick) return;
+    wbQuick=v;
+    const body=qs('.th-wb-body');
+    const val=qs<HTMLInputElement>('#th-wb-search')?.value||filter;
+    if(body) body.outerHTML=renderWorldbookInspectorBody(wbEntries, val);
+    bindWorldbookRows(val);
+  }));
   qsa('.th-wb-row').forEach(row=>row.addEventListener('click',async function(this:HTMLElement,e:Event){
     const action=(e.target as HTMLElement).closest<HTMLElement>('[data-wb-action]')?.getAttribute('data-wb-action')||'';
     if(!action) return;
@@ -101,7 +209,14 @@ function bindWorldbookRows(filter:string) {
     const worldbookName=this.getAttribute('data-wb')||'';
     const uid=Number(this.getAttribute('data-uid'));
     if(!worldbookName||isNaN(uid)) return;
-    if(action==='detail'){ await openWorldbookEntryDetail(worldbookName,uid); return; }
+    if(action==='detail'){
+      const sInp = qs<HTMLInputElement>('#th-wb-search');
+      if(sInp) wbLastSearch = sInp.value;
+      const bodyWrap = qs('.th-modal-body-2') || qs('.th-modal-body');
+      wbLastScrollTop = bodyWrap?.scrollTop || 0;
+      await openWorldbookEntryDetail(worldbookName,uid);
+      return;
+    }
     if(action==='toggle'){
       await updateInspectorEntry(worldbookName,uid,entry=>({...entry,enabled:!entry.enabled}));
     } else if(action==='strategy'){
@@ -123,18 +238,18 @@ export async function openWorldbookEntryDetail(worldbookName:string, uid:number)
   const entry=entries.find(e=>e.uid===uid);
   if(!entry){ toastr?.warning?.('条目不存在，可能已被修改或删除'); return; }
   const h=renderWorldbookEntryEditor(worldbookName,entry);
-  openModal2(`<i class=\"fa-solid fa-pen-to-square\"></i> 世界书条目设置`,h);
+  openModal2(`<i class="fa-solid fa-pen-to-square"></i> 世界书条目设置`,h);
   setTimeout(()=>bindWorldbookEntryEditor(worldbookName,uid),60);
 }
 
 function renderSelect(name:string, value:string, options:[string,string][]): string {
-  return `<select class=\"th-wb-field th-edit-select\" data-wb-field=\"${name}\">${options.map(([v,l])=>`<option value=\"${escAttr(v)}\" ${v===value?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
+  return `<select class="th-wb-field th-edit-select" data-wb-field="${name}">${options.map(([v,l])=>`<option value="${escAttr(v)}" ${v===value?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
 }
-function renderInput(name:string,value:any,type='text'): string { return `<input class=\"th-wb-field th-edit-input\" data-wb-field=\"${name}\" type=\"${type}\" value=\"${escAttr(value??'')}\">`; }
-function renderTextarea(name:string,value:any,rows=3): string { return `<textarea class=\"th-wb-field th-edit-textarea\" data-wb-field=\"${name}\" rows=\"${rows}\">${esc(value??'')}</textarea>`; }
+function renderInput(name:string,value:any,type='text'): string { return `<input class="th-wb-field th-edit-input" data-wb-field="${name}" type="${type}" value="${escAttr(value??'')}">`; }
+function renderTextarea(name:string,value:any,rows=3): string { return `<textarea class="th-wb-field th-edit-textarea" data-wb-field="${name}" rows="${rows}">${esc(value??'')}</textarea>`; }
 // 布尔字段用 galgame 滑动开关(隐藏 checkbox + slider)
 function renderBool(name:string,value:boolean): string {
-  const checked=!!value?'checked':'';
+  const checked=value?'checked':'';
   return `<label class="th-wb-switch"><input type="checkbox" class="th-wb-field th-wb-switch-input" data-wb-field="${escAttr(name)}" ${checked}><span class="th-wb-switch-track"><span class="th-wb-switch-thumb"></span></span></label>`;
 }
 // 分组小标题(可折叠)
@@ -210,8 +325,8 @@ function renderWorldbookEntryEditor(worldbookName:string, entry:WorldbookEntry):
 function getWbFieldValue(field:string): string {
   const el=qs<HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>(`[data-wb-field="${field}"]`);
   if(!el) return '';
-  // 滑动开关是 checkbox,读 checked 转 'true'/'false'(兼容 boolFromSelect)
-  if(el instanceof HTMLInputElement && el.type==='checkbox') return (el as HTMLInputElement).checked?'true':'false';
+  // 滑动开关是 checkbox,读 checked 转 'true'/'false'(兼容 boolFromSelect); 跨 iframe 用 tagName 而非 instanceof
+  if(el.tagName==='INPUT' && (el as HTMLInputElement).type==='checkbox') return (el as HTMLInputElement).checked?'true':'false';
   return el.value||'';
 }
 function bindWorldbookEntryEditor(worldbookName:string, uid:number) {
@@ -292,29 +407,11 @@ function bindWorldbookEntryEditor(worldbookName:string, uid:number) {
       });
       await refreshManagedStatesAfterWorldbookEdit();
       toastr?.success?.('世界书条目已保存');
-      // 保存后局部更新 — 不重开识别器,只更新本行 chip + 恢复识别器滚动位置
-      await partialRefreshInspectorRow(worldbookName,uid);
+      // 先关闭编辑器弹栈（自动触发父级识别器 revive，携带最新 wbLastSearch 并恢复 wbLastScrollTop）
       closeModal2();
     }catch(e){ console.warn('[此间天地] 保存世界书条目失败',e); toastr?.error?.('保存失败：请检查 extra JSON 或字段内容'); }
   });
 }
 
-// 保存后局部刷新识别器该行(不重开 modal,恢复滚动位置)
-// 全量重渲染列表但保持搜索过滤 + 滚动位置(比单行刷更稳,数据一致)
-async function partialRefreshInspectorRow(_worldbookName:string, _uid:number) {
-  const overlay=qs('.th-modal-overlay');
-  if(!overlay || overlay.style.display==='none') return; // 识别器未开,无需刷新
-  const scrollTop=qs('.th-modal-body')?.scrollTop||0;
-  const searchVal=qs<HTMLInputElement>('#th-wb-search')?.value||'';
-  // 重新读取条目并重渲染列表(保持搜索过滤 + 滚动位置)
-  let entries:InspectorEntry[]=[];
-  try { entries=await loadInspectorEntries(); }
-  catch { return; }
-  entries=sortInspectorEntries(entries);
-  const body=qs('.th-wb-body');
-  if(body){
-    body.outerHTML=renderWorldbookInspectorBody(entries,searchVal);
-    bindWorldbookRows(searchVal);
-    setTimeout(()=>{ const mb=qs('.th-modal-body'); if(mb) mb.scrollTop=scrollTop; },10);
-  }
-}
+// 登记到设置中心导航
+registerCenterPage('worldbook', () => { void openWorldbookInspectorModal(''); });

@@ -42,6 +42,7 @@ declare module 'https://testingcf.jsdelivr.net/gh/StageDog/tavern_resource/dist/
     schema: z.ZodType<Record<string, any>> | (() => z.ZodType<Record<string, any>>),
   ): void;
 }
+declare module 'https://testingcf.jsdelivr.net/gh/MagicalAstrogy/MagVarUpdate/artifact/bundle.js';
 
 // 缺类型的 CDN/外部模块兜底声明(webpack externals 走 jsdelivr,node_modules 无装)。
 // lucide-static:图标名众多,用「简写环境模块」(整模块 any)允许任意 named import。

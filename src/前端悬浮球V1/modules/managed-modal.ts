@@ -10,14 +10,13 @@
 // 函数体内延迟调用，ESM live binding 安全）。
 // ================================================================
 import { qs, qsa, esc, escAttr, __doc, closestWithin, enteredWithin, leftWithin } from '../lib/dom-utils';
-import { type ManagedKind, MANAGED_CFG, LINKS_KIND_FIELDS } from '../lib/config';
+import { type ManagedKind, MANAGED_CFG } from '../lib/config';
 // 地点/事件 hover 已抽至 ./hover-tip
+import { registerManagedModalBridge } from '../lib/managed-modal-bridge';
 import { showLocHover, hideLocHover } from './hover-tip';
-import { thConfirm, thPrompt } from '../lib/world/ui-kit';
+import { thConfirm, thPrompt, thChoose } from '../lib/world/ui-kit';
 import {
   type ManagedItemV2,
-  type ManagedEntryState,
-  type InspectorEntry,
   type Tag,
   managedEntryStates,
   getManagedItems,
@@ -30,13 +29,10 @@ import {
   copyManagedItem,
   loadTags,
   loadBucketCollapsed,
-  saveBucketCollapsed,
   getStashKindCfg,
 } from '../lib/managed-store';
 import {
-  safeGetCharWorldbookNames,
   safeGetWorldbook,
-  safeUpdateWorldbookWith,
   safeTriggerSlash,
 } from '../lib/tavern-api';
 // 循环依赖（ESM live binding + 函数体内延迟调用）：
@@ -59,9 +55,9 @@ import {
   setCurrentlyCollapsed,
   showRecentOnly,
   showFavOnly,
-} from '../status-bar-init';
+} from '../lib/status-bar-bridge';
 import { openStashModal, getStatusStashAllTab, STASH_FIXED_KINDS } from './stash-modal';
-import { openRefineModal, openRewriteModal } from './ai-refine';
+import { openRefineModal } from './ai-refine';
 import { openExportToWorldbookModal } from './card-export';
 import { openTagManagerModal, renderTagFilterBar } from './tag-manager';
 import {
@@ -71,285 +67,65 @@ import {
   reportImportResult,
 } from './stash-io';
 
-// ==================== 工具 ====================
-export function getCharWorldbookList(): string[] {
-  const books=safeGetCharWorldbookNames('current');
-  return [books.primary,...books.additional].filter((name): name is string=>!!name);
-}
+import {
+  getCharWorldbookList,
+  parseManagedEntryName,
+  strategyLabel,
+  positionLabel,
+  keysToText,
+  textToKeys,
+  nullableNumberFromInput,
+  numberFromInput,
+  boolFromSelect,
+  loadInspectorEntries,
+  updateInspectorEntry,
+  sortInspectorEntries,
+  refreshManagedStatesAfterWorldbookEdit,
+  safeRefreshManagedEntryStates,
+  toggleManagedWorldbookEntry,
+  setManagedWorldbookEntryEnabled,
+  disableAllManagedWorldbookEntries,
+  type SortMode,
+  loadSortMode,
+  saveSortMode,
+  sortBucketEntries,
+  bindCollapseToggleEvents,
+  setAllBucketsCollapsed,
+  updateAllBucketVisuals,
+  getDisplayDesc,
+  syncBidirLink,
+} from './managed-modal-helpers';
 
-export function parseManagedEntryName(entryName:string): {kind:ManagedKind|null; name:string} {
-  for(const kind of Object.keys(MANAGED_CFG) as ManagedKind[]){
-    const cfg=MANAGED_CFG[kind];
-    if(entryName.startsWith(cfg.prefix)) return {kind,name:entryName.slice(cfg.prefix.length).trim()};
-  }
-  return {kind:null,name:entryName};
-}
-
-export function strategyLabel(type:string): string {
-  if(type==='constant') return '蓝灯';
-  if(type==='selective') return '绿灯';
-  if(type==='vectorized') return '向量';
-  return type||'未知';
-}
-export function positionLabel(type:string): string {
-  const map:Record<string,string>={
-    before_character_definition:'角色定义前', after_character_definition:'角色定义后',
-    before_example_messages:'示例消息前', after_example_messages:'示例消息后',
-    before_author_note:'作者注释前', after_author_note:'作者注释后',
-    at_depth:'指定深度', outlet:'出口',
-  };
-  return map[type]||type||'未知';
-}
-export function keysToText(keys:any[]): string { return (keys||[]).map(k=>String(k)).join('\n'); }
-export function textToKeys(text:string): string[] { return text.split(/\r?\n|,/).map(s=>s.trim()).filter(Boolean); }
-export function nullableNumberFromInput(value:string): number|null { const t=value.trim(); if(!t) return null; const n=Number(t); return isNaN(n)?null:n; }
-export function numberFromInput(value:string, fallback:number): number { const n=Number(value); return isNaN(n)?fallback:n; }
-export function boolFromSelect(value:string): boolean { return value==='true'; }
-
-// ==================== 识别器 / 刷新 / 开关世界书条目 ====================
-export async function loadInspectorEntries(): Promise<InspectorEntry[]> {
-  const books=getCharWorldbookList();
-  const result:InspectorEntry[]=[];
-  for(const book of books){
-    const entries=await safeGetWorldbook(book);
-    for(const entry of entries){
-      const managed=parseManagedEntryName(entry.name);
-      result.push({worldbookName:book,entry,managedKind:managed.kind,managedName:managed.name});
-    }
-  }
-  return result;
-}
-
-export async function updateInspectorEntry(worldbookName:string, uid:number, updater:(entry:WorldbookEntry)=>WorldbookEntry) {
-  await safeUpdateWorldbookWith(worldbookName, entries=>entries.map(entry=>entry.uid===uid?updater(entry):entry), {render:'debounced'});
-}
-
-function inspectorSortRank(entry:WorldbookEntry): number {
-  if(!entry.enabled) return 2;
-  return entry.strategy?.type==='selective'?1:0;
-}
-export function sortInspectorEntries(entries:InspectorEntry[]): InspectorEntry[] {
-  return [...entries].sort((a,b)=>{
-    const ra=inspectorSortRank(a.entry);
-    const rb=inspectorSortRank(b.entry);
-    if(ra!==rb) return ra-rb;
-    const oa=a.entry.position?.order??0;
-    const ob=b.entry.position?.order??0;
-    if(oa!==ob) return ob-oa;
-    return b.entry.name.localeCompare(a.entry.name,'zh-Hans-CN');
-  });
-}
-
-export async function refreshManagedStatesAfterWorldbookEdit() {
-  await safeRefreshManagedEntryStates('location');
-  await safeRefreshManagedEntryStates('event');
-}
-
-async function refreshManagedEntryStates(kind:ManagedKind): Promise<Record<string,ManagedEntryState>> {
-  const cfg=MANAGED_CFG[kind];
-  const names=Object.keys(getManagedItems(kind));
-  const states: Record<string,ManagedEntryState> = {};
-  for(const name of names) states[name]={bound:false,enabled:false,count:0,enabledCount:0,worldbookNames:[]};
-  const books=getCharWorldbookList();
-  for(const book of books){
-    const entries=await safeGetWorldbook(book);
-    for(const entry of entries){
-      if(!entry.name.startsWith(cfg.prefix)) continue;
-      const itemName=entry.name.slice(cfg.prefix.length).trim();
-      if(!(itemName in states)) continue;
-      const state=states[itemName];
-      state.bound=true;
-      state.count++;
-      if(entry.enabled){ state.enabled=true; state.enabledCount++; }
-      if(!state.worldbookNames.includes(book)) state.worldbookNames.push(book);
-    }
-  }
-  managedEntryStates[kind]=states;
-  return states;
-}
-
-export async function safeRefreshManagedEntryStates(kind:ManagedKind) {
-  try {
-    await refreshManagedEntryStates(kind);
-  } catch(e) {
-    managedEntryStates[kind]={};
-    console.warn(`[此间天地] ${MANAGED_CFG[kind].label}世界书绑定状态刷新失败`,e);
-    toastr?.warning?.(`${MANAGED_CFG[kind].label}绑定状态刷新失败，请确认当前角色卡已绑定世界书`);
-  }
-}
-
-export async function toggleManagedWorldbookEntry(kind:ManagedKind, name:string, desc:string): Promise<boolean|null> {
-  const cfg=MANAGED_CFG[kind];
-  const targetName=cfg.prefix+name;
-  const books=getCharWorldbookList();
-  if(!books.length){ toastr?.warning?.('当前角色卡没有绑定世界书'); return null; }
-  const currentState=managedEntryStates[kind][name];
-  const nextEnabled=!currentState?.enabled;
-  let touched=0;
-  for(const book of books){
-    await safeUpdateWorldbookWith(book, entries=>entries.map(entry=>{
-      const matched=entry.name.startsWith(cfg.prefix)&&entry.name.slice(cfg.prefix.length).trim()===name;
-      if(!matched) return entry;
-      touched++;
-      return {...entry, enabled:nextEnabled};
-    }), {render:'debounced'});
-  }
-  if(!touched){
-    toastr?.warning?.(`未找到世界书条目：${targetName}`);
-    await safeRefreshManagedEntryStates(kind);
-    return null;
-  }
-  await safeRefreshManagedEntryStates(kind);
-  toastr?.success?.(`${nextEnabled?'已开启':'已关闭'}${cfg.label}：${name}`);
-  if(nextEnabled){
-    const text=kind==='location'
-      ? `<前往${name}，该地点简介：${desc}>`
-      : `<已开启事件：${name}，${desc}>`;
-    try { safeTriggerSlash('/setinput '+tavernMacro('input')+' '+text); } catch(e) { void e; }
-  }
-  return nextEnabled;
-}
-
-export async function disableAllManagedWorldbookEntries(kind:ManagedKind): Promise<number|null> {
-  const cfg=MANAGED_CFG[kind];
-  const books=getCharWorldbookList();
-  if(!books.length){ toastr?.warning?.('当前角色卡没有绑定世界书'); return null; }
-  let touched=0;
-  let changed=0;
-  try {
-    for(const book of books){
-      await safeUpdateWorldbookWith(book, entries=>entries.map(entry=>{
-        if(!entry.name.startsWith(cfg.prefix)) return entry;
-        touched++;
-        if(entry.enabled) changed++;
-        return {...entry, enabled:false};
-      }), {render:'debounced'});
-    }
-    await safeRefreshManagedEntryStates(kind);
-    if(!touched){ toastr?.info?.(`没有找到${cfg.label}世界书条目`); return 0; }
-    if(!changed){ toastr?.info?.(`所有${cfg.label}条目已经处于关闭状态`); return 0; }
-    toastr?.success?.(`已关闭 ${changed} 个${cfg.label}世界书条目`);
-    return changed;
-  } catch(e) {
-    console.warn(`[此间天地] 批量关闭${cfg.label}世界书条目失败`,e);
-    toastr?.error?.(`批量关闭${cfg.label}失败`);
-    return null;
-  }
-}
-
-// ==================== 排序 + 最近 ====================
-const SORT_PREFS_KEY = '_th_managed_sort_prefs_v1';
-export type SortMode = 'az' | 'za' | 'recent' | 'tag';
-let currentSortMode: Record<ManagedKind, SortMode> = {} as any;
-let mgSearchTimer: ReturnType<typeof setTimeout> | null = null;
-
-export function loadSortMode(kind: ManagedKind): SortMode {
-  if (currentSortMode[kind]) return currentSortMode[kind];
-  try {
-    const raw = localStorage.getItem(SORT_PREFS_KEY);
-    if (raw) {
-      const all = JSON.parse(raw) as Record<ManagedKind, SortMode>;
-      currentSortMode[kind] = all[kind] || 'az';
-    }
-  } catch { }
-  return currentSortMode[kind] || 'az';
-}
-export function saveSortMode(kind: ManagedKind, mode: SortMode) {
-  currentSortMode[kind] = mode;
-  try {
-    const raw = localStorage.getItem(SORT_PREFS_KEY);
-    const all: Record<ManagedKind, SortMode> = raw ? JSON.parse(raw) : {} as any;
-    all[kind] = mode;
-    localStorage.setItem(SORT_PREFS_KEY, JSON.stringify(all));
-  } catch { }
-}
-function sortBucketEntries(kind: ManagedKind, entries: [string, ManagedItemV2][]): [string, ManagedItemV2][] {
-  const mode = loadSortMode(kind);
-  // 收藏优先（桶内置顶）
-  const fav = entries.filter(([, i]) => i.favorite);
-  const nonFav = entries.filter(([, i]) => !i.favorite);
-  // 组内排序：有 order 的按 order，无 order 的按 mode
-  const sortFn = (a: [string, ManagedItemV2], b: [string, ManagedItemV2]): number => {
-    const aHasOrder = a[1].order != null;
-    const bHasOrder = b[1].order != null;
-    if (aHasOrder && bHasOrder) return (a[1].order || 0) - (b[1].order || 0);
-    if (aHasOrder) return -1; // 有 order 的排前面
-    if (bHasOrder) return 1;
-    // 无 order，按 mode
-    if (mode === 'az') return a[0].localeCompare(b[0], 'zh');
-    if (mode === 'za') return b[0].localeCompare(a[0], 'zh');
-    if (mode === 'recent') return (b[1].lastEdited || 0) - (a[1].lastEdited || 0);
-    return a[0].localeCompare(b[0], 'zh'); // 'tag' 模式按名字兜底
-  };
-  return [...fav.sort(sortFn), ...nonFav.sort(sortFn)];
-}
-
-// ==================== 桶折叠/展开辅助函数 ====================
-export function bindCollapseToggleEvents(kind: ManagedKind, _idPrefix: string) {
-  qsa('[data-collapse-toggle]').forEach(header => {
-    header.addEventListener('click', () => {
-      const tagName = header.getAttribute('data-collapse-toggle') || '';
-      const isCollapsed = !getCurrentlyCollapsed()[tagName];
-      // 更新本地状态
-      getCurrentlyCollapsed()[tagName] = isCollapsed;
-      // 持久化到 localStorage
-      const collapsed = loadBucketCollapsed();
-      if (!collapsed[kind]) collapsed[kind] = {};
-      if (isCollapsed) collapsed[kind][tagName] = true;
-      else delete collapsed[kind][tagName];
-      saveBucketCollapsed(collapsed);
-      // 更新视觉状态
-      updateBucketVisual(tagName);
-    });
-  });
-}
-
-export function setAllBucketsCollapsed(kind: ManagedKind, value: boolean) {
-  const allTags = loadTags();
-  const kindTags = allTags[kind] || {};
-  const collapsed = loadBucketCollapsed();
-  if (!collapsed[kind]) collapsed[kind] = {};
-
-  for (const tagName of Object.keys(kindTags)) {
-    if (value) collapsed[kind][tagName] = true;
-    else delete collapsed[kind][tagName];
-    getCurrentlyCollapsed()[tagName] = value;
-  }
-  // 未分类桶
-  if (value) collapsed[kind][''] = true;
-  else delete collapsed[kind][''];
-  getCurrentlyCollapsed()[''] = value;
-
-  saveBucketCollapsed(collapsed);
-}
-
-function updateBucketVisual(tagName: string) {
-  const group = qs(`[data-bucket-tag="${escAttr(tagName)}"]`);
-  if (!group) return;
-  const header = group.querySelector('.th-tag-group-header') as HTMLElement | null;
-  const isCollapsed = !!getCurrentlyCollapsed()[tagName];
-  if (header) header.dataset.collapsed = String(isCollapsed);
-}
-
-export function updateAllBucketVisuals() {
-  for (const tagName of Object.keys(getCurrentlyCollapsed())) {
-    updateBucketVisual(tagName);
-  }
-}
-
-// 从 desc（可能是 JSON 结构化字符串）中提取显示用文本
-export function getDisplayDesc(desc: string): string {
-  try {
-    const parsed = JSON.parse(desc);
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-      return parsed['简介'] || parsed['效果'] || parsed['外观详情'] || desc;
-    }
-  } catch { /* not JSON */ }
-  return desc;
-}
-
+export {
+  getCharWorldbookList,
+  parseManagedEntryName,
+  strategyLabel,
+  positionLabel,
+  keysToText,
+  textToKeys,
+  nullableNumberFromInput,
+  numberFromInput,
+  boolFromSelect,
+  loadInspectorEntries,
+  updateInspectorEntry,
+  sortInspectorEntries,
+  refreshManagedStatesAfterWorldbookEdit,
+  safeRefreshManagedEntryStates,
+  toggleManagedWorldbookEntry,
+  setManagedWorldbookEntryEnabled,
+  disableAllManagedWorldbookEntries,
+  type SortMode,
+  loadSortMode,
+  saveSortMode,
+  bindCollapseToggleEvents,
+  setAllBucketsCollapsed,
+  updateAllBucketVisuals,
+  getDisplayDesc,
+  syncBidirLink,
+};
 // ==================== 渲染常量 ====================
 const RECENT_LIMIT = 10;            // "最近"模式平铺条目数
+let mgSearchTimer: ReturnType<typeof setTimeout> | null = null;
 const TOKENS_PER_ENABLED = 50;      // 已开启条目 token 预估系数
 const SCAN_CONTENT_PREVIEW = 100;   // 扫描未绑定条目内容预览长度
 function renderManagedCards(kind:ManagedKind, entries: [string, ManagedItemV2][], kindTags: Record<string, Tag>): string {
@@ -385,11 +161,13 @@ function renderManagedCards(kind:ManagedKind, entries: [string, ManagedItemV2][]
     if (!isStash) {
       actionsHtml += `<button class="th-card-act" data-card-act="toggle" title="${enabled?'关闭':'开启'}对应世界书条目"><i class="fa-solid ${enabled?'fa-toggle-on':'fa-toggle-off'}"></i></button>`;
       actionsHtml += `<button class="th-card-act" data-card-act="links" title="查看/开关关联卡片"><i class="fa-solid fa-link"></i></button>`;
+    } else if (STASH_FIXED_KINDS.includes(kind)) {
+      actionsHtml += `<button class="th-card-act" data-card-act="dispatch" title="快捷配发给主角或 NPC"><i class="fa-solid fa-share"></i></button>`;
     }
     actionsHtml += `<button class="th-card-act" data-card-act="edit" title="编辑"><i class="fa-solid fa-pen"></i></button>`;
     actionsHtml += `<button class="th-card-act th-card-act-fav" data-card-act="fav" title="${isFav?'取消收藏':'收藏'}"><i class="fa-solid ${isFav?'fa-star':'fa-star-half-stroke'}"></i></button>`;
     actionsHtml += `<button class="th-card-act" data-card-act="copy" title="复制"><i class="fa-solid fa-copy"></i></button>`;
-    actionsHtml += `<button class="th-card-act th-card-act-danger" data-card-act="del" title="删除${cfg.label}"><i class="fa-solid fa-xmark"></i></button>`;
+    actionsHtml += `<button class="th-card-act th-card-act-danger" data-card-act="del" title="删除${escAttr(cfg.label)}"><i class="fa-solid fa-xmark"></i></button>`;
 
     /* §11.8 三态:unbound 不挂光片,所以不建元素 */
     const bmSt = enabled ? 'on' : bound ? 'part' : '';
@@ -411,61 +189,6 @@ function renderManagedCards(kind:ManagedKind, entries: [string, ManagedItemV2][]
   }).join('');
 }
 
-// ==================== 双向关联同步 helper ====================
-// kind = 当前正在编辑的卡片 kind；name = 该卡片名；newLinks = 编辑后选中的关联；oldLinks = 编辑前旧关联。
-// - 新增关联：给目标卡片补反向（A→B 新增则 B→A 补）
-// - 移除关联：给目标卡片移除反向
-// - 保留关联：补全历史单向缺失（A→B 在但 B→A 缺则补写）
-export function syncBidirLink(kind: ManagedKind, name: string, newLinks: { locations?: string[]; events?: string[]; dlcs?: string[] }, oldLinks?: { locations?: string[]; events?: string[]; dlcs?: string[] }): void {
-  const selfField = LINKS_KIND_FIELDS[kind as 'location' | 'event' | 'dlc']; // location→locations, event→events, dlc→dlcs
-  const old = oldLinks || {};
-  for (const field of ['locations', 'events', 'dlcs'] as const) {
-    const targetKind = field === 'locations' ? 'location' : field === 'events' ? 'event' : 'dlc';
-    const oldArr = old[field] || [];
-    const newArr = newLinks[field] || [];
-    // 处理新增的关联
-    for (const targetName of newArr) {
-      if (!oldArr.includes(targetName)) {
-        const targetItems = getManagedItems(targetKind);
-        if (targetItems[targetName]) {
-          const targetLinks = targetItems[targetName].links || {};
-          const targetFieldArr = targetLinks[selfField] || [];
-          if (!targetFieldArr.includes(name)) {
-            targetFieldArr.push(name);
-            addManagedItem(targetKind, targetName, { ...targetItems[targetName], links: { ...targetLinks, [selfField]: targetFieldArr } });
-          }
-        }
-      }
-    }
-    // 处理移除 / 保留的关联
-    for (const targetName of oldArr) {
-      if (!newArr.includes(targetName)) {
-        // 移除关联：给目标移除反向
-        const targetItems = getManagedItems(targetKind);
-        if (targetItems[targetName]) {
-          const targetLinks = targetItems[targetName].links || {};
-          const targetFieldArr = targetLinks[selfField] || [];
-          const idx = targetFieldArr.indexOf(name);
-          if (idx >= 0) {
-            targetFieldArr.splice(idx, 1);
-            addManagedItem(targetKind, targetName, { ...targetItems[targetName], links: { ...targetLinks, [selfField]: targetFieldArr } });
-          }
-        }
-      } else {
-        // 保留的关联：补全反向（修复历史单向数据 —— A→B 存在但 B→A 缺失时补写）
-        const targetItems = getManagedItems(targetKind);
-        if (targetItems[targetName]) {
-          const targetLinks = targetItems[targetName].links || {};
-          const targetFieldArr = targetLinks[selfField] || [];
-          if (!targetFieldArr.includes(name)) {
-            targetFieldArr.push(name);
-            addManagedItem(targetKind, targetName, { ...targetItems[targetName], links: { ...targetLinks, [selfField]: targetFieldArr } });
-          }
-        }
-      }
-    }
-  }
-}
 
 // ==================== 按桶分组渲染卡片 ====================
 export function renderManagedBuckets(kind: ManagedKind, _idPrefix: string, query: string = ''): string {
@@ -558,9 +281,9 @@ export function renderManagedBuckets(kind: ManagedKind, _idPrefix: string, query
     const total = entries.length;
     const cfg = getStashKindCfg(kind);
     if (total === 0) {
-      h = `<div class="th-empty th-empty-guide" style="padding:40px 20px;text-align:center"><i class="fa-solid fa-folder-open" style="font-size:32px;color:var(--tx3);display:block;margin-bottom:12px"></i><br>这里还空空的，还没有${cfg.label}呢<br><span class="th-empty-hint" style="font-size:13px;color:var(--tx3);font-style:normal">点右上角 <i class="fa-solid fa-plus" style="font-size:11px;color:var(--pink)"></i> 新建，或 <i class="fa-solid fa-upload" style="font-size:11px;color:var(--pink)"></i> 导入预设</span></div>`;
+      h = `<div class="th-empty th-empty-guide" style="padding:40px 20px;text-align:center"><i class="fa-solid fa-folder-open" style="font-size:32px;color:var(--tx3);display:block;margin-bottom:12px"></i><br>这里还空空的，还没有${esc(cfg.label)}呢<br><span class="th-empty-hint" style="font-size:13px;color:var(--tx3);font-style:normal">点下方 <i class="fa-solid fa-plus" style="font-size:11px;color:var(--pink)"></i> 新建，或右上角 <i class="fa-solid fa-upload" style="font-size:11px;color:var(--pink)"></i> 导入预设</span></div>`;
     } else {
-      h = `<div class="th-empty" style="padding:40px 20px;text-align:center"><i class="fa-solid fa-inbox" style="font-size:24px;color:var(--tx3);display:block;margin-bottom:12px"></i><br>翻遍手账也没找到「${parsed.term}」呢${getCurrentFilterTag()?`（标签：${getCurrentFilterTag()}）`:''}</div>`;
+      h = `<div class="th-empty" style="padding:40px 20px;text-align:center"><i class="fa-solid fa-inbox" style="font-size:24px;color:var(--tx3);display:block;margin-bottom:12px"></i><br>翻遍手账也没找到「${esc(parsed.term)}」呢${getCurrentFilterTag()?`（标签：${esc(getCurrentFilterTag())}）`:''}</div>`;
     }
   }
 
@@ -605,6 +328,48 @@ function entryMatchesSearch(name: string, item: ManagedItemV2, parsed: { mode: S
 // currentFilterTag/currentlyCollapsed/currentData/avatarImages 经 getter/setter（whole-reassigned）。
 // ================================================================
 
+// ==================== 统一世界资产库顶栏（地点 / 事件 / DLC / 储藏间一键切换）====================
+export function renderAssetHubTabs(active: 'location' | 'event' | 'dlc' | 'stash'): string {
+  const tabs: { id: 'location' | 'event' | 'dlc' | 'stash'; label: string; icon: string }[] = [
+    { id: 'location', label: '地点', icon: 'fa-solid fa-compass' },
+    { id: 'event',    label: '事件', icon: 'fa-solid fa-flag' },
+    { id: 'dlc',      label: 'DLC',  icon: 'fa-solid fa-folder-plus' },
+    { id: 'stash',    label: '储藏间', icon: 'fa-solid fa-treasure-chest' },
+  ];
+  return `<div class="th-asset-hub-bar" role="tablist" aria-label="世界资产库切换">
+    <div class="th-asset-hub-tabs">${tabs.map(t =>
+      `<button class="th-asset-hub-tab${active === t.id ? ' active' : ''}" type="button" role="tab" aria-selected="${active === t.id ? 'true' : 'false'}" data-asset-tab="${t.id}"><i class="${t.icon}"></i> ${t.label}</button>`
+    ).join('')}</div>
+    <div class="th-asset-hub-tools">
+      <button class="th-asset-hub-tool" type="button" data-asset-jump="map" title="打开云海舆图"><i class="fa-solid fa-map"></i> 云海舆图</button>
+      <button class="th-asset-hub-tool" type="button" data-asset-jump="extract" title="从世界书批量抽取卡片"><i class="fa-solid fa-wand-magic-sparkles"></i> 世界书抽取</button>
+    </div>
+  </div>`;
+}
+
+export function bindAssetHubTabs(active: 'location' | 'event' | 'dlc' | 'stash'): void {
+  qsa<HTMLButtonElement>('.th-asset-hub-tab[data-asset-tab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-asset-tab');
+      if (!target || target === active) return;
+      if (target === 'location') openLocationsModal();
+      else if (target === 'event') openEventsModal();
+      else if (target === 'dlc') openDlcsModal();
+      else if (target === 'stash') openStashModal();
+    });
+  });
+  qsa<HTMLButtonElement>('.th-asset-hub-tool[data-asset-jump]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-asset-jump');
+      if (target === 'map') {
+        try { (qs<HTMLButtonElement>('.th-btn-locations'))?.click(); } catch (e) { void e; }
+      } else if (target === 'extract') {
+        try { (qs<HTMLButtonElement>('.th-btn-ai-summarize'))?.click(); } catch (e) { void e; }
+      }
+    });
+  });
+}
+
 async function openManagedModal(kind:ManagedKind, filterTag:string|null=null) {
   const cfg=MANAGED_CFG[kind];
   setCurrentManagedItems(kind,getManagedItems(kind));
@@ -613,7 +378,8 @@ async function openManagedModal(kind:ManagedKind, filterTag:string|null=null) {
   setCurrentlyCollapsed(loadBucketCollapsed()[kind] || {}); // 加载桶折叠状态
 
   const idPrefix=kind==='location'?'th-loc':kind==='event'?'th-event':'th-dlc';
-  let h = '';
+  const hubKey = (kind === 'location' || kind === 'event' || kind === 'dlc') ? kind : 'location';
+  let h = renderAssetHubTabs(hubKey);
   h += `<input type="file" id="${idPrefix}-import-file" accept=".json,.txt" style="display:none">`;
   h += `<div class="th-mgsearch"><span class="th-mgsearch-ico" aria-hidden="true"><i class="fa-solid fa-magnifying-glass"></i></span><input class="th-location-search" type="search" id="${idPrefix}-search" placeholder="搜索${cfg.label}..."></div>`;
 
@@ -638,7 +404,7 @@ async function openManagedModal(kind:ManagedKind, filterTag:string|null=null) {
   const titleIcon=kind==='location'?'fa-solid fa-compass':kind==='event'?'fa-solid fa-flag':'fa-solid fa-folder-plus';
   openModal(`<i class="${titleIcon}"></i> ${cfg.storageName} (${totalCount}) <span class="th-modal-title-actions"><button class="th-title-io-btn" id="${idPrefix}-tags-btn" title="标签管理"><i class="fa-solid fa-tags"></i></button><button class="th-title-io-btn" id="${idPrefix}-refresh-btn" title="刷新绑定状态"><i class="fa-solid fa-rotate"></i></button><button class="th-title-io-btn th-title-danger-btn" id="${idPrefix}-disable-all-btn" title="关闭全部${cfg.label}世界书条目"><i class="fa-solid fa-power-off"></i></button><button class="th-title-io-btn" id="${idPrefix}-scan-btn" title="扫描未绑定世界书条目"><i class="fa-solid fa-magnifying-glass"></i></button><button class="th-title-io-btn" id="${idPrefix}-export-btn" title="导出"><i class="fa-solid fa-download"></i></button><button class="th-title-io-btn" id="${idPrefix}-import-btn" title="导入"><i class="fa-solid fa-upload"></i></button></span>`, h);
 
-  setTimeout(() => { bindManagedModalEvents(kind,idPrefix); }, 100);
+  setTimeout(() => { bindAssetHubTabs(hubKey); bindManagedModalEvents(kind,idPrefix); }, 100);
 }
 
 export function openLocationsModal() { void openManagedModal('location'); }
@@ -679,7 +445,7 @@ async function openScanUnboundWorldbookEntriesModal(kind: ManagedKind) {
   }
 
   // 扫描模态框 html
-  let h = '';
+  let h: string;
   if (!unbound.length) {
     h = `<div class="th-empty" style="padding:40px 20px;"><i class="fa-solid fa-check-circle" style="color:var(--mint);font-size:48px;margin-bottom:16px;"></i><br>未发现未绑定的${cfg.label}世界书条目<br><span style="font-size:13px;color:var(--tx2);margin-top:8px;display:block;">所有已识别条目均已绑定至此面板</span></div>`;
   } else {
@@ -1098,6 +864,31 @@ export function bindManagedCardEvents(kind:ManagedKind, idPrefix:string) {
         case 'links':
           openLinksPanel(cardKind, name);
           break;
+        case 'dispatch':{
+          const cd = getCurrentStatusData();
+          if (!cd) { toastr?.warning?.('当前没有角色数据，无法配发'); break; }
+          const itemObj = getManagedItems(cardKind)[name];
+          const itemInject = itemObj?.inject || '';
+          const target = await thChoose({
+            title: `快捷配发 · ${name}`,
+            message: '选择要配发给谁：',
+            options: [
+              { value: 'user', label: '配发给主角', desc: '直接加入主角背包/技能/状态/穿着', primary: true },
+              { value: 'npc', label: '配发给指定 NPC', desc: '从在场/名册 NPC 中挑选接收对象' },
+            ],
+          });
+          if (target === 'user') {
+            const userKey = getUserKey(cd);
+            const basePath = dispatchBasePath(cardKind, userKey);
+            if (basePath) {
+              const payload = buildDispatchPayload(cardKind, desc, itemInject);
+              commitAdd(basePath, name, payload, { onDuplicate: cardKind === 'stash-item' ? 'stack-qty' : 'overwrite' });
+            }
+          } else if (target === 'npc') {
+            openAddToNpcPopover(cardKind, name, desc, itemInject);
+          }
+          break;
+        }
         case 'edit':
           void openManagedEditModal(cardKind, name);
           break;
@@ -1327,6 +1118,43 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
     boundEntriesHtml = await renderWorldbookEntryDetails(kind, name);
   }
 
+  // 储藏间 4 固定类：将 JSON 字符串解析为结构化表单字段（隐藏同步到 data-edit-field="desc"，彻底告别裸改 JSON）
+  let structuredStashObj: Record<string, any> | null = null;
+  let structuredStashHtml = '';
+  if (isFixedStash) {
+    try {
+      const parsed = JSON.parse(item.desc || '{}');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) structuredStashObj = parsed;
+    } catch { /* 非 JSON 旧数据保持普通文本框 */ }
+  }
+  if (structuredStashObj) {
+    const fieldOrder: Record<string, string[]> = {
+      'stash-item': ['数量', '简介', '效果', '评价'],
+      'stash-skill': ['等级', '简介', '效果', '评价'],
+      'stash-status': ['效果', '来源', '持续时间'],
+      'stash-clothing': ['穿着部位', '穿着情况', '破损状态', '外观详情', '衣物状态', '评价'],
+    };
+    const longSet = new Set(['简介', '效果', '评价', '外观详情', '衣物状态']);
+    const enumMap: Record<string, string[]> = {
+      '穿着情况': ['穿着', '脱下'],
+      '破损状态': ['完好无缺', '轻微破损', '中度破损', '严重破坏'],
+    };
+    const keys = Array.from(new Set([...(fieldOrder[kind] || []), ...Object.keys(structuredStashObj)]));
+    structuredStashHtml = `<div class="th-stash-struct-fields" style="display:grid;gap:8px">` + keys.map(fk => {
+      const v = structuredStashObj![fk] ?? '';
+      const isNum = (kind === 'stash-item' && fk === '数量') || (kind === 'stash-skill' && fk === '等级');
+      let ctrl: string;
+      if (enumMap[fk]) {
+        ctrl = `<select class="th-edit-select th-stash-sf" data-stash-sf="${escAttr(fk)}">${enumMap[fk].map(o => `<option value="${escAttr(o)}"${String(v) === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+      } else if (longSet.has(fk)) {
+        ctrl = `<textarea class="th-edit-textarea th-stash-sf" data-stash-sf="${escAttr(fk)}" rows="2">${esc(String(v))}</textarea>`;
+      } else {
+        ctrl = `<input class="th-edit-input th-stash-sf" data-stash-sf="${escAttr(fk)}" type="${isNum ? 'number' : 'text'}" value="${escAttr(String(v))}">`;
+      }
+      return `<div><div class="th-modal-label" style="font-size:11.5px;margin-bottom:3px">${esc(fk)}</div>${ctrl}</div>`;
+    }).join('') + `</div>`;
+  }
+
   const h = `
     <div class="th-managed-edit-modal" data-kind="${kind}" data-name="${escAttr(name)}">
       <div class="th-modal-section">
@@ -1334,8 +1162,9 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
         <input class="th-edit-input" data-edit-field="name" value="${escAttr(name)}">
       </div>
       <div class="th-modal-section">
-        <div class="th-modal-label">简介 <button class="th-btn-sm th-btn-edit-ai-rewrite" type="button" title="用 AI 根据卡片名重写简介" style="margin-left:8px;padding:1px 8px;font-size:11px"><i class="fa-solid fa-wand-magic-sparkles"></i> AI 重写</button></div>
-        <textarea class="th-edit-textarea" data-edit-field="desc" rows="3">${esc(item.desc)}</textarea>
+        <div class="th-modal-label">${structuredStashHtml ? '结构化属性' : '简介'} <button class="th-btn-sm th-btn-edit-ai-rewrite" type="button" title="用 AI 润色或重新生成简介" style="margin-left:8px;padding:1px 8px;font-size:11px"><i class="fa-solid fa-wand-magic-sparkles"></i> AI 润色改写</button></div>
+        ${structuredStashHtml}
+        <textarea class="th-edit-textarea" data-edit-field="desc" rows="3"${structuredStashHtml ? ' style="display:none"' : ''}>${esc(item.desc)}</textarea>
       </div>
       <div class="th-modal-section">
         <div class="th-modal-label">标签</div>
@@ -1432,9 +1261,9 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
         <div class="th-modal-label">世界书绑定</div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
           <span style="font-size:13px">绑定状态：<span class="th-managed-state-text" style="color:${managedEntryStates[kind]?.[name]?.bound ? 'var(--mint)' : 'var(--tx3)'}">${managedEntryStates[kind]?.[name]?.bound ? '已绑定' : '未绑定'}</span></span>
-          <span style="font-size:13px">启用状态：<span class="th-managed-state-text" style="color:${managedEntryStates[kind]?.[name]?.enabled ? 'var(--mint)' : 'var(--tx3)'}">${managedEntryStates[kind]?.[name]?.enabled ? '已开启' : '未开启'}</span></span>
+          <span style="font-size:13px">启用状态：<span class="th-managed-state-text th-managed-enabled-text" style="color:${managedEntryStates[kind]?.[name]?.enabled ? 'var(--mint)' : 'var(--tx3)'}">${managedEntryStates[kind]?.[name]?.enabled ? '已开启' : '未开启'}</span></span>
         </div>
-        ${managedEntryStates[kind]?.[name]?.worldbookNames?.length ? `<div style="font-size:12px;color:var(--tx2);margin-bottom:8px"><i class="fa-solid fa-book" style="color:var(--lav)"></i> 世界书：${managedEntryStates[kind][name].worldbookNames.join(', ')}</div>` : ''}
+        ${managedEntryStates[kind]?.[name]?.worldbookNames?.length ? `<div style="font-size:12px;color:var(--tx2);margin-bottom:8px"><i class="fa-solid fa-book" style="color:var(--lav)"></i> 世界书：${esc(managedEntryStates[kind][name].worldbookNames.join(', '))}</div>` : ''}
         ${boundEntriesHtml || '<div style="font-size:12px;color:var(--tx2);padding:8px 12px;background:var(--bg3);border-radius:6px">未找到绑定的世界书条目</div>'}
         <div style="display:flex;align-items:center;gap:8px;margin-top:12px">
           <button class="th-btn-sm th-btn-toggle-state" type="button">
@@ -1443,7 +1272,7 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
         </div>
         <div class="th-worldbook-hint" style="margin-top:12px;font-size:12px;color:var(--tx2);background:var(--bg3);padding:10px 14px;border-radius:8px;border-left:3px solid var(--lav)">
           <div style="font-weight:600;color:var(--lav);margin-bottom:4px"><i class="fa-solid fa-info-circle"></i> 世界书条目格式说明</div>
-          <div>• 条目名称格式：<code style="background:var(--bg2);padding:2px 6px;border-radius:4px;color:var(--tx)">[${cfg.label}]${name}</code></div>
+          <div>• 条目名称格式：<code style="background:var(--bg2);padding:2px 6px;border-radius:4px;color:var(--tx)">[${esc(cfg.label)}]${esc(name)}</code></div>
           <div>• 例如：<code style="background:var(--bg2);padding:2px 6px;border-radius:4px;color:var(--tx)">[地点]森林入口</code>、<code style="background:var(--bg2);padding:2px 6px;border-radius:4px;color:var(--tx)">[事件]月圆之夜</code></div>
           <div>• 绑定成功后可通过"开启/关闭"按钮控制该世界书条目是否生效</div>
         </div>
@@ -1460,7 +1289,6 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
       <div class="th-edit-actions">
         <button class="th-btn-sm th-btn-edit-save" type="button"><i class="fa-solid fa-floppy-disk"></i> 保存</button>
         <button class="th-btn-sm th-btn-edit-send" type="button"><i class="fa-solid fa-paper-plane"></i> 发送</button>
-        <button class="th-btn-sm th-btn-edit-refine" type="button" title="调 AI 润色当前描述"><i class="fa-solid fa-wand-magic-sparkles"></i> AI 润色</button>
         <button class="th-btn-sm th-btn-edit-export-wb" type="button" title="把此卡片导出为世界书条目"><i class="fa-solid fa-file-export"></i> 导出条目</button>
         <button class="th-btn-sm th-btn-edit-lock" type="button" title="锁定后 AI 注入会跳过此卡片，防止被覆盖"><i class="fa-solid fa-${item.locked ? 'lock' : 'lock-open'}"></i> ${item.locked ? '已锁定' : '锁定'}</button>
         <button class="th-btn-sm th-btn-edit-cancel" type="button" style="margin-left:auto"><i class="fa-solid fa-xmark"></i> 取消</button>
@@ -1468,12 +1296,37 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
     </div>
   `;
 
-  openModal2(`<i class="${cfg.icon}"></i> 编辑 · ${esc(name)}`, h);
+  let editDraft: { name: string; desc: string; inject: string; tags: string[]; links?: { locations: string[]; events: string[]; dlcs: string[] } } | null = null;
+  const readCustomTokens = (): string[] => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('_th_custom_tokens') || '[]');
+      return Array.isArray(parsed) ? parsed.filter((t): t is string => typeof t === 'string') : [];
+    } catch { return []; }
+  };
 
-  // 绑定事件
-  setTimeout(() => {
+  function bindEditModalEvents() {
     const modal = qs('.th-managed-edit-modal');
     if (!modal) { console.warn('[openManagedEditModal] .th-managed-edit-modal not found'); return; }
+
+    // 若从子弹窗（如 AI 重写）revive 返回，回填暂存草稿
+    if (editDraft) {
+      const nEl = qs<HTMLInputElement>('input[data-edit-field="name"]');
+      const dEl = qs<HTMLTextAreaElement>('textarea[data-edit-field="desc"]');
+      const iEl = qs<HTMLTextAreaElement>('textarea[data-edit-field="inject"]');
+      if (nEl) nEl.value = editDraft.name;
+      if (dEl) dEl.value = editDraft.desc;
+      if (iEl) iEl.value = editDraft.inject;
+      qsa<HTMLInputElement>('input[data-edit-tag]').forEach(cb => {
+        cb.checked = editDraft!.tags.includes(cb.getAttribute('data-edit-tag') || '');
+      });
+      if (editDraft.links) {
+        const lk = editDraft.links;
+        qsa<HTMLInputElement>('input[data-link-kind="location"]').forEach(cb => { cb.checked = lk.locations.includes(cb.getAttribute('data-link-name') || ''); });
+        qsa<HTMLInputElement>('input[data-link-kind="event"]').forEach(cb => { cb.checked = lk.events.includes(cb.getAttribute('data-link-name') || ''); });
+        qsa<HTMLInputElement>('input[data-link-kind="dlc"]').forEach(cb => { cb.checked = lk.dlcs.includes(cb.getAttribute('data-link-name') || ''); });
+      }
+      editDraft = null;
+    }
 
     // 关联分组折叠功能（默认折叠由 CSS 负责：.th-links-edit-chips 默认 display:none，
     // .th-links-collapse-icon 默认 rotate(-90deg)。这里只处理点击展开/收起，不再用 JS
@@ -1496,7 +1349,7 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
       const tokenListEl = qs('#th-token-list');
       if (!tokenListEl) return;
       const builtInTokens = ['{{name}}', '{{desc}}', '{{user}}', '{{char}}'];
-      const customTokens = JSON.parse(localStorage.getItem('_th_custom_tokens') || '[]');
+      const customTokens = readCustomTokens();
       const allTokens = [...builtInTokens, ...customTokens];
       tokenListEl.innerHTML = allTokens.map(token => {
         const isBuiltIn = builtInTokens.includes(token);
@@ -1536,7 +1389,7 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
           if (!tokenEl) return;
           const tokenText = tokenEl.getAttribute('data-token') || '';
           if (await thConfirm({ title: '删除 token', message: `要把自定义 token「${tokenText}」这一页轻轻撕掉吗？`, confirmText: '删除', danger: true })) {
-            const customTokens = JSON.parse(localStorage.getItem('_th_custom_tokens') || '[]');
+            const customTokens = readCustomTokens();
             const filtered = customTokens.filter((t: string) => t !== tokenText);
             localStorage.setItem('_th_custom_tokens', JSON.stringify(filtered));
             toastr?.success?.(`已删除 token：${tokenText}`);
@@ -1560,7 +1413,7 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
               toastr?.warning?.('token 格式必须为 {{变量名}}');
               return;
             }
-            const customTokens = JSON.parse(localStorage.getItem('_th_custom_tokens') || '[]');
+            const customTokens = readCustomTokens();
             const idx = customTokens.indexOf(oldToken);
             if (idx >= 0) {
               customTokens[idx] = trimmed;
@@ -1586,7 +1439,7 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
           return;
         }
         // 保存到 localStorage
-        const customTokens = JSON.parse(localStorage.getItem('_th_custom_tokens') || '[]');
+        const customTokens = readCustomTokens();
         if (!customTokens.includes(trimmed)) {
           customTokens.push(trimmed);
           localStorage.setItem('_th_custom_tokens', JSON.stringify(customTokens));
@@ -1600,20 +1453,23 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
 
     // 导出 token
     qs('.th-token-export')?.addEventListener('click', () => {
-      const customTokens = JSON.parse(localStorage.getItem('_th_custom_tokens') || '[]');
+      const customTokens = readCustomTokens();
       const allTokens = ['{{name}}', '{{desc}}', '{{user}}', '{{char}}', ...customTokens];
       const blob = new Blob([allTokens.join('\n')], { type: 'text/plain;charset=utf-8' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
+      const url = URL.createObjectURL(blob);
+      const a = __doc.createElement('a');
+      a.href = url;
       a.download = 'tokens_' + new Date().toISOString().slice(0, 10) + '.txt';
+      __doc.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(a.href);
+      a.remove();
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1500);
       toastr?.success?.(`已导出 ${allTokens.length} 个 token`);
     });
 
     // 导入 token
     qs('.th-token-import')?.addEventListener('click', () => {
-      const input = document.createElement('input');
+      const input = __doc.createElement('input');
       input.type = 'file';
       input.accept = '.txt';
       input.onchange = (e) => {
@@ -1627,7 +1483,7 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
             toastr?.warning?.('未找到有效的 token 格式');
             return;
           }
-          const customTokens = JSON.parse(localStorage.getItem('_th_custom_tokens') || '[]');
+          const customTokens = readCustomTokens();
           let added = 0;
           for (const t of lines) {
             if (!customTokens.includes(t) && !['{{name}}', '{{desc}}', '{{user}}', '{{char}}'].includes(t)) {
@@ -1667,10 +1523,6 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
       this.innerHTML = `<i class="fa-solid fa-${locked ? 'lock' : 'lock-open'}"></i> ${locked ? '已锁定' : '锁定'}`;
       toastr?.info?.(locked ? '已锁定，AI 注入将跳过此卡片' : '已解锁');
     });
-    // AI 润色（润色后回主 modal 并恢复状态/重渲染）
-    qs('.th-btn-edit-refine')?.addEventListener('click', () => {
-      openRefineModal(kind, name, () => { restoreMainModalState(); });
-    });
     // 导出为世界书条目
     qs('.th-btn-edit-export-wb')?.addEventListener('click', () => {
       openExportToWorldbookModal(kind, [name]);
@@ -1689,21 +1541,63 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
     }
 
     // 双向同步关联：A 添加关联到 B → B 也自动添加对 A 的关联；A 取消关联 → B 也取消对 A 的关联
-    // 薄包装模块级 syncBidirLink helper
-    function syncBidirectionalLinks(itemName: string, newLinks: { locations: string[]; events: string[]; dlcs: string[] }) {
+    // 薄包装模块级 syncBidirLink helper；改名时先解旧名关联、再建新名关联
+    function syncBidirectionalLinks(targetName: string, newLinks: { locations: string[]; events: string[]; dlcs: string[] }) {
       const oldLinks = item.links || { locations: [], events: [], dlcs: [] };
-      syncBidirLink(kind, itemName, newLinks, oldLinks);
+      if (targetName !== name) {
+        syncBidirLink(kind, name, { locations: [], events: [], dlcs: [] }, oldLinks);
+        syncBidirLink(kind, targetName, newLinks, { locations: [], events: [], dlcs: [] });
+      } else {
+        syncBidirLink(kind, name, newLinks, oldLinks);
+      }
     }
 
-    // AI 重写：弹 modal（人格/风格选择 + 额外输出指令），生成结果填回 desc 输入框（不自动保存）。
+    // AI 润色改写（合并原「AI 润色」与「AI 重写」）：支持填入编辑框或直接保存卡片。
     qs('.th-btn-edit-ai-rewrite')?.addEventListener('click', () => {
+      const nameInput = qs<HTMLInputElement>('input[data-edit-field="name"]');
       const descTextarea = qs<HTMLTextAreaElement>('textarea[data-edit-field="desc"]');
+      const injectTextarea = qs<HTMLTextAreaElement>('textarea[data-edit-field="inject"]');
       const curDesc = descTextarea?.value || '';
-      openRewriteModal(kind, name, curDesc, (text) => {
-        const ta = qs<HTMLTextAreaElement>('textarea[data-edit-field="desc"]');
-        if (ta) { ta.value = text; ta.dispatchEvent(new Event('input')); }
+      editDraft = {
+        name: nameInput?.value ?? name,
+        desc: curDesc,
+        inject: injectTextarea?.value ?? currentInject,
+        tags: Array.from(qsa<HTMLInputElement>('input[data-edit-tag]:checked')).map(c => c.getAttribute('data-edit-tag') || '').filter(Boolean),
+        links: cfg.bindsWorldbook ? collectLinksSelection() : undefined,
+      };
+      openRefineModal(kind, name, {
+        curDesc,
+        onApplyDraft: (text) => {
+          if (editDraft) editDraft.desc = text;
+          const ta = qs<HTMLTextAreaElement>('textarea[data-edit-field="desc"]');
+          if (ta) { ta.value = text; ta.dispatchEvent(new Event('input')); }
+        },
+        onSaved: () => { restoreMainModalState(); },
       });
     });
+
+    // 储藏间结构化表单 → 实时回写隐藏的 desc JSON 文本框
+    if (structuredStashObj) {
+      const syncStructuredDesc = () => {
+        const nextObj: Record<string, any> = { ...structuredStashObj };
+        qsa<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('.th-stash-sf').forEach(el => {
+          const fk = el.getAttribute('data-stash-sf') || '';
+          if (!fk) return;
+          if ((kind === 'stash-item' && fk === '数量') || (kind === 'stash-skill' && fk === '等级')) {
+            const n = Number(el.value);
+            nextObj[fk] = Number.isFinite(n) ? n : 1;
+          } else {
+            nextObj[fk] = el.value;
+          }
+        });
+        const descTa = qs<HTMLTextAreaElement>('textarea[data-edit-field="desc"]');
+        if (descTa) descTa.value = JSON.stringify(nextObj);
+      };
+      qsa('.th-stash-sf').forEach(el => {
+        el.addEventListener('input', syncStructuredDesc);
+        el.addEventListener('change', syncStructuredDesc);
+      });
+    }
 
     // 保存按钮
     qs('.th-btn-edit-save')?.addEventListener('click', () => {
@@ -1721,21 +1615,19 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
 
       if (!newName) { toastr?.warning?.('请输入名称'); return; }
       if (!newDesc) { toastr?.warning?.('请输入简介'); return; }
+      if (newName !== name && items[newName]) { toastr?.warning?.('已存在同名条目'); return; }
 
-      // 双向同步关联
+      // 双向同步关联（必须在重名校验之后，并正确处理改名）
       if (cfg.bindsWorldbook && newLinks) {
-        syncBidirectionalLinks(name, newLinks);
+        syncBidirectionalLinks(newName, newLinks);
       }
 
       // 改名处理
       if (newName !== name) {
-        if (items[newName]) { toastr?.warning?.('已存在同名条目'); return; }
-        // 删旧的，加新的
         deleteManagedItem(kind, name);
-        addManagedItem(kind, newName, { desc: newDesc, tags: newTags, inject: newInject || undefined, links: newLinks });
+        addManagedItem(kind, newName, { ...item, desc: newDesc, tags: newTags, inject: newInject || undefined, links: newLinks });
       } else {
-        // 不改名，直接更新
-        addManagedItem(kind, name, { desc: newDesc, tags: newTags, inject: newInject || undefined, links: newLinks });
+        addManagedItem(kind, name, { ...item, desc: newDesc, tags: newTags, inject: newInject || undefined, links: newLinks });
       }
 
       closeModal2();
@@ -1762,24 +1654,25 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
 
       if (!newName) { toastr?.warning?.('请输入名称'); return; }
       if (!newDesc) { toastr?.warning?.('请输入简介'); return; }
+      if (newName !== name && items[newName]) { toastr?.warning?.('已存在同名条目'); return; }
 
-      // 双向同步关联
+      // 双向同步关联（必须在重名校验之后，并正确处理改名）
       if (cfg.bindsWorldbook && newLinks) {
-        syncBidirectionalLinks(name, newLinks);
+        syncBidirectionalLinks(newName, newLinks);
       }
 
       // 先持久化当前值（防止下次打开还要改）
       if (newName !== name) {
-        if (items[newName]) { toastr?.warning?.('已存在同名条目'); return; }
         deleteManagedItem(kind, name);
-        addManagedItem(kind, newName, { desc: newDesc, tags: newTags, inject: newInject || undefined, links: newLinks });
+        addManagedItem(kind, newName, { ...item, desc: newDesc, tags: newTags, inject: newInject || undefined, links: newLinks });
       } else {
-        addManagedItem(kind, name, { desc: newDesc, tags: newTags, inject: newInject || undefined, links: newLinks });
+        addManagedItem(kind, name, { ...item, desc: newDesc, tags: newTags, inject: newInject || undefined, links: newLinks });
       }
 
-      // 计算最终文本
+      // 计算最终文本（储藏间 JSON 转为可读文本，避免把原始 JSON 注入聊天框）
       const injectTemplate = newInject || defaultInject;
-      const finalText = injectTemplate.replace('{{name}}', newName).replace('{{desc}}', newDesc);
+      const readableDesc = kind.startsWith('stash-') ? getDisplayDesc(newDesc) : newDesc;
+      const finalText = injectTemplate.replaceAll('{{name}}', newName).replaceAll('{{desc}}', readableDesc);
 
       try { safeTriggerSlash('/setinput ' + tavernMacro('input') + ' ' + finalText); } catch(err) { void err; }
 
@@ -1797,11 +1690,12 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
       const currentDesc = descTextarea?.value?.trim() || item.desc;
       const result = await toggleManagedWorldbookEntry(kind, name, currentDesc);
       if (result !== null) {
-        const stateText = qs('.th-managed-state-text');
+        const stateText = qs('.th-managed-enabled-text');
         const btn = qs('.th-btn-toggle-state');
         if (stateText && btn) {
-          const enabled = !managedEntryStates[kind]?.[name]?.enabled;
+          const enabled = result;
           stateText.textContent = enabled ? '已开启' : '未开启';
+          (stateText as HTMLElement).style.color = enabled ? 'var(--mint)' : 'var(--tx3)';
           btn.innerHTML = `<i class="fa-solid fa-power-off"></i> ${enabled ? '关闭' : '开启'}`;
         }
       }
@@ -1840,7 +1734,13 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
 
       openAddToNpcPopover(kind, currentName, currentDesc, currentInject);
     });
-  }, 60);
+  }
+
+  const mountEditModal = () => {
+    openModal2(`<i class="${cfg.icon}"></i> 编辑 · ${esc(name)}`, h, { revive: mountEditModal });
+    bindEditModalEvents();
+  };
+  mountEditModal();
 }
 
 // NPC 选择 popover
@@ -2009,3 +1909,15 @@ export function openDispatchByTagModal(kind: ManagedKind, idPrefix: string) {
     });
   }, 60);
 }
+
+registerManagedModalBridge({
+  rerenderManagedGrid,
+  openLocationsModal,
+  openEventsModal,
+  openDlcsModal,
+  renderAssetHubTabs,
+  bindAssetHubTabs,
+  renderManagedBuckets,
+  bindManagedCardEvents,
+  openDispatchByTagModal,
+});

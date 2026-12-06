@@ -3,7 +3,8 @@
 // 在面板里实时列出（条目名 / 所属世界书 / 触发关键词）。调试绿灯关键词时能看见到底喂了什么给 AI。
 // 命令式 innerHTML + openModal2 + getRoot 跨窗口兜底，不引 Vue。
 import { esc, qs } from '../lib/dom-utils';
-import { openModal2, closeModal2 } from '../status-bar-init';
+import { openModal2 } from '../lib/status-bar-bridge';
+import { centerNav, registerCenterPage } from '../lib/settings-center';
 import { getRoot } from '../lib/tavern-api';
 
 type ActivatedEntry = { world?: string; comment?: string; key?: string[]; keys?: string[]; uid?: number | string };
@@ -47,7 +48,11 @@ export function startActivationMonitor(): void {
   };
   try {
     const ret = evOn(evtName, handler);
-    _off = typeof ret === 'function' ? ret : (() => { try { const evOff = getFn('eventOff'); evOff?.(evtName, handler); } catch (e) { void e; } });
+    _off = typeof ret?.stop === 'function'
+      ? () => { try { ret.stop(); } catch (e) { void e; } }
+      : typeof ret === 'function'
+        ? ret
+        : (() => { try { const evOff = getFn('eventRemoveListener') || getFn('eventOff'); evOff?.(evtName, handler); } catch (e) { void e; } });
     _listening = true;
   } catch (e) { console.warn('[activation-monitor] 监听启动失败', e); }
 }
@@ -89,27 +94,39 @@ function renderRecords(): string {
 function refreshMonitorBody(): void {
   const body = qs('#th-am-body');
   if (body) body.innerHTML = renderRecords();
+  const nums = qs('#th-am-nums');
+  if (nums) nums.innerHTML = renderNums();
+}
+
+/** 三格统计：本轮条目 / 记录轮次 / 累计条目。全部来自 _records，不造数。 */
+function renderNums(): string {
+  const latest = _records[0] ? _records[0].entries.length : 0;
+  const rounds = _records.length;
+  const total = _records.reduce((a, r) => a + r.entries.length, 0);
+  return `<div class="th-am-num"><b>${latest}</b><em>本轮条目</em></div>
+    <i class="th-am-div"></i>
+    <div class="th-am-num"><b>${rounds}</b><em>记录轮次</em></div>
+    <i class="th-am-div"></i>
+    <div class="th-am-num"><b>${total}</b><em>累计条目</em></div>`;
 }
 
 export function openActivationMonitor(): void {
   startActivationMonitor(); // 打开即确保在监听
   const supported = typeof getFn('eventOn') === 'function';
-  const html = `<div class="th-am" style="padding:14px;display:flex;flex-direction:column;gap:10px;max-height:80vh">
-    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-      <span style="font-weight:700;color:var(--pink)"><i class="fa-solid fa-satellite-dish"></i> 世界书激活监控</span>
-      <span style="font-size:12px;color:var(--tx3)">监听 WORLD_INFO_ACTIVATED · 最近 ${MAX_RECORDS} 轮</span>
-      <span style="margin-left:auto;display:flex;gap:6px">
-        <button class="th-btn th-btn-mini" id="th-am-refresh" title="手动刷新激活列表"><i class="fa-solid fa-rotate"></i> 刷新</button>
-        <button class="th-btn th-btn-mini" id="th-am-clear">清空</button>
-        <button class="th-btn" id="th-am-close">关闭</button>
-      </span>
+  /* 顶部统计条按设计稿 .mon-head（L1605-1612）：三个大数字 + 分隔线 + 右侧刷新。
+     原来这里只有一行「世界书激活监控 · 最近 20 轮」的标题，面板打开后是一片空框，
+     看不出「这一轮到底喂了多少条」——而这正是这个面板存在的理由。 */
+  const html = `<div class="th-am">
+    <div class="th-am-head">
+      <div class="th-am-nums" id="th-am-nums">${renderNums()}</div>
+      <span class="th-am-sp"></span>
+      <button class="th-btn th-btn-mini" id="th-am-refresh" title="手动刷新激活列表"><i class="fa-solid fa-rotate"></i> 刷新</button>
+      <button class="th-btn th-btn-mini" id="th-am-clear">清空</button>
     </div>
-    ${supported ? '' : '<div style="font-size:12px;color:var(--gold);background:var(--bg3);border-radius:8px;padding:8px 10px">当前环境未提供 eventOn 接口，无法监听激活事件。</div>'}
-    <div style="font-size:12px;color:var(--tx2);line-height:1.6">发起 AI 对话后，下方实时列出本轮激活的世界书条目。可用于调试绿灯关键词、确认到底喂了什么给 AI。</div>
-    <div id="th-am-body" class="th-am-body" style="flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px">${renderRecords()}</div>
+    ${supported ? '' : '<div class="th-am-warn">当前环境未提供 eventOn 接口，无法监听激活事件。</div>'}
+    <div class="th-am-body" id="th-am-body">${renderRecords()}</div>
   </div>`;
-  openModal2('<i class="fa-solid fa-satellite-dish"></i> 激活监控', html, { maxWidth: 'min(640px,94vw)', reset: true, revive: openActivationMonitor });
-  qs('#th-am-close')?.addEventListener('click', () => { closeModal2(); });
+  openModal2('<i class="fa-solid fa-satellite-dish"></i> 激活监控', html, { maxWidth: 'min(640px,94vw)', reset: true, revive: openActivationMonitor, nav: centerNav('monitor') });
   qs('#th-am-clear')?.addEventListener('click', () => { _records = []; refreshMonitorBody(); });
   qs('#th-am-refresh')?.addEventListener('click', () => {
     startActivationMonitor(); // 确保监听仍在（环境重载后可能掉线）
@@ -123,3 +140,6 @@ try {
   const w = (typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : {})) as any;
   w.__th_activation__ = { openActivationMonitor, startActivationMonitor, stopActivationMonitor };
 } catch (e) { void e; }
+
+// 登记到设置中心导航
+registerCenterPage('monitor', openActivationMonitor);

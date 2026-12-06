@@ -16,11 +16,26 @@ export function migrateManagedItem(v: string | ManagedItemV2): ManagedItemV2 {
   return { desc: v.desc, tags: v.tags ?? [], order: v.order, inject: v.inject, favorite: !!v.favorite, lastEdited: v.lastEdited ?? 0, locked: !!v.locked, links: v.links };
 }
 
+const _managedRawCache = new Map<string, { raw: string; parsed: Record<string, ManagedItemV2> }>();
+function cloneManagedMap(src: Record<string, ManagedItemV2>): Record<string, ManagedItemV2> {
+  const out: Record<string, ManagedItemV2> = {};
+  for (const [k, v] of Object.entries(src)) {
+    out[k] = { ...v, tags: v.tags ? [...v.tags] : [], links: v.links ? {
+      ...(v.links.locations ? { locations: [...v.links.locations] } : {}),
+      ...(v.links.events ? { events: [...v.links.events] } : {}),
+      ...(v.links.dlcs ? { dlcs: [...v.links.dlcs] } : {}),
+    } : undefined };
+  }
+  return out;
+}
+
 export function loadManagedItems(key:string): Record<string,ManagedItemV2> {
   const result: Record<string,ManagedItemV2> = {};
   try {
     const raw = localStorage.getItem(key);
     if (raw) {
+      const cached = _managedRawCache.get(key);
+      if (cached && cached.raw === raw) return cloneManagedMap(cached.parsed);
       const overrides = JSON.parse(raw) as Record<string,any>;
       if (overrides.added && typeof overrides.added === 'object') {
         // 惰性迁移：旧 string 格式 → v2 对象格式
@@ -28,6 +43,9 @@ export function loadManagedItems(key:string): Record<string,ManagedItemV2> {
           result[name] = migrateManagedItem(v as string | ManagedItemV2);
         }
       }
+      _managedRawCache.set(key, { raw, parsed: cloneManagedMap(result) });
+    } else {
+      _managedRawCache.delete(key);
     }
   } catch(e) { void e; }
   return result;
@@ -35,7 +53,11 @@ export function loadManagedItems(key:string): Record<string,ManagedItemV2> {
 export function saveManagedOverrides(kind:ManagedKind) {
   const current = currentManagedItems[kind];
   const storageKey = kind.startsWith('stash-custom-') ? getStashKindStorageKey(kind.replace('stash-custom-', '')) : MANAGED_CFG[kind].storageKey;
-  try { localStorage.setItem(storageKey, JSON.stringify({ added: current, deleted: [] })); } catch(e) { void e; }
+  try {
+    const raw = JSON.stringify({ added: current, deleted: [] });
+    localStorage.setItem(storageKey, raw);
+    _managedRawCache.set(storageKey, { raw, parsed: cloneManagedMap(current || {}) });
+  } catch(e) { void e; }
 }
 export function getManagedItems(kind:ManagedKind): Record<string,ManagedItemV2> {
   const storageKey = kind.startsWith('stash-custom-') ? getStashKindStorageKey(kind.replace('stash-custom-', '')) : MANAGED_CFG[kind].storageKey;
@@ -49,6 +71,18 @@ export function ensureManagedKindInitialized(kind: ManagedKind) {
 export function setCurrentManagedItems(kind:ManagedKind, items:Record<string,ManagedItemV2>) {
   ensureManagedKindInitialized(kind);
   currentManagedItems[kind] = items;
+}
+export function resetManagedMemoryCache(kind?: ManagedKind) {
+  if (kind) {
+    currentManagedItems[kind] = {};
+    const storageKey = kind.startsWith('stash-custom-') ? getStashKindStorageKey(kind.replace('stash-custom-', '')) : MANAGED_CFG[kind]?.storageKey;
+    if (storageKey) _managedRawCache.delete(storageKey);
+    return;
+  }
+  _managedRawCache.clear();
+  for (const k of Object.keys(currentManagedItems) as ManagedKind[]) {
+    currentManagedItems[k] = {};
+  }
 }
 // 防数据丢失（关联双向同步等跨 kind 写入场景）：saveManagedOverrides 会把整份
 // currentManagedItems[kind] 落盘覆盖 localStorage。若该 kind 的内存集从未被加载
@@ -95,17 +129,17 @@ export function toggleLock(kind:ManagedKind, name:string): boolean {
   saveManagedOverrides(kind);
   return !!item.locked;
 }
-// 查询锁定态（注入路由用）
-export function isManagedItemLocked(kind:ManagedKind, name:string): boolean {
-  return !!getManagedItems(kind)[name]?.locked;
-}
 export function copyManagedItem(kind:ManagedKind, name:string): string|null {
   ensureManagedKindInitialized(kind);
-  const src = currentManagedItems[kind][name];
+  // 复制入口可能早于该 kind 的内存预热；以内存为主、持久化为兜底，避免已保存卡片被误判为不存在。
+  const persisted = getManagedItems(kind);
+  const items = currentManagedItems[kind];
+  const src = items[name] ?? persisted[name];
   if (!src) return null;
   let newName = name + ' (副本)';
   let i = 1;
-  while (currentManagedItems[kind][newName]) {
+  const occupied = { ...persisted, ...items };
+  while (occupied[newName]) {
     newName = name + ` (副本${++i})`;
   }
   addManagedItem(kind, newName, { ...src, favorite: false, lastEdited: Date.now() });
@@ -168,6 +202,7 @@ export function deleteStashKind(kindName: string): number {
   saveStashKinds(kinds);
   const storageKey = getStashKindStorageKey(kindName);
   try { localStorage.removeItem(storageKey); } catch(e) { void e; }
+  delete currentManagedItems[oldKind];
   if (tags[oldKind]) delete tags[oldKind];
   saveTags(tags);
   return moved;
@@ -205,47 +240,13 @@ export function deleteTag(kind: ManagedKind, tagName: string) {
   if (tags[kind]) delete tags[kind][tagName];
   saveTags(tags);
 }
-export function renameTag(kind: ManagedKind, oldName: string, newName: string) {
-  const tags = loadTags();
-  if (!tags[kind] || !tags[kind][oldName]) return;
-  tags[kind][newName] = tags[kind][oldName];
-  delete tags[kind][oldName];
-  saveTags(tags);
 
-  const items = getManagedItems(kind);
-  let changed = false;
-  for (const itemName of Object.keys(items)) {
-    const itemTags = items[itemName].tags;
-    if (itemTags && itemTags.includes(oldName)) {
-      items[itemName].tags = itemTags.map(t => t === oldName ? newName : t);
-      changed = true;
-    }
-  }
-  if (changed) {
-    setCurrentManagedItems(kind, items);
-    saveManagedOverrides(kind);
-  }
-}
-export function editTagMeta(kind: ManagedKind, tagName: string, meta: Partial<Tag>) {
-  const tags = loadTags();
-  if (!tags[kind]) tags[kind] = {};
-  tags[kind][tagName] = { ...tags[kind][tagName], ...meta };
-  saveTags(tags);
-}
-
-// ==================== 物品打标 ====================
-export function setItemTags(kind: ManagedKind, itemName: string, tags: string[]) {
-  const items = getManagedItems(kind);
-  if (items[itemName]) {
-    items[itemName].tags = tags.slice(0, 1);
-    setCurrentManagedItems(kind, items);
-    saveManagedOverrides(kind);
-  }
-}
+// ==================== 物品打标（多标签兼容）====================
 export function addItemTag(kind: ManagedKind, itemName: string, tagName: string) {
   const items = getManagedItems(kind);
-  if (items[itemName]) {
-    items[itemName].tags = tagName ? [tagName] : [];
+  if (items[itemName] && tagName) {
+    const cur = Array.isArray(items[itemName].tags) ? items[itemName].tags : [];
+    if (!cur.includes(tagName)) items[itemName].tags = [...cur, tagName];
     // 如果标签有默认注入模板，且卡片没有自定义 inject，应用默认模板
     const allTags = loadTags();
     const tag = allTags[kind]?.[tagName];
@@ -275,17 +276,6 @@ export function loadBucketCollapsed(): CollapsedByKind {
 }
 export function saveBucketCollapsed(collapsed: CollapsedByKind) {
   try { localStorage.setItem(GROUP_COLLAPSED_STORAGE_KEY, JSON.stringify(collapsed)); } catch(e) { void e; }
-}
-export function getBucketCollapsed(kind: ManagedKind, tagName: string): boolean {
-  const collapsed = loadBucketCollapsed();
-  return !!collapsed[kind]?.[tagName];
-}
-export function setBucketCollapsed(kind: ManagedKind, tagName: string, value: boolean) {
-  const collapsed = loadBucketCollapsed();
-  if (!collapsed[kind]) collapsed[kind] = {};
-  if (value) collapsed[kind][tagName] = true;
-  else delete collapsed[kind][tagName];
-  saveBucketCollapsed(collapsed);
 }
 
 // ==================== 关联图 CRUD（location/event/dlc 三类 links 投影，纯数据层）====================
@@ -318,6 +308,9 @@ export function loadLinksGraph(): LinksGraph {
 }
 
 export function saveLinksGraph(): void {
+  reconcileFromPersisted('location');
+  reconcileFromPersisted('event');
+  reconcileFromPersisted('dlc');
   saveManagedOverrides('location');
   saveManagedOverrides('event');
   saveManagedOverrides('dlc');

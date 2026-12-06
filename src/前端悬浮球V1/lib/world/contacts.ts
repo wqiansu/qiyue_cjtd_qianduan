@@ -1,9 +1,10 @@
 // 世界套件 · 联系人中心（contacts.ts）
 // 全套件共享的「人物档案」。微信/世界演化/微博/蜜语/通话都从这里取对象。
-// 来源三类：① 已有人格(AI_PERSONAS) ② 世界书角色档案条目(<char_xxx>) ③ 自定义。
+// 来源：① 角色卡预设 / 世界书角色档案条目 ② 自定义。
 // 数据纯本地 _th_world_contacts_v1。
 import { WORLD_LS_KEYS, readWorldJson, writeWorldJson } from './world-store';
 import { buildInjectFromKeys } from './worldbook';
+import { getTavernUserPersona, inferGenderFromPersona } from '../tavern-api';
 
 export type ContactSource = 'persona' | 'charcard' | 'worldbook' | 'custom';
 export type WorldContact = {
@@ -73,6 +74,47 @@ export function getUserContact(): WorldContact | undefined {
   return getContacts().find(c => c.isUser);
 }
 
+export type EffectiveUserProfile = {
+  name: string;
+  gender: string;
+  appearance: string;
+  persona: string;
+  source: 'override' | 'tavern' | 'default';
+  tavernName: string;
+  tavernDescription: string;
+  tavernGender: string;
+};
+
+// 实时解析「我」的生效人设：玩家在世界设置/通讯录自定义过则优先使用，缺失字段自动回落实时读取酒馆当前 Persona；
+// 从未自定义时自动同步酒馆内部用户设定（{{user}} / {{persona}}），避免生成错认性别或身份。
+export function getEffectiveUserProfile(): EffectiveUserProfile {
+  const custom = getUserContact();
+  const tavern = (() => {
+    try { return getTavernUserPersona(); }
+    catch { return { name: '', description: '', gender: '' }; }
+  })();
+  const name = String(custom?.name || '').trim() || tavern.name || '';
+  const persona = String(custom?.persona || '').trim() || tavern.description || '';
+  const appearance = String(custom?.appearance || '').trim();
+  const gender = String(custom?.gender || '').trim()
+    || inferGenderFromPersona(persona)
+    || tavern.gender
+    || '';
+  const source: EffectiveUserProfile['source'] = custom
+    ? 'override'
+    : (tavern.name || tavern.description) ? 'tavern' : 'default';
+  return {
+    name,
+    gender,
+    appearance: appearance === DEFAULT_APPEARANCE ? '' : appearance,
+    persona,
+    source,
+    tavernName: tavern.name,
+    tavernDescription: tavern.description,
+    tavernGender: tavern.gender,
+  };
+}
+
 // 取某人物绑定世界书条目拼出的上下文（异步；失败降级空串）。各 app 拼该人物设定时可一并带上。
 export async function buildContactWbContext(id: string): Promise<string> {
   const c = getContact(id);
@@ -112,24 +154,16 @@ export function reflowContact(p: {
   return upsertContact({
     source: 'custom', sourceRef: ref, name: p.name || '联系人',
     avatar: p.avatar, persona: p.persona,
-    appearance: p.appearance || DEFAULT_APPEARANCE, gender: p.gender || '女', imageTag: p.imageTag,
+    appearance: p.appearance || DEFAULT_APPEARANCE, gender: p.gender || '', imageTag: p.imageTag,
     apps: [p.sourceApp],
   });
 }
 
-// 从已有 AI 人格导入为联系人（来源 persona，sourceRef=人格 id）。已导入过的同源人格直接复用，不重复建。
-export function importPersonaContact(p: { id: string; name: string; persona: string }): WorldContact {
-  const exist = getContacts().find(c => c.source === 'persona' && c.sourceRef === p.id);
-  if (exist) return exist;
-  return upsertContact({
-    source: 'persona', sourceRef: p.id, name: p.name, persona: p.persona,
-    gender: '女', appearance: DEFAULT_APPEARANCE,
-  });
-}
+// （已移除旧版从 API 人格导入联系人入口）
 
-// 默认外观：未填写时给一份「高挑御姐火爆身材」的女性形象兜底（玩家可在联系人编辑里改）。
+// 默认外观：未填写时的世界观中立兜底（玩家可在联系人编辑里改写为具体外貌与身材描述）。
 export const DEFAULT_APPEARANCE =
-  '女性。身材高挑、曲线丰腴而傲人（火辣御姐身材），五官明艳动人、气质成熟妩媚，举手投足间自带从容与魅力。';
+  '按人物既有设定、年龄身份与当前情境自然呈现外貌、着装与气质。';
 
 // 从世界书条目导入为联系人。sourceRef = '世界书名#uid'，已导入同源条目则复用。
 export function importWorldbookContact(p: { book: string; uid: number; name: string; content: string }): WorldContact {
@@ -138,7 +172,7 @@ export function importWorldbookContact(p: { book: string; uid: number; name: str
   const patch = {
     source: 'worldbook' as ContactSource, sourceRef: ref,
     name: p.name || '世界书角色', persona: p.content,
-    gender: '女', appearance: DEFAULT_APPEARANCE,
+    gender: '', appearance: DEFAULT_APPEARANCE,
   };
   if (exist) return upsertContact({ ...patch, id: exist.id });
   return upsertContact(patch);
@@ -147,5 +181,5 @@ export function importWorldbookContact(p: { book: string; uid: number; name: str
 // 调试挂载
 try {
   const w = (typeof window !== 'undefined' ? window : globalThis) as any;
-  w.__th_world_contacts__ = { getContacts, getContact, upsertContact, deleteContact, getUserContact, listContactsForApp, reflowContact };
+  w.__th_world_contacts__ = { getContacts, getContact, upsertContact, deleteContact, getUserContact, getEffectiveUserProfile, listContactsForApp, reflowContact };
 } catch (e) { void e; }

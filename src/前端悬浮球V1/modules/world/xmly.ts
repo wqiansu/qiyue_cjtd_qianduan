@@ -1,8 +1,9 @@
 import { esc, escAttr, qs } from '../../lib/dom-utils';
-import { openModal2 } from '../../status-bar-init';
+import { openModal2 } from '../../lib/status-bar-bridge';
 import { phoneShellHtml, startPhoneClock } from '../../lib/world/phone-shell';
 import { iconHtml } from '../../lib/icons';
-import { registerWorldApp } from '../../lib/world/world-store';
+import { backfeedToastText } from '../../lib/world/backfeed-kit';
+import { registerWorldApp, syncWorldAppView } from '../../lib/world/world-store';
 import { registerAutoAgent, shouldAutoTrigger } from '../../lib/world/auto-registry';
 import { listContactsForApp } from '../../lib/world/contacts';
 import { chatGenerate, readTavernFloors, parseLooseJson, getTavernFloorCount } from '../../lib/world/ai-chat';
@@ -10,11 +11,14 @@ import { thToast, thConfirm, thPrompt } from '../../lib/world/ui-kit';
 import { getPromptText, listPromptTemplates, isPromptOverridden, buildCatWbContext, setPromptOverride, resetPrompt } from '../../lib/world/world-prompts';
 import { registerApiPlan, planCount, isFeatureOn } from '../../lib/world/api-plan';
 import { registerInjectPlan, addToStash } from '../../lib/world/inject-plan';
+import { buildEcoDirective, normEco, ecoValueText } from '../../lib/world/eco-kit';
+import { getSettings as getTxSettings } from '../../lib/world/tangxin-store';
 import {
   bindWbSyncPanel, bindWbSyncPanelChange,
   apiPlanPanelHtml, bindApiPlanPanel, bindApiPlanPanelChange,
   injectPlanPanelHtml, bindInjectPlanPanel, bindInjectPlanPanelChange,
   aiPromptEditorHtml, bindAiPromptEditor,
+  confirmPromptDraftDiscard,
   catWbBindHtml, bindCatWbHost,
   appMemPanelHtml, bindAppMemPanel,
   promptWbBindHtml, bindPromptWbHost,
@@ -30,22 +34,24 @@ import {
   XM_CATS, XM_RANK_KINDS, getCategories, addCustomCat, deleteCustomCat, getCatPrompt, setCatPrompt,
   getAlbums, getAlbum, getEpisode, nextEpisodeOf, addAlbums, setAlbumEpisodes, setEpisodeContent, appendEpisodeContent, deleteAlbum, clearAiAlbums, XmAlbum, XmEpisode,
   getComments, addComments, likeComment, deleteComment, clearAiComments, XmComment,
-  getLiveRooms, getRoom, addRooms, updateRoom, toggleRoomFollow, addRoomMsg, endRoom, deleteRoom, clearAiRooms, XmLiveRoom,
   getRank, upsertRank,
   getPlayer, setPlayer, playEpisode, togglePlay, XmPlayer,
   getUser, toggleSubscribe, toggleCollectAlbum, levelTitle, expToNext, addExp, setTasteTags, setSleepWith,
-  getPlaylists, addPlaylist, removePlaylist,
+  getPlaylists, addPlaylist, addToPlaylist, removePlaylist,
   clearAll,
 } from '../../lib/world/xmly-store';
 
 const RID = 'th-xmly-root';
-const XM_MODAL_MAXW = 'min(1120px,97vw)';
-function rootEl(): HTMLElement | null { return qs<HTMLElement>('#' + RID); }
+const XM_MODAL_MAXW = 'min(1120px,96vw)';
+let _embedHost: HTMLElement | null = null;
+let _embedRerender: (() => void) | null = null;
+function rootEl(): HTMLElement | null { return qs<HTMLElement>('#' + RID) || (_embedHost?.isConnected ? _embedHost : null); }
 
 // ==================== 主题 / 字体 ====================
+// 2026-10-27：按用户要求移除夜间主题（深夜墨紫），保留其余 5 套浅色主题。
+// 已存过 night 的用户由 themeCls 的兜底回落，不会再渲染成深色。
 export const XM_THEMES = [
   { key: 'purple', name: '电台暖紫（默认）' },
-  { key: 'night', name: '深夜墨紫' },
   { key: 'cyan', name: '声波青蓝' },
   { key: 'rose', name: '晚樱粉' },
   { key: 'jade', name: '青竹国风' },
@@ -58,14 +64,15 @@ export const XM_FONTS = [
 ];
 
 // ==================== 视图状态 ====================
-type Tab = 'recommend' | 'cats' | 'live' | 'mine';
+type Tab = 'recommend' | 'cats' | 'rank' | 'mine';
 type View =
   | { name: 'tab'; tab: Tab }
   | { name: 'album'; id: string }
-  | { name: 'room'; id: string }
   | { name: 'settings' };
 let _view: View = { name: 'tab', tab: 'recommend' };
 let _cat = '';                 // 当前分类快筛（空=全部）
+let _searchQ = '';             // 专辑/主播/声线搜索词
+let _activePlaylistId: string | null = null;  // 当前连播中的声音歌单 id（跨专辑连播）
 let _busy = false;
 let _setCat = 'context';
 let _promptEditId: string | null = null;
@@ -77,19 +84,72 @@ function xmJailbreak(): string { return (getPromptText('xmly.jailbreak') || '').
 
 function ecoDirective(): string {
   const s = getXmSettings();
-  const lvl = (n: number, v0: string, v1: string, v2: string, v3: string, v4: string) =>
-    n < 40 ? v0 : n < 80 ? v1 : n < 120 ? v2 : n < 160 ? v3 : v4;
-  const lines = [
-    `· 平台活跃度：${lvl(s.ecoActivity, '冷清，节目少、评论少、没什么人气', '正常，常见节目与听众都有', '热闹，上新与开台不少、评论活跃', '相当热闹，新节目频出、连麦点歌刷屏', '非常热闹：上新潮+连麦爆满+榜单频繁刷新')}`,
-    `· 内容质量真实度：${lvl(s.ecoQuality, '清一色彩虹屁好评，几乎无差评（水军感）', '好评为主，偶有理性中评', '好评差评混杂、比较真实', '相当真实，弃坑/挑刺/理性差评不少', '极真实：翻车/弃坑/理性长评频出，口碑两极')}`,
-    `· 顶流炒作度：${lvl(s.ecoHype, '朴实无顶流、数据平实', '偶有人气主播', '顶流主播常见、打赏榜活跃', '炒作浓：顶流扎堆、数据夸张、榜单打投激烈', '炒作爆表：处处顶流、播放量注水感、打投与真实落差大')}`,
-    `· 塌房黑红度（声控瓜烈度 ⚠）：${lvl(s.ecoToxic, '零恶意，最多温和吐槽', '偶有避雷/弃坑提醒', '有塌房小瓜与开撕', '黑红明显：塌房瓜/人设崩/开撕帖常见', '黑红拉满：塌房大瓜、网暴对线激烈（仍锁虚构娱乐、幸福的烦恼级，不致郁）')}`,
-    `· 色情度（露骨程度，作用于全 app 所有分类与内容——节目简介/声音标签/单集梗概/弹幕/主播口播皆吃此阀，儿歌/新闻等清水分类除外，不局限成人专区）：${lvl(s.ecoErotic, '整体清水，最多暧昧双关，不出露骨表述', '偶有情趣/暧昧向的节目与文案，含蓄点到', '情趣/声控福利向内容稳定存在，适度直白', '露骨内容活跃：声控福利/夜谈/双修引导与相关弹幕直白大胆', '露骨爆表：全分类可带情色浓度，成人专区尺度顶满（全女百合、虚构表演，且只以听感侧写不写视觉）')}`,
-    `· 肉欲度（肉体诱惑表现，作用于全 app——主播声线的气息喘息、贴耳媚态、暧昧氛围统一吃此阀，只借声音侧写不写视觉，不局限某一类）：${lvl(s.ecoCarnal, '克制点到为止，声线少诱惑', '略带气息，偶有撩拨语气', '适度气息媚态，声线有撩拨', '肉欲张力强：喘息/贴耳/媚态语气浓墨重彩（纯听感）', '肉欲拉满：极致气息喘息与暧昧声线层层堆叠（纯听感、虚构表演）')}`,
-    `· 主播/连麦主动撩你频率：${['几乎不主动撩你，保持节目本分', '偶尔顺势撩你一两句', '正常热络，来往有暧昧火花', '经常主动撩你、连麦黏人', '高频热烈地撩你，连麦满是暧昧勾引（尺度仍受上面色情/肉欲阀约束）'][Math.max(0, Math.min(4, (s.hostFlirt || 3) - 1))]}`,
-  ];
+  const base = buildEcoDirective([
+    {
+      label: '平台活跃度', value: s.ecoActivity, fallback: 55,
+      levels: [
+        '冷清，节目与听众评论稀少',
+        '正常平稳，常见节目与听众互动稳定',
+        '热闹活跃，上新勤快、声控评论积极',
+        '相当热闹，新节目频出、弹幕互动密集',
+        '全站沸腾，上新潮与声音榜单高频刷新',
+      ],
+    },
+    {
+      label: '内容质量真实度', value: s.ecoQuality, fallback: 55,
+      levels: [
+        '清一色好评滤镜，几乎无差评',
+        '好评为主，偶有理性中评',
+        '好评差评混杂，评价真实自然',
+        '弃坑与挑刺点评不少，口碑分化明显',
+        '极度真实，长评拆解与两极口碑频出',
+      ],
+    },
+    {
+      label: '顶流炒作度', value: s.ecoHype, fallback: 45,
+      levels: [
+        '朴实平实，无顶流打投炒作',
+        '偶有人气声优小幅出圈',
+        '人气主播常见，打赏与冲榜活跃',
+        '炒作浓，顶流扎堆、榜单打投激烈',
+        '顶流内卷拉满，播放量营销与粉丝打投铺屏',
+      ],
+    },
+    {
+      label: '塌房黑红度', value: s.ecoToxic, fallback: 30,
+      levels: [
+        '零恶意，最多温和吐槽',
+        '偶有避雷与弃坑提醒',
+        '偶现声控小瓜与争议讨论',
+        '黑红明显，塌房瓜与人设争议常见',
+        '黑红拉满，声优塌房大瓜与评论区对线激烈',
+      ],
+    },
+    {
+      label: '色情度', value: _embedHost ? getTxSettings().ecoErotic : s.ecoErotic, fallback: 25,
+      levels: [
+        '整体清水，不含露骨声控引导',
+        '偶有含蓄暧昧的助眠或夜话暗示',
+        '声控福利向内容稳定存在，纯听感适度直白',
+        '露骨声控福利、深夜夜谈与引导向内容活跃',
+        '纯听感色情尺度拉满，成人声控与耳语引导极尽直白',
+      ],
+    },
+    {
+      label: '肉欲度', value: _embedHost ? getTxSettings().ecoCarnal : s.ecoCarnal, fallback: 25,
+      levels: [
+        '克制朴素，声线干净少诱惑',
+        '略带气息与轻度温柔撩拨',
+        '适度气息媚态，贴耳声线带有明显撩拨感',
+        '喘息、贴耳与媚态声线浓墨重彩',
+        '极致气息喘息与暧昧声线层层堆叠，听感张力拉满',
+      ],
+    },
+  ]);
+  const flirtLine = `- 声优主动撩你频率：${['几乎不主动撩你，保持节目本分', '偶尔顺势撩你一两句', '正常热络，来往有暧昧火花', '经常主动撩你、语态黏人', '高频热烈地贴耳撩拨，满是暧昧勾引'][Math.max(0, Math.min(4, (s.hostFlirt || 3) - 1))]}`;
+  const full = base + '\n' + flirtLine;
   const tpl = getPromptText('xmly.frag.eco');
-  return (tpl && tpl.indexOf('{{lines}}') >= 0) ? tpl.replace('{{lines}}', lines.join('\n')) : lines.join('\n');
+  return (tpl && tpl.indexOf('{{lines}}') >= 0) ? tpl.replace('{{lines}}', full) : full;
 }
 
 // 世界信息块（最近正文 + 世界态当季/榜单，供生成对齐）
@@ -115,10 +175,13 @@ async function boundWbText(): Promise<string> {
   if (!(s.worldbookEntryKeys || []).length) return '';   // 勾了条目就注入
   try { return await buildInjectFromKeys(s.worldbookEntryKeys); } catch (e) { void e; return ''; }
 }
-// 某分类的引导
+// 某分类的引导（并自动带入玩家的声音口味偏好 tasteTags）
 function catGuide(cat: string): string {
-  if (!cat) return '综合各分类，混出一条风格各异的听单流（有声书/广播剧/国风/电台/ASMR/知识/夜话等都可有）。';
-  return getCatPrompt(cat) || `围绕「${cat}」分类出节目。`;
+  const base = !cat
+    ? '综合各分类，混出一条风格各异的听单流（有声书/广播剧/国风/ASMR/知识/夜话等都可有）。'
+    : (getCatPrompt(cat) || `围绕「${cat}」分类出节目。`);
+  const tastes = getUser().tasteTags || [];
+  return tastes.length ? `${base}\n【听众声音口味偏好】优先兼顾：${tastes.join('、')}` : base;
 }
 // 具名主播/听众池（读通讯录）
 function castLine(): string {
@@ -152,16 +215,18 @@ function xmAlbumInjectLine(a: XmAlbum): string {
 // PLACEHOLDER_XM_GEN
 // ==================== AI 生成 ====================
 // 铺节目：mode 增量/覆盖。cat 空=综合。
-async function aiPopulate(cat: string, mode: 'incremental' | 'overwrite'): Promise<void> {
-  if (_busy) { thToast('正在生成，请稍候', 'warn'); return; }
-  if (!isFeatureOn('xmly', 'populate')) { thToast('「铺节目」产出项已在设置·API利用里关闭', 'warn'); return; }
+async function aiPopulate(cat: string, mode: 'incremental' | 'overwrite'): Promise<boolean> {
+  if (_busy) { thToast('正在生成，请稍候', 'warn'); return false; }
+  if (!isFeatureOn('xmly', 'populate')) { thToast('「铺节目」产出项已在设置·API利用里关闭', 'warn'); return false; }
   if (mode === 'overwrite') {
     const ok = await thConfirm({ title: '覆盖刷新', message: `清掉${cat ? '「' + cat + '」' : ''}AI 铺的路人节目后重新铺一批？（保留你收藏/追更/绑定角色/直播中的）`, confirmText: '覆盖刷新', danger: true });
-    if (!ok) return;
+    if (!ok) return false;
   }
   _busy = true; render();
   try {
-    const count = planCount('xmly', 'albumCount') || 10;
+    // 大批量节目更容易在长上下文末尾漏字段或丢失外壳；保留用户设置作为上限，
+    // 但单次最多生成 3 档，优先保证每个对象和统一外壳完整可消费。
+    const count = Math.min(Math.max(planCount('xmly', 'albumCount') || 6, 1), 8);
     const catWb = cat ? await buildCatWbContext('xmly', cat) : (await boundWbText());
     const system = getPromptText('xmly.populate')
       .replace(/\{\{\s*worldBlock\s*\}\}/g, worldBlock())
@@ -171,13 +236,14 @@ async function aiPopulate(cat: string, mode: 'incremental' | 'overwrite'): Promi
       .replace(/\{\{\s*cast\s*\}\}/g, castLine())
       .replace(/\{\{\s*eco\s*\}\}/g, ecoDirective())
       .replace(/\{\{\s*count\s*\}\}/g, String(count));
-    const raw = await chatGenerate({ system, user: `请刷新「${cat || '综合'}」的听单流，只输出 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly' });
+    const raw = await chatGenerate({ system, user: `请刷新「${cat || '综合'}」的听单流。直接输出纯 JSON 数组，最多 ${count} 档，每档必须完整包含 title、host、cat、voiceTone、intro、plays、subs、updatedEp、episodes 字段，不要为了凑数量输出不完整对象。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly', promptId: 'xmly.populate' });
     const arr = parseLooseJson(raw);
-    if (!Array.isArray(arr) || !arr.length) { thToast('没有生成有效节目', 'error'); return; }
+    if (!Array.isArray(arr) || !arr.length) { thToast('没有生成有效节目', 'error'); return false; }
     if (mode === 'overwrite') clearAiAlbums(cat || undefined);
-    addAlbums(arr as Partial<XmAlbum>[], cat || (arr[0]?.cat || '有声书'), { isAi: true });
-    thToast(`已铺 ${arr.length} 档节目`, 'success');
-  } catch (err) { thToast('铺节目失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
+    const added = addAlbums(arr as Partial<XmAlbum>[], cat || (arr[0]?.cat || '有声书'), { isAi: true });
+    thToast(`已铺 ${added.length} 档节目`, 'success');
+    return added.length > 0;
+  } catch (err) { thToast('铺节目失败：' + (err instanceof Error ? err.message : String(err)), 'error'); return false; }
   finally { _busy = false; render(); }
 }
 
@@ -195,7 +261,7 @@ async function aiEpisodes(albumId: string): Promise<void> {
       .replace(/\{\{\s*catWb\s*\}\}/g, catWb || '（无专属设定，按世界观发挥）')
       .replace(/\{\{\s*eco\s*\}\}/g, ecoDirective())
       .replace(/\{\{\s*count\s*\}\}/g, String(count));
-    const raw = await chatGenerate({ system, user: `为《${a.title}》配 ${count} 集单集列表，只输出 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly' });
+    const raw = await chatGenerate({ system, user: `为《${a.title}》配 ${count} 集单集列表，直接输出纯 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly', promptId: 'xmly.episodes' });
     const arr = parseLooseJson(raw);
     if (!Array.isArray(arr) || !arr.length) { thToast('没有生成有效单集', 'error'); return; }
     setAlbumEpisodes(albumId, arr as Partial<XmEpisode>[]);
@@ -207,6 +273,7 @@ async function aiEpisodes(albumId: string): Promise<void> {
 // 生成/续写某单集的「播讲正文」（酒馆用文字表现音频；mode 首播/续播，支持超长无限续写）
 async function aiEpisodeContent(albumId: string, epId: string, mode: 'fresh' | 'continue'): Promise<void> {
   if (_busy) { thToast('正在生成，请稍候', 'warn'); return; }
+  if (!isFeatureOn('xmly', 'epcontent')) { thToast('「单集播讲正文」产出项已在设置里关闭', 'warn'); return; }
   const a = getAlbum(albumId); const ep = a?.episodes.find(e => e.id === epId);
   if (!a || !ep) return;
   _busy = true; render();
@@ -222,7 +289,7 @@ async function aiEpisodeContent(albumId: string, epId: string, mode: 'fresh' | '
       .replace(/\{\{\s*mode\s*\}\}/g, mode === 'continue' ? '续播（接着上面已播的往下）' : '首播（从本集开头写起）')
       .replace(/\{\{\s*eco\s*\}\}/g, ecoDirective())
       .replace(/\{\{\s*words\s*\}\}/g, words);
-    const raw = await chatGenerate({ system, user: `${mode === 'continue' ? '接着往下播' : '开始播'}《${a.title}》第${ep.no}集，只输出播讲正文。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly' });
+    const raw = await chatGenerate({ system, user: `${mode === 'continue' ? '接着往下播' : '开始播'}《${a.title}》第${ep.no}集，直接输出播讲正文纯文本。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly', promptId: 'xmly.epcontent' });
     let text = (raw || '').trim();
     if (!text) { thToast('没有生成内容', 'error'); return; }
     const complete = /\[本集完\]\s*$/.test(text);
@@ -247,7 +314,7 @@ async function aiComments(albumId: string, mode: 'incremental' | 'overwrite'): P
       .replace(/\{\{\s*cast\s*\}\}/g, castLine())
       .replace(/\{\{\s*eco\s*\}\}/g, ecoDirective())
       .replace(/\{\{\s*count\s*\}\}/g, String(count));
-    const raw = await chatGenerate({ system, user: `为《${a.title}》生成 ${count} 条声控弹幕评论，只输出 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly' });
+    const raw = await chatGenerate({ system, user: `为《${a.title}》生成 ${count} 条声控弹幕评论，直接输出纯 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly', promptId: 'xmly.comments' });
     const arr = parseLooseJson(raw);
     if (!Array.isArray(arr) || !arr.length) { thToast('没有生成有效弹幕', 'error'); return; }
     if (mode === 'overwrite') clearAiComments(albumId);
@@ -257,60 +324,6 @@ async function aiComments(albumId: string, mode: 'incremental' | 'overwrite'): P
   finally { _busy = false; render(); }
 }
 // PLACEHOLDER_XM_GEN_2
-// 开一批电台
-async function aiLiveRooms(mode: 'incremental' | 'overwrite'): Promise<void> {
-  if (_busy) { thToast('正在生成，请稍候', 'warn'); return; }
-  if (!isFeatureOn('xmly', 'live')) { thToast('「电台」产出项已在设置里关闭', 'warn'); return; }
-  if (mode === 'overwrite') {
-    const ok = await thConfirm({ title: '覆盖刷新', message: '清掉 AI 铺的路人电台后重开一批？（保留已关注的）', confirmText: '覆盖刷新', danger: true });
-    if (!ok) return;
-  }
-  _busy = true; render();
-  try {
-    const count = Math.max(4, Math.min(10, planCount('xmly', 'albumCount') || 8));
-    const system = getPromptText('xmly.live')
-      .replace(/\{\{\s*mode\s*\}\}/g, 'open')
-      .replace(/\{\{\s*room\s*\}\}/g, '（无）')
-      .replace(/\{\{\s*input\s*\}\}/g, '（无）')
-      .replace(/\{\{\s*cast\s*\}\}/g, castLine())
-      .replace(/\{\{\s*worldBlock\s*\}\}/g, worldBlock())
-      .replace(/\{\{\s*eco\s*\}\}/g, ecoDirective())
-      .replace(/\{\{\s*count\s*\}\}/g, String(count));
-    const raw = await chatGenerate({ system, user: `开 ${count} 间正在直播的声音电台，只输出 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly' });
-    const arr = parseLooseJson(raw);
-    if (!Array.isArray(arr) || !arr.length) { thToast('没有生成有效电台', 'error'); return; }
-    if (mode === 'overwrite') clearAiRooms();
-    addRooms(arr as Partial<XmLiveRoom>[], { isAi: true });
-    thToast(`已开 ${arr.length} 间电台`, 'success');
-  } catch (err) { thToast('开电台失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
-  finally { _busy = false; render(); }
-}
-
-// 推进某电台互动（听众弹幕 + 主播口播 + 连麦/点歌）；input 为玩家连麦/点歌/弹幕
-async function aiLiveInteract(roomId: string, input?: string): Promise<void> {
-  if (_busy) { thToast('正在生成，请稍候', 'warn'); return; }
-  const r = getRoom(roomId); if (!r || r.ended) return;
-  _busy = true; render();
-  try {
-    const count = 4;
-    const recent = r.msgs.slice(-8).map(m => `${m.author}：${m.content}`).join('\n') || '（刚开播）';
-    const system = getPromptText('xmly.live')
-      .replace(/\{\{\s*mode\s*\}\}/g, 'interact')
-      .replace(/\{\{\s*room\s*\}\}/g, `${r.host} 的电台《${r.topic}》（${r.cat}${r.voiceTone ? '·' + r.voiceTone : ''}，在线${r.listeners}）\n最近互动：\n${recent}`)
-      .replace(/\{\{\s*input\s*\}\}/g, input && input.trim() ? input.trim() : '（玩家未发言，让节目自然推进）')
-      .replace(/\{\{\s*cast\s*\}\}/g, castLine())
-      .replace(/\{\{\s*worldBlock\s*\}\}/g, worldBlock())
-      .replace(/\{\{\s*eco\s*\}\}/g, ecoDirective())
-      .replace(/\{\{\s*count\s*\}\}/g, String(count));
-    const raw = await chatGenerate({ system, user: `推进这间电台，生成 ${count} 条互动，只输出 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly' });
-    const arr = parseLooseJson(raw);
-    if (!Array.isArray(arr) || !arr.length) { thToast('主播没有回应', 'warn'); return; }
-    (arr as any[]).forEach(m => addRoomMsg(roomId, { kind: (['danmu', 'host', 'call', 'gift', 'song', 'enter'].includes(m.kind) ? m.kind : 'danmu') as any, author: m.author || '听友', authorRef: m.authorRef, content: m.content || '', isAi: true }));
-    thToast('电台更新了', 'success');
-  } catch (err) { thToast('互动失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
-  finally { _busy = false; render(); }
-}
-
 // 生成/刷新某声音榜
 async function aiRank(kindId: string): Promise<void> {
   if (_busy) { thToast('正在生成，请稍候', 'warn'); return; }
@@ -327,14 +340,18 @@ async function aiRank(kindId: string): Promise<void> {
       .replace(/\{\{\s*albums\s*\}\}/g, lines)
       .replace(/\{\{\s*worldBlock\s*\}\}/g, worldBlock())
       .replace(/\{\{\s*count\s*\}\}/g, String(count));
-    const raw = await chatGenerate({ system, user: `评出「${meta.title}」，只输出 JSON 对象。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly' });
+    const raw = await chatGenerate({ system, user: `评出「${meta.title}」，直接输出纯 JSON 对象。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly', promptId: 'xmly.rank' });
     const obj = parseLooseJson(raw);
     const entries = Array.isArray(obj?.entries) ? obj.entries : [];
     if (!entries.length) { thToast('没有生成有效榜单', 'error'); return; }
+    const seenAlbums = new Set<string>();
     const mapped = entries.map((e: any) => {
-      const hit = albums.find(a => a.title === e.name || a.host === e.name) || albums.find(a => (e.name || '').includes(a.title));
-      return { name: e.name || hit?.title || '', reason: e.reason || '', albumId: hit?.id };
-    }).filter((e: any) => e.name);
+      const hit = albums.find(a => a.title === e.name || a.host === e.name);
+      if (!hit || seenAlbums.has(hit.id)) return null;
+      seenAlbums.add(hit.id);
+      return { name: hit.title, reason: String(e.reason || '').trim(), albumId: hit.id };
+    }).filter((e: any): e is { name: string; reason: string; albumId: string } => Boolean(e && e.reason));
+    if (!mapped.length) { thToast('榜单返回了不在候选节目中的名称，未写入', 'warn'); return; }
     upsertRank(kindId, meta.title, mapped, obj?.note);
     thToast(`已更新「${meta.title}」`, 'success');
   } catch (err) { thToast('生成榜单失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
@@ -344,6 +361,7 @@ async function aiRank(kindId: string): Promise<void> {
 // 沉浸播放稿（哄睡/ASMR/引导/夜话）——生成后加入注入暂存夹 + 弹出预览
 async function aiImmersive(albumId: string, scene: string): Promise<void> {
   if (_busy) { thToast('正在生成，请稍候', 'warn'); return; }
+  if (!isFeatureOn('xmly', 'immersive')) { thToast('「沉浸播放稿」产出项已在设置里关闭', 'warn'); return; }
   const a = getAlbum(albumId); if (!a) return;
   _busy = true; render();
   try {
@@ -352,12 +370,12 @@ async function aiImmersive(albumId: string, scene: string): Promise<void> {
       .replace(/\{\{\s*scene\s*\}\}/g, scene)
       .replace(/\{\{\s*worldBlock\s*\}\}/g, worldBlock())
       .replace(/\{\{\s*eco\s*\}\}/g, ecoDirective());
-    const raw = await chatGenerate({ system, user: `生成一段《${a.title}》的${scene}播放稿，只输出正文。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly' });
+    const raw = await chatGenerate({ system, user: `生成一段《${a.title}》的${scene}播放稿，直接输出口播正文纯文本。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly', promptId: 'xmly.asmr' });
     const text = (raw || '').trim();
     if (!text) { thToast('没有生成内容', 'error'); return; }
     addToStash('xmly', `${scene}·${a.host}《${a.title}》`, text);
     await thConfirm({ title: `${scene}·正在播放`, message: text, confirmText: '好', cancelText: '' });
-    thToast('这段声音已加入注入暂存夹', 'success');
+    thToast(backfeedToastText('声音片段'), 'success');
   } catch (err) { thToast('生成失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
   finally { _busy = false; render(); }
 }
@@ -365,12 +383,19 @@ async function aiImmersive(albumId: string, scene: string): Promise<void> {
 // PLACEHOLDER_XM_VIEWS
 // ==================== 视图 HTML ====================
 const TABS: { id: Tab; icon: string; label: string }[] = [
-  { id: 'recommend', icon: 'fa-headphones', label: '推荐' },
-  { id: 'cats', icon: 'fa-list-music', label: '分类' },
-  { id: 'live', icon: 'fa-tower-broadcast', label: '直播电台' },
+  { id: 'recommend', icon: 'fa-headphones', label: '推荐专辑' },
+  { id: 'cats', icon: 'fa-list-music', label: '声音分类' },
+  { id: 'rank', icon: 'fa-crown', label: '声音榜' },
   { id: 'mine', icon: 'fa-user', label: '我听的' },
 ];
 function curTab(): Tab | '' { return _view.name === 'tab' ? _view.tab : ''; }
+
+function matchesAlbumSearch(a: XmAlbum): boolean {
+  const q = _searchQ.trim().toLowerCase();
+  if (!q) return true;
+  const hay = `${a.title}\n${a.host}\n${a.cat}\n${a.voiceTone || ''}\n${a.intro || ''}\n${(a.episodes || []).map(e => e.title).join('\n')}`.toLowerCase();
+  return hay.includes(q);
+}
 
 function sidebarHtml(): string {
   const u = getUser();
@@ -380,21 +405,20 @@ function sidebarHtml(): string {
   const beat = nowAlbum
     ? `${iconHtml('fa-headphones')} 在听:《${esc(nowAlbum.title.slice(0, 10))}》${nowEp ? 'Ep.' + nowEp.no : ''}`
     : `${iconHtml('fa-clock')} 今日已听 ${Math.round(u.listenSec / 60)} 分钟`;
-  const liveN = getLiveRooms().length;
   const subUpdN = u.subscriptions.length;
-  const navBtn = (tab: Tab, icon: string, label: string, badge?: string, live = false) => {
+  const navBtn = (tab: Tab, icon: string, label: string, badge?: string) => {
     const on = curTab() === tab;
-    return `<button class="thw-xmly-nav${on ? ' on' : ''}" data-xm-tab="${tab}" type="button"><span class="thw-xmly-nav-ico">${iconHtml(icon)}</span><span class="thw-xmly-nav-lbl">${esc(label)}</span>${live ? '<span class="thw-xmly-live-dot"></span>' : ''}${badge ? `<span class="thw-xmly-nav-badge">${badge}</span>` : ''}</button>`;
+    return `<button class="thw-xmly-nav${on ? ' on' : ''}" data-xm-tab="${tab}" type="button"><span class="thw-xmly-nav-ico">${iconHtml(icon)}</span><span class="thw-xmly-nav-lbl">${esc(label)}</span>${badge ? `<span class="thw-xmly-nav-badge">${badge}</span>` : ''}</button>`;
   };
   const setOn = _view.name === 'settings';
   return `<aside class="thw-sidebar thw-xmly-side">
-    <div class="thw-xmly-brand">${iconHtml('fa-headphones')} <b>喜马</b></div>
+    <div class="thw-xmly-brand">${iconHtml('fa-headphones')} <b>听书 · 哄睡</b></div>
     <div class="thw-xmly-beat">${beat}</div>
-    <div class="thw-xmly-navsec">逛</div>
+    <div class="thw-xmly-navsec">听觉</div>
     <nav class="thw-xmly-navs">
-      ${navBtn('recommend', 'fa-headphones', '推荐')}
-      ${navBtn('cats', 'fa-list-music', '分类')}
-      ${navBtn('live', 'fa-tower-broadcast', '直播电台', liveN ? String(liveN) : '', liveN > 0)}
+      ${navBtn('recommend', 'fa-headphones', '推荐专辑')}
+      ${navBtn('cats', 'fa-list-music', '声音分类')}
+      ${navBtn('rank', 'fa-crown', '声音榜')}
     </nav>
     <div class="thw-xmly-navsec">我的</div>
     <nav class="thw-xmly-navs">
@@ -425,17 +449,25 @@ function albumCardHtml(a: XmAlbum): string {
   </button>`;
 }
 // PLACEHOLDER_XM_VIEWS_2
-// 中列顶栏：分类快筛(中间上方) + 覆盖/增量刷新
+// 中列顶栏：搜索 + 分类快筛 + 覆盖/增量刷新
 function tabTopbar(tab: Tab, showCatStrip: boolean): string {
   const title = TABS.find(t => t.id === tab)?.label || '';
   let ops = '';
   if (tab === 'recommend' || tab === 'cats') {
-    ops = `<button class="thw-btn thw-btn-mini" data-xm-refresh type="button" ${_busy ? 'disabled' : ''} title="增量铺一批新节目${_cat ? '（' + _cat + '）' : ''}">${_busy ? iconHtml('fa-spinner') : iconHtml('fa-rotate')} 刷新${_cat ? esc(_cat) : ''}</button>
-      <button class="thw-btn thw-btn-mini" data-xm-refresh-ow type="button" ${_busy ? 'disabled' : ''} title="清路人节目后重铺（保留收藏/追更/角色/直播的）">${iconHtml('fa-eraser')} 覆盖刷新</button>`;
-  } else if (tab === 'live') {
-    ops = `<button class="thw-btn thw-btn-mini" data-xm-live-refresh type="button" ${_busy ? 'disabled' : ''} title="开一批正在直播的声音电台">${_busy ? iconHtml('fa-spinner') : iconHtml('fa-rotate')} 开台刷新</button>
-      <button class="thw-btn thw-btn-mini" data-xm-live-refresh-ow type="button" ${_busy ? 'disabled' : ''}>${iconHtml('fa-eraser')} 覆盖</button>`;
+    ops = `<button class="thw-btn thw-btn-mini" data-xm-refresh type="button" ${_busy ? 'disabled' : ''} title="增量铺一批新节目${_cat ? '（' + escAttr(_cat) + '）' : ''}">${_busy ? iconHtml('fa-spinner') : iconHtml('fa-rotate')} 刷新${_cat ? esc(_cat) : ''}</button>
+      <button class="thw-btn thw-btn-mini" data-xm-refresh-ow type="button" ${_busy ? 'disabled' : ''} title="清路人节目后重铺（保留收藏/追更/角色）">${iconHtml('fa-eraser')} 覆盖刷新</button>`;
+  } else if (tab === 'rank') {
+    ops = `<button class="thw-btn thw-btn-mini" data-xm-rank-all type="button" ${_busy ? 'disabled' : ''}>${iconHtml('fa-rotate')} 全刷声音榜</button>`;
   }
+  const searchBar = (tab === 'recommend' || tab === 'cats')
+    ? `<div style="display:flex;align-items:center;gap:6px;padding:6px 14px 2px">
+        <div style="display:flex;align-items:center;gap:6px;flex:1;background:rgba(255,255,255,.76);border:1px solid var(--pw-border,#ead8e0);border-radius:10px;padding:4px 10px">
+          <span style="opacity:.6">${iconHtml('fa-magnifying-glass')}</span>
+          <input type="search" class="thw-xmly-search" value="${escAttr(_searchQ)}" placeholder="搜索有声书、主播、声线标签或单集…" style="border:0;background:transparent;outline:none;width:100%;font-size:12.5px">
+          ${_searchQ ? `<button class="thw-iconbtn" data-xm-search-clear type="button" title="清空搜索">${iconHtml('fa-xmark')}</button>` : ''}
+        </div>
+      </div>`
+    : '';
   const catStrip = showCatStrip ? (() => {
     const cats = getCategories();
     const chips = `<button class="thw-xmly-catchip${_cat === '' ? ' on' : ''}" data-xm-cat="" type="button">全部</button>` +
@@ -445,20 +477,20 @@ function tabTopbar(tab: Tab, showCatStrip: boolean): string {
   return `<div class="thw-topbar">
     <span class="thw-topbar-title">${iconHtml(TABS.find(t => t.id === tab)?.icon || 'fa-headphones')} ${esc(title)}${_cat && showCatStrip ? ` · ${esc(_cat)}` : ''}</span>
     <span class="thw-topbar-spacer"></span>${ops}
-  </div>${catStrip}`;
+  </div>${searchBar}${catStrip}`;
 }
 
 function recommendTabHtml(): string {
-  const list = getAlbums(_cat || undefined);
+  const list = getAlbums(_cat || undefined).filter(matchesAlbumSearch);
   const cards = list.length ? list.map(albumCardHtml).join('')
-    : `<div class="thw-empty"><div class="thw-empty-t">${_cat ? '「' + esc(_cat) + '」还没有节目' : '还没有声音节目'}</div><div class="thw-empty-d">点右上「刷新${_cat ? esc(_cat) : ''}」让主播们上架有声书、开电台，把听单养起来。</div></div>`;
+    : `<div class="thw-empty"><div class="thw-empty-t">${_searchQ ? '没有找到匹配的声音节目' : (_cat ? '「' + esc(_cat) + '」还没有节目' : '还没有声音节目')}</div><div class="thw-empty-d">${_searchQ ? '换个关键词或清空搜索框再看。' : `点右上「刷新${_cat ? esc(_cat) : ''}」让主播们上架有声书、ASMR 与哄睡专辑。`}</div></div>`;
   return `<div class="thw-content thw-xmly-content">${tabTopbar('recommend', true)}<div class="thw-content-pad thw-xmly-feed">${cards}</div></div>`;
 }
 
 // 分类 tab：按分类聚合，每类一栏横滑
 function catsTabHtml(): string {
   const cats = getCategories();
-  const all = getAlbums();
+  const all = getAlbums().filter(matchesAlbumSearch);
   if (_cat) {
     // 选中某类 → 复用推荐流布局
     const list = all.filter(a => a.cat === _cat);
@@ -476,26 +508,24 @@ function catsTabHtml(): string {
     </button>`).join('');
     return `<div class="thw-xmly-catsec"><div class="thw-xmly-catsec-h"><span class="thw-xmly-catsec-t">${iconHtml(c.icon)} ${esc(c.name)}${(c as any).adult ? ' <em class="thw-xmly-adulttag">成人专区</em>' : ''}</span><button class="thw-xmly-catsec-more" data-xm-cat="${escAttr(c.name)}" type="button">全部 ${iconHtml('fa-chevron-right')}</button></div><div class="thw-xmly-hscroll">${cards}</div></div>`;
   }).filter(Boolean).join('');
-  const body = blocks || `<div class="thw-empty"><div class="thw-empty-t">分类里还没有节目</div><div class="thw-empty-d">去「推荐」刷新，或点某个分类单独铺。</div></div>`;
+  const body = blocks || `<div class="thw-empty"><div class="thw-empty-t">分类里还没有节目</div><div class="thw-empty-d">去「推荐专辑」刷新，或点某个分类单独铺。</div></div>`;
   return `<div class="thw-content thw-xmly-content">${tabTopbar('cats', true)}<div class="thw-content-pad thw-xmly-cats">${body}</div></div>`;
 }
 
-// 直播电台 tab
-function liveTabHtml(): string {
-  const rooms = getLiveRooms();
-  const cards = rooms.length ? rooms.map(r => {
-    const sel = _view.name === 'room' && _view.id === r.id;
-    return `<button class="thw-xmly-lcard${sel ? ' on' : ''}" data-xm-room="${esc(r.id)}" type="button">
-      <div class="thw-xmly-lcard-wave">${iconHtml('fa-tower-broadcast')}<span class="thw-xmly-onair">ON AIR</span></div>
-      <div class="thw-xmly-lcard-body">
-        <div class="thw-xmly-lcard-top"><span class="thw-xmly-lcard-topic">${esc(r.topic)}</span>${r.isAdult ? '<span class="thw-xmly-badge adult">18+</span>' : ''}</div>
-        <div class="thw-xmly-lcard-host">${iconHtml('fa-microphone')} ${esc(r.host)}${r.voiceTone ? ` · ${esc(r.voiceTone)}` : ''}</div>
-        <div class="thw-xmly-lcard-meta">${esc(r.cat)} · ${iconHtml('fa-ear-listen')} ${fmtPlays(r.listeners)}人在听${r.nowSong ? ` · ♪ ${esc(r.nowSong)}` : ''}</div>
-        ${r.notice ? `<div class="thw-xmly-lcard-notice">${esc(r.notice)}</div>` : ''}
-      </div>
-    </button>`;
-  }).join('') : `<div class="thw-empty"><div class="thw-empty-t">此刻没有电台开播</div><div class="thw-empty-d">点右上「开台刷新」，让主播们上线开深夜电台/点歌台/情感热线。</div></div>`;
-  return `<div class="thw-content thw-xmly-content">${tabTopbar('live', false)}<div class="thw-content-pad thw-xmly-lives">${cards}</div></div>`;
+// 声音榜 tab（完整主区呈现）
+function rankTabHtml(): string {
+  const blocks = XM_RANK_KINDS.map(k => {
+    const r = getRank(k.id);
+    const body = r && r.entries.length
+      ? `${r.note ? `<div class="thw-xmly-rank-note">${iconHtml('fa-bullhorn')} ${esc(r.note)}</div>` : ''}` +
+        r.entries.map((e, i) => `<button class="thw-xmly-rank-row" data-xm-album="${esc(e.albumId || '')}" type="button" ${e.albumId ? '' : 'disabled'}>
+          <span class="thw-xmly-rank-no th-rank-${i < 3 ? i + 1 : 'n'}">${i + 1}</span>
+          <span class="thw-xmly-rank-mid"><span class="thw-xmly-rank-name">${esc(e.name)}</span><span class="thw-xmly-rank-reason">${esc(e.reason)}</span></span>
+        </button>`).join('')
+      : `<div class="thw-xmly-dim" style="padding:8px 10px">还没生成，点右侧刷新。</div>`;
+    return `<div class="thw-xmly-rankcard"><div class="thw-xmly-rankcard-h"><span class="thw-xmly-rankcard-t">${iconHtml(k.icon)} ${esc(k.title)}</span><button class="thw-btn thw-btn-mini" data-xm-rank="${k.id}" type="button" ${_busy ? 'disabled' : ''}>${iconHtml('fa-rotate')} 刷新</button></div>${body}</div>`;
+  }).join('');
+  return `<div class="thw-content thw-xmly-content">${tabTopbar('rank', false)}<div class="thw-content-pad thw-xmly-ranks" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px">${blocks}</div></div>`;
 }
 // PLACEHOLDER_XM_VIEWS_3
 // 「我听的」tab：收听成长看板 + 追更 + 收藏 + 播放历史 + 声音歌单
@@ -508,9 +538,9 @@ function mineTabHtml(): string {
   const subs = u.subscriptions.map(id => getAlbum(id)).filter(Boolean) as XmAlbum[];
   const collects = u.collects.map(id => getAlbum(id)).filter(Boolean) as XmAlbum[];
   const albMini = (a: XmAlbum) => `<button class="thw-xmly-mini-alb" data-xm-album="${esc(a.id)}" type="button">${iconHtml('fa-compact-disc')} ${esc(a.title)} <small>${esc(a.host)}</small></button>`;
-  const history = u.history.slice(0, 20).map(h => `<div class="thw-xmly-hist"><span class="thw-xmly-hist-dot"></span><div><b>${esc(h.albumTitle)}</b>${h.epTitle ? ` — ${esc(h.epTitle)}` : ''}<small>${new Date(h.ts).toLocaleString()}</small></div></div>`).join('') || '<div class="thw-xmly-dim">还没有收听记录，去听一集吧</div>';
+  const history = u.history.slice(0, 20).map(h => `<button class="thw-xmly-hist" data-xm-play-hist="${escAttr(h.albumId)}|${escAttr(h.epId || '')}" type="button" style="width:100%;text-align:left;background:transparent;border:0;cursor:pointer" title="点击回到该专辑继续收听"><span class="thw-xmly-hist-dot"></span><div><b>${esc(h.albumTitle)}</b>${h.epTitle ? ` — ${esc(h.epTitle)}` : ''}<small>${new Date(h.ts).toLocaleString()} · 点击回听</small></div></button>`).join('') || '<div class="thw-xmly-dim">还没有收听记录，去听一集吧</div>';
   const playlists = getPlaylists();
-  const plList = playlists.length ? playlists.map(p => `<div class="thw-xmly-pl"><div class="thw-xmly-pl-mid"><b>${iconHtml('fa-list-music')} ${esc(p.name)}</b><small>${p.epRefs.length} 首</small></div><button class="thw-iconbtn" data-xm-pl-del="${esc(p.id)}" type="button">${iconHtml('fa-xmark')}</button></div>`).join('') : '<div class="thw-xmly-dim">还没有歌单，建一个「睡前歌单」吧</div>';
+  const plList = playlists.length ? playlists.map(p => `<div class="thw-xmly-pl"><div class="thw-xmly-pl-mid" data-xm-pl-play="${esc(p.id)}" style="cursor:pointer" title="点击播放歌单首曲"><b>${iconHtml('fa-list-music')} ${esc(p.name)}</b><small>${p.epRefs.length} 首${p.epRefs.length ? ' · 点击播放' : ''}</small></div><button class="thw-iconbtn" data-xm-pl-del="${esc(p.id)}" type="button">${iconHtml('fa-xmark')}</button></div>`).join('') : '<div class="thw-xmly-dim">还没有歌单，建一个「睡前歌单」吧</div>';
   const sleepLine = u.lastSleepWith ? `<div class="thw-xmly-sleepwith">${iconHtml('fa-bed')} 昨晚你听着 <b>${esc(u.lastSleepWith)}</b> 的声音睡着了</div>` : '';
   return `<div class="thw-content thw-xmly-content">
     <div class="thw-topbar"><span class="thw-topbar-title">${iconHtml('fa-rss')} 我听的</span></div>
@@ -553,8 +583,8 @@ function playerBarHtml(): string {
     <div class="thw-xmly-player-cover">${iconHtml('fa-compact-disc')}</div>
     <div class="thw-xmly-player-mid">
       <div class="thw-xmly-player-top"><span class="thw-xmly-player-title">${esc(a.title)} · ${esc(ep.title)}</span><span class="thw-xmly-player-host">${esc(a.host)}</span></div>
-      <div class="thw-xmly-player-bar" data-xm-seek title="点击跳转进度"><span class="thw-xmly-player-fill" style="width:${pct}%"></span></div>
-      <div class="thw-xmly-player-time"><span>${fmtDur(p.positionSec)}</span><span class="thw-xmly-wave${p.playing ? ' on' : ''}">${iconHtml('fa-waveform')}</span><span>${fmtDur(dur)}</span></div>
+      <div class="thw-xmly-player-bar" data-xm-seek title="点击跳转进度"><span class="thw-xmly-player-fill" data-xm-prog-fill style="width:${pct}%"></span></div>
+      <div class="thw-xmly-player-time"><span data-xm-prog-cur>${fmtDur(p.positionSec)}</span><span class="thw-xmly-wave${p.playing ? ' on' : ''}">${iconHtml('fa-waveform')}</span><span>${fmtDur(dur)}</span></div>
     </div>
     <div class="thw-xmly-player-ctrls">
       <button class="thw-xmly-pctrl" data-xm-prev type="button" title="上一首">${iconHtml('fa-backward-step')}</button>
@@ -594,10 +624,12 @@ function epRowHtml(a: XmAlbum, ep: XmEpisode): string {
     ? `<div class="thw-xmly-eptext">${esc(ep.content!).replace(/\n/g, '<br>')}</div>${done ? '<div class="thw-xmly-eptext-end">— 本集完 —</div>' : ''}`
     : `<div class="thw-xmly-dim" style="padding:6px 2px">这一集还没开始播。点「开始播」，AI 会把这一集的声音用文字播出来（超长内容可一直续播下去）。</div>`;
   const ops = !hasContent
-    ? `<button class="thw-btn-primary thw-btn-mini" data-xm-epgen="${esc(a.id)}|${esc(ep.id)}" type="button" ${_busy ? 'disabled' : ''}>${_busy ? iconHtml('fa-spinner') : iconHtml('fa-wand-magic-sparkles')} 开始播</button>`
+    ? `<button class="thw-btn-primary thw-btn-mini" data-xm-epgen="${esc(a.id)}|${esc(ep.id)}" type="button" ${_busy ? 'disabled' : ''}>${_busy ? iconHtml('fa-spinner') : iconHtml('fa-wand-magic-sparkles')} 开始播</button>
+       <button class="thw-btn thw-btn-mini" data-xm-eppl="${esc(a.id)}|${esc(ep.id)}" type="button" title="加入声音歌单">${iconHtml('fa-list-music')} 加歌单</button>`
     : `${done ? '' : `<button class="thw-btn-primary thw-btn-mini" data-xm-epmore="${esc(a.id)}|${esc(ep.id)}" type="button" ${_busy ? 'disabled' : ''}>${_busy ? iconHtml('fa-spinner') : iconHtml('fa-forward-step')} 继续播（续写）</button>`}
        <button class="thw-btn thw-btn-mini" data-xm-epredo="${esc(a.id)}|${esc(ep.id)}" type="button" ${_busy ? 'disabled' : ''}>${iconHtml('fa-rotate')} 重播</button>
-       <button class="thw-btn thw-btn-mini" data-xm-epinject="${esc(a.id)}|${esc(ep.id)}" type="button" title="把这段播讲加入注入暂存夹">${iconHtml('fa-syringe')} 加注入</button>`;
+       <button class="thw-btn thw-btn-mini" data-xm-eppl="${esc(a.id)}|${esc(ep.id)}" type="button" title="加入声音歌单">${iconHtml('fa-list-music')} 加歌单</button>
+       <button class="thw-btn thw-btn-mini" data-xm-epinject="${esc(a.id)}|${esc(ep.id)}" type="button" title="带回主聊">${iconHtml('fa-syringe')} 带回主聊</button>`;
   return row + `<div class="thw-xmly-eppanel"><div class="thw-xmly-eppanel-scroll">${bodyHtml}</div><div class="thw-xmly-eppanel-ops">${ops}</div></div>`;
 }
 function albumDetailHtml(id: string): string {
@@ -634,53 +666,16 @@ function albumDetailHtml(id: string): string {
     </div>
     <div class="thw-xmly-detail-ops">
       <button class="thw-btn-primary thw-btn-mini" data-xm-playfirst="${esc(a.id)}" type="button">${iconHtml('fa-circle-play')} 播放</button>
-      ${isImmersive ? `<button class="thw-btn thw-btn-mini" data-xm-immersive="${esc(a.id)}|${escAttr(immScene)}" type="button" title="生成一段沉浸播放稿并加入注入">${iconHtml('fa-ear-listen')} ${esc(immScene)}</button>` : ''}
+      ${isImmersive ? `<button class="thw-btn thw-btn-mini" data-xm-immersive="${esc(a.id)}|${escAttr(immScene)}" type="button" title="生成沉浸播放稿并带回主聊">${iconHtml('fa-ear-listen')} ${esc(immScene)}</button>` : ''}
       ${(a.cat === 'ASMR助眠' || a.cat === '白噪陪睡' || a.cat === '情感夜话' || a.cat === '冥想正念') ? `<button class="thw-btn thw-btn-mini" data-xm-sleepwith="${esc(a.id)}" type="button" title="哄睡陪听：定时关闭 + 记录听着谁睡着">${iconHtml('fa-bed')} 哄睡陪听</button>` : ''}
       <button class="thw-btn thw-btn-mini" data-xm-cm-mine="${esc(a.id)}" type="button">${iconHtml('fa-pen')} 写评论</button>
-      <button class="thw-btn thw-btn-mini" data-xm-inject-album="${esc(a.id)}" type="button" title="加入注入暂存夹">${iconHtml('fa-syringe')} 加注入</button>
+      <button class="thw-btn thw-btn-mini" data-xm-inject-album="${esc(a.id)}" type="button" title="带回主聊">${iconHtml('fa-syringe')} 带回主聊</button>
     </div>
   </div>`;
 }
 
-// 右列：直播间详情（纯声音）
-function liveMsgHtml(m: XmLiveRoom['msgs'][number]): string {
-  const cls = m.kind === 'host' ? 'host' : m.kind === 'call' ? 'call' : m.kind === 'gift' ? 'gift' : m.kind === 'song' ? 'song' : m.kind === 'enter' ? 'enter' : 'danmu';
-  const ico = m.kind === 'host' ? 'fa-microphone' : m.kind === 'call' ? 'fa-microphone-lines' : m.kind === 'gift' ? 'fa-gift' : m.kind === 'song' ? 'fa-music' : m.kind === 'enter' ? 'fa-door-open' : '';
-  return `<div class="thw-xmly-lm ${cls}">${ico ? iconHtml(ico) + ' ' : ''}<b>${esc(m.author)}</b>${m.kind === 'host' ? '（主播）' : ''}：${esc(m.content)}</div>`;
-}
-function roomDetailHtml(id: string): string {
-  const r = getRoom(id);
-  if (!r) return `<div class="thw-inspector thw-xmly-inspector"><div class="thw-inspector-empty">${iconHtml('fa-tower-broadcast')}<div>电台不存在</div></div></div>`;
-  const msgs = r.msgs.length ? r.msgs.slice(-40).map(liveMsgHtml).join('') : `<div class="thw-xmly-dim" style="padding:8px">电台刚开播，点下方「催更互动」让节目动起来，或连麦/点歌打进去。</div>`;
-  const ended = r.ended;
-  return `<div class="thw-inspector thw-xmly-inspector">
-    <div class="thw-inspector-head">
-      <button class="thw-iconbtn" data-xm-detail-back type="button" title="返回列表">${iconHtml('fa-arrow-left')}</button>
-      <span class="thw-inspector-title">${iconHtml('fa-tower-broadcast')} ${esc(r.topic)}</span>
-      <span class="thw-topbar-spacer"></span>
-      <button class="thw-iconbtn${r.followed ? ' on' : ''}" data-xm-room-follow="${esc(r.id)}" type="button" title="${r.followed ? '取关电台' : '关注电台'}">${iconHtml('fa-heart')}</button>
-      <button class="thw-iconbtn" data-xm-room-del="${esc(r.id)}" type="button" title="移除">${iconHtml('fa-trash')}</button>
-    </div>
-    <div class="thw-xmly-live-stage">
-      <div class="thw-xmly-live-wave${ended ? '' : ' on'}">${iconHtml('fa-waveform')}</div>
-      <div class="thw-xmly-live-host">${esc(r.host)}${r.voiceTone ? ` · ${esc(r.voiceTone)}` : ''}</div>
-      <div class="thw-xmly-live-meta">${esc(r.cat)} · ${ended ? '已下播' : `${iconHtml('fa-ear-listen')} ${fmtPlays(r.listeners)}人在听`}${r.nowSong ? ` · ♪ ${esc(r.nowSong)}` : ''}</div>
-      ${r.notice ? `<div class="thw-xmly-live-notice">${esc(r.notice)}</div>` : ''}
-    </div>
-    <div class="thw-xmly-lms">${msgs}</div>
-    <div class="thw-xmly-detail-ops">
-      ${ended ? '<span class="thw-xmly-dim">这场已下播</span>' : `
-      <button class="thw-btn thw-btn-mini" data-xm-live-more="${esc(r.id)}" type="button" ${_busy ? 'disabled' : ''}>${iconHtml('fa-comments')} 催更互动</button>
-      <button class="thw-btn thw-btn-mini" data-xm-live-call="${esc(r.id)}" type="button">${iconHtml('fa-microphone-lines')} 连麦</button>
-      <button class="thw-btn thw-btn-mini" data-xm-live-song="${esc(r.id)}" type="button">${iconHtml('fa-music')} 点歌</button>
-      <button class="thw-btn thw-btn-mini" data-xm-live-danmu="${esc(r.id)}" type="button">${iconHtml('fa-comment')} 发弹幕</button>
-      <button class="thw-btn thw-btn-mini" data-xm-inject-room="${esc(r.id)}" type="button" title="加入注入">${iconHtml('fa-syringe')} 加注入</button>
-      <button class="thw-btn thw-btn-mini" data-xm-live-end="${esc(r.id)}" type="button">${iconHtml('fa-circle-stop')} 下播</button>`}
-    </div>
-  </div>`;
-}
 // PLACEHOLDER_XM_RANK_VIEW
-// 右列默认态：声音榜（万花镜打榜语义）+ 继续收听。未选专辑/电台时显示。
+// 右列默认态：声音榜（万花镜打榜语义）+ 继续收听。未选专辑时显示。
 function rankInspectorHtml(): string {
   const player = getPlayer();
   const nowA = player.albumId ? getAlbum(player.albumId) : undefined;
@@ -722,9 +717,11 @@ function switchRow(label: string, hint: string, cls: string, on: boolean, disabl
   return `<label class="thw-switchrow"><span class="thw-switchrow-main"><b>${label}</b>${hint ? `<small>${hint}</small>` : ''}</span>
     <span class="thw-switch"><input type="checkbox" class="${cls}" ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''}><span class="thw-switch-track"></span></span></label>`;
 }
-function sliderRow(label: string, hint: string, cls: string, val: number, max = 200): string {
-  return `<div class="thw-field"><div class="thw-flabel">${label} <b class="thw-xmly-slider-val">${val}</b></div>
-    <input type="range" min="0" max="${max}" step="5" class="thw-xmly-slider ${cls}" value="${val}">
+function sliderRow(label: string, hint: string, cls: string, val: number, max = 100, step = 5): string {
+  const isEco = max === 100;
+  const v = isEco ? normEco(val) : val;
+  return `<div class="thw-field"><div class="thw-flabel">${label} <b class="thw-xmly-slider-val">${isEco ? ecoValueText(v) : v}</b></div>
+    <input type="range" min="0" max="${max}" step="${step}" class="thw-xmly-slider ${cls}" value="${v}">
     ${hint ? `<div class="thw-set-hint">${hint}</div>` : ''}</div>`;
 }
 function settingsHtml(): string {
@@ -751,6 +748,7 @@ function settingsDetailHtml(): string {
   if (_setCat === 'inject') {
     return `<div class="thw-sec"><div class="thw-sec-head"><span class="thw-sec-title">${iconHtml('fa-syringe')} 注入正文</span></div>
       <div class="thw-set-hint">喜马独立于正文，但可把「我正在听的」「我追更的节目」「当前热门声音」切片自由注入世界书或输入框，实现联动。默认全关，按需勾选去向。</div>
+      ${switchRow('启用同步', '总开关：关闭后任何「同步到世界书」都不会发生', 'thw-xmly-cfg-sync', s.syncEnabled)}
       ${injectPlanPanelHtml('xmly')}</div>`;
   }
   if (_setCat === 'api') {
@@ -759,20 +757,21 @@ function settingsDetailHtml(): string {
   }
   if (_setCat === 'eco') {
     return `<div class="thw-sec"><div class="thw-sec-head"><span class="thw-sec-title">听书电台生态浓度</span></div>
-      <div class="thw-set-hint">调节平台的「气氛」，生成时通用化读取（不写死提示词）。0-100 常规，100-200 逐档加码。</div>
+      <div class="thw-set-hint">调节听书与电台的「气氛」，0-100 线性刻度，与全站生态滑条一致。</div>
       ${sliderRow('平台活跃度', '越高越多上新/开台/连麦点歌', 'thw-xmly-eco-activity', s.ecoActivity)}
       ${sliderRow('内容质量真实度', '越高弃坑/挑刺/理性差评越真实（低=清一色好评水军感）', 'thw-xmly-eco-quality', s.ecoQuality)}
       ${sliderRow('顶流炒作度', '越高顶流扎堆/数据注水/打投氛围越夸张', 'thw-xmly-eco-hype', s.ecoHype)}
-      ${sliderRow('塌房黑红度（声控瓜烈度 ⚠）', '基调阀：低=温和吐槽零恶意；越高塌房/人设崩/开撕越激烈（仍锁虚构娱乐、幸福的烦恼级）', 'thw-xmly-eco-toxic', s.ecoToxic)}
-      ${sliderRow('色情度（露骨程度）', '作用于全 app 所有分类与内容（节目/声音标签/单集/弹幕/口播）——越高越直白露骨（全女百合GL，纯听感不写画面）', 'thw-xmly-eco-erotic', s.ecoErotic)}
-      ${sliderRow('肉欲度（声线诱惑表现）', '作用于全 app——越高气息/喘息/贴耳媚态越浓（只借声音侧写，不写视觉）', 'thw-xmly-eco-carnal', s.ecoCarnal)}
+      ${sliderRow('塌房黑红度（声控瓜烈度 ⚠）', '基调阀：低=温和吐槽零恶意；越高塌房/人设崩/开撕越激烈', 'thw-xmly-eco-toxic', s.ecoToxic)}
+      ${_embedHost
+        ? `<div class="thw-set-hint">色情度 / 肉欲度已与糖心直播统一联动，请在「糖心设置 → 生态浓度」调节。</div>`
+        : `${sliderRow('色情度（露骨程度）', '作用于全 app 所有分类与内容（节目/声音标签/单集/弹幕/口播）——越高越直白露骨（遵循全局性别生态，纯听感不写画面）', 'thw-xmly-eco-erotic', s.ecoErotic)}
+      ${sliderRow('肉欲度（声线诱惑表现）', '作用于全 app——越高气息/喘息/贴耳媚态越浓（只借声音侧写，不写视觉）', 'thw-xmly-eco-carnal', s.ecoCarnal)}`}
     </div>`;
   }
   if (_setCat === 'play') {
     return `<div class="thw-sec"><div class="thw-sec-head"><span class="thw-sec-title">播放与陪伴</span></div>
       <div class="thw-field"><div class="thw-flabel">哄睡默认定时（分钟）</div><input type="number" min="0" max="180" step="5" class="thw-input thw-xmly-cfg-sleep" value="${s.sleepDefaultMin}"></div>
-      ${sliderRow('主播/连麦主动撩你频率', '越高电台主播越主动撩你、连麦越暧昧（尺度仍受生态色情/肉欲阀约束）', 'thw-xmly-cfg-flirt', s.hostFlirt, 5)}
-      ${switchRow('关注主播开台推送', '关注的电台主播开播时，走微信给你推一条提醒', 'thw-xmly-cfg-pushlive', s.pushOnLive)}
+      ${sliderRow('声优/陪伴主动撩你频率', '越高声优语态越贴耳暧昧（尺度仍受生态色情/肉欲阀约束）', 'thw-xmly-cfg-flirt', s.hostFlirt, 5, 1)}
     </div>`;
   }
   if (_setCat === 'auto') {
@@ -841,32 +840,123 @@ function promptEditViewHtml(id: string): string {
 }
 // PLACEHOLDER_XM_RENDER
 // ==================== 渲染 ====================
-function render(): void {
-  const root = rootEl(); if (!root) return;
+let _albumBackTab: Tab = 'recommend';
+function tabHtml(tab: Tab): string {
+  return tab === 'recommend' ? recommendTabHtml() : tab === 'cats' ? catsTabHtml() : tab === 'rank' ? rankTabHtml() : mineTabHtml();
+}
+// 跨专辑声音歌单连播：在当前激活歌单中找上一首/下一首
+function findPlaylistStep(dir: 1 | -1): { albumId: string; epId: string } | null {
+  if (!_activePlaylistId) return null;
+  const pl = getPlaylists().find(x => x.id === _activePlaylistId);
+  if (!pl || !pl.epRefs.length) { _activePlaylistId = null; return null; }
+  const p = getPlayer();
+  const idx = pl.epRefs.findIndex(r => r.albumId === p.albumId && r.epId === p.epId);
+  if (idx < 0) return null;
+  const nextRef = pl.epRefs[idx + dir];
+  if (nextRef && getEpisode(nextRef.albumId, nextRef.epId)) return nextRef;
+  if (p.loop === 'list' && pl.epRefs.length > 1) {
+    const wrap = dir > 0 ? pl.epRefs[0] : pl.epRefs[pl.epRefs.length - 1];
+    if (wrap && getEpisode(wrap.albumId, wrap.epId)) return wrap;
+  }
+  return null;
+}
+
+// 供糖心左栏「听书·哄睡」原生嵌入：零双侧边栏，原生顶部子 Tab + 主区 + 底部常驻播放器
+export function xmlyEmbeddedHtml(): string {
+  const cur: Tab = _view.name === 'tab' ? _view.tab : _albumBackTab;
+  const subTabs = TABS.map(t =>
+    `<button class="thw-btn thw-btn-mini${(_view.name === 'tab' && _view.tab === t.id) ? ' thw-btn-primary' : ''}" data-xm-tab="${t.id}" type="button">${iconHtml(t.icon)} ${esc(t.label)}</button>`
+  ).join('');
+  const setBtn = `<button class="thw-btn thw-btn-mini${_view.name === 'settings' ? ' thw-btn-primary' : ''}" data-xm-settings type="button" title="听书偏好与提示词">${iconHtml('fa-sliders')} 听书设置</button>`;
+  let body: string;
+  if (_promptEditId) {
+    body = promptEditViewHtml(_promptEditId);
+  } else if (_view.name === 'settings') {
+    body = settingsHtml();
+  } else if (_view.name === 'album') {
+    const a = getAlbum(_view.id);
+    body = a ? albumDetailHtml(_view.id) : tabHtml(cur);
+  } else {
+    body = tabHtml(cur);
+  }
   const s = getXmSettings();
-  let content = ''; let inspector = '';
+  const hasDetail = (_view.name === 'album' && getAlbum(_view.id)) ? ' thw-xmly-hasinspector' : '';
+  const detailOpen = (_view.name === 'album' && getAlbum(_view.id)) ? ' thw-xmly-detailopen' : '';
+  const showPlayer = !_promptEditId && _view.name !== 'settings';
+  const themeKey = s.theme && s.theme !== 'night' ? s.theme : 'purple';
+  const themeCls = `thw-xmly-theme-${themeKey} thw-xmly-font-${s.font || 'system'}`;
+  return `<div class="thw-app thw-xmly-app2 thw-xmly-embed ${themeCls}${hasDetail}${detailOpen}${showPlayer ? ' thw-xmly-hasplayer' : ''}" style="display:flex;flex-direction:column;height:100%;min-height:0;flex:1;overflow:hidden">
+    <div class="thw-xmly-embed-nav" style="display:flex;align-items:center;gap:6px;padding:8px 14px;border-bottom:1px solid var(--pw-border,#ead8e0);background:rgba(255,255,255,.72);flex-wrap:wrap">
+      <span style="font-weight:700;font-size:13px;color:var(--pw-accent-strong,#b4426d);margin-right:4px">${iconHtml('fa-headphones')} 听书 · 哄睡</span>
+      ${subTabs}
+      <span style="flex:1"></span>
+      ${setBtn}
+    </div>
+    <div class="thw-xmly-embed-body" style="display:flex;flex:1;min-height:0;overflow:hidden">${body}</div>
+    ${showPlayer ? playerBarHtml() : ''}
+  </div>`;
+}
+
+export function bindXmlyEmbeddedHost(hostEl: HTMLElement, rerender: () => void): void {
+  _embedHost = hostEl;
+  _embedRerender = rerender;
+  if (!(hostEl as any)._xmEmbedBound) {
+    (hostEl as any)._xmEmbedBound = true;
+    hostEl.addEventListener('click', (e) => { void onClick(e); });
+    hostEl.addEventListener('change', (e) => onChange(e));
+    hostEl.addEventListener('input', (e) => onInput(e));
+    hostEl.addEventListener('compositionend', (e) => onInput(e));
+    hostEl.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key !== 'Enter') return;
+      const t = e.target as HTMLElement;
+      if (t.classList?.contains('thw-xmly-search-in')) { e.preventDefault(); render(); }
+      else if (t.classList?.contains('thw-xmly-cmt-in')) {
+        e.preventDefault();
+        (hostEl.querySelector('[data-xm-cmt-send]') as HTMLElement | null)?.click();
+      }
+    });
+  }
+  // 绑定命令式子组件
+  if (_view.name === 'settings' && !_promptEditId) {
+    if (_setCat === 'context' && isWorldbookAvailable()) {
+      const host = hostEl.querySelector('[data-xm-wbpick-host]') as HTMLElement | null;
+      if (host) bindWbPicker(host, () => getXmSettings().worldbookEntryKeys || [], (keys) => updateXmSettings({ worldbookEntryKeys: keys }));
+    }
+    if (_setCat === 'cats') { hostEl.querySelectorAll('[data-xm-catwb-host]').forEach(h => bindCatWbHost(h as HTMLElement)); }
+  }
+  if (_promptEditId) {
+    const scope = hostEl.querySelector('.thw-content') as HTMLElement | null;
+    if (scope) bindPromptWbHost(scope);
+  }
+  if (getPlayer().playing) startTick();
+}
+
+function render(): void {
+  if (typeof _embedRerender === 'function' && typeof _embedHost !== 'undefined' && _embedHost?.isConnected && !qs<HTMLElement>('#' + RID)) {
+    _embedRerender();
+    return;
+  }
+  const root = rootEl(); if (!root) return;
+  syncWorldAppView('xmly', { view: _view, prompt: _promptEditId });
+  const s = getXmSettings();
+  let content: string; let inspector = '';
   if (_promptEditId) { content = promptEditViewHtml(_promptEditId); }
   else if (_view.name === 'settings') { content = settingsHtml(); }
   else if (_view.name === 'album') {
     const a = getAlbum(_view.id);
-    content = recommendTabHtml();
+    content = tabHtml(_albumBackTab);
     inspector = a ? albumDetailHtml(_view.id) : rankInspectorHtml();
-  }
-  else if (_view.name === 'room') {
-    content = liveTabHtml();
-    inspector = getRoom(_view.id) ? roomDetailHtml(_view.id) : rankInspectorHtml();
   }
   else {
     const tab = _view.tab;
-    content = tab === 'recommend' ? recommendTabHtml() : tab === 'cats' ? catsTabHtml() : tab === 'live' ? liveTabHtml() : mineTabHtml();
-    // 推荐/分类/我听的：右栏默认展示声音榜；直播 tab 无详情时也给榜
-    if (tab !== 'mine') inspector = rankInspectorHtml();
+    content = tabHtml(tab);
+    if (tab !== 'mine' && tab !== 'rank') inspector = rankInspectorHtml();
   }
-  const hasDetail = (_view.name === 'album' || _view.name === 'room' || (_view.name === 'tab' && _view.tab !== 'mine')) ? ' thw-xmly-hasinspector' : '';
-  // 真正打开专辑/电台详情时隐藏浏览列、详情独占（榜单默认态保持三栏）
-  const detailOpen = ((_view.name === 'album' && getAlbum(_view.id)) || (_view.name === 'room' && getRoom(_view.id))) ? ' thw-xmly-detailopen' : '';
+  const hasDetail = (_view.name === 'album' || (_view.name === 'tab' && _view.tab !== 'mine' && _view.tab !== 'rank')) ? ' thw-xmly-hasinspector' : '';
+  const detailOpen = (_view.name === 'album' && getAlbum(_view.id)) ? ' thw-xmly-detailopen' : '';
   const showPlayer = !_promptEditId && _view.name !== 'settings';
-  const themeCls = `thw-xmly-theme-${s.theme || 'purple'} thw-xmly-font-${s.font || 'system'}`;
+  const themeKey = s.theme && s.theme !== 'night' ? s.theme : 'purple';
+  const themeCls = `thw-xmly-theme-${themeKey} thw-xmly-font-${s.font || 'system'}`;
   root.innerHTML = `<div class="thw-app thw-xmly-app2 ${themeCls}${hasDetail}${detailOpen}${showPlayer ? ' thw-xmly-hasplayer' : ''}">
     <div class="thw-body">${sidebarHtml()}${content}${inspector}</div>
     ${showPlayer ? playerBarHtml() : ''}
@@ -880,52 +970,137 @@ function render(): void {
     if (_setCat === 'cats') { root.querySelectorAll('[data-xm-catwb-host]').forEach(h => bindCatWbHost(h as HTMLElement)); }
   }
   if (_promptEditId) { const scope = root.querySelector('.thw-content') as HTMLElement | null; if (scope) bindPromptWbHost(scope); }
-  // 直播间/弹幕流自动滚到底
-  const lms = root.querySelector('.thw-xmly-lms') as HTMLElement | null; if (lms) lms.scrollTop = lms.scrollHeight;
 }
 
-function goTab(tab: Tab): void { _view = { name: 'tab', tab }; _promptEditId = null; render(); }
+function goTab(tab: Tab): void {
+  if (_promptEditId && !confirmPromptDraftDiscard(rootEl(), _promptEditId, '.thw-xmly-pe-text')) return;
+  _view = { name: 'tab', tab }; _promptEditId = null; render();
+}
 
 // 播放进度模拟：播放中每秒推进 positionSec（纯前端体验，不出声）
 let _tick: ReturnType<typeof setInterval> | null = null;
+let _sleepLeftSec = 0;
+let _sleepLastMin = 0;
+let _tickPosSec = 0;
+let _tickKey = '';
+let _tickSaveCounter = 0;
 function startTick(): void {
   if (_tick) return;
   _tick = setInterval(() => {
-    const root = rootEl(); if (!root) { stopTick(); return; }
+    const root = rootEl();
+    const overlay = root?.closest<HTMLElement>('.th-modal-overlay-2');
+    if (!root || !root.isConnected || (overlay && overlay.style.display === 'none')) { stopTick(); return; }
     const p = getPlayer();
     if (!p.playing || !p.albumId || !p.epId) return;
     const ep = getEpisode(p.albumId, p.epId); if (!ep) return;
-    // 定时关闭：按秒倒数，到点停播清零。
-    if (p.sleepTimerMin && p.sleepTimerMin > 0) {
-      const leftSec = Math.max(0, p.sleepTimerMin * 60 - p.rate);
-      if (leftSec <= 0) { setPlayer({ playing: false, sleepTimerMin: 0 }); thToast('定时已到，已停止播放', 'info'); const bar0 = root.querySelector('.thw-xmly-player'); if (bar0) bar0.outerHTML = playerBarHtml(); return; }
-      // 用整分钟粒度回写，避免每秒写盘：仅在跨过整分钟边界时更新显示值。
-      const newMin = Math.ceil(leftSec / 60);
-      if (newMin !== p.sleepTimerMin) setPlayer({ sleepTimerMin: newMin });
+    const key = `${p.albumId}|${p.epId}`;
+    if (_tickKey !== key || Math.abs(_tickPosSec - p.positionSec) > Math.max(p.rate * 6, 10)) {
+      _tickKey = key;
+      _tickPosSec = p.positionSec;
+      _tickSaveCounter = 0;
     }
-    const next = p.positionSec + p.rate;
+    // 定时关闭：用内部秒级剩余量倒数，避免 Math.ceil((min*60 - rate)/60) 恒等于 min 死循环
+    if (p.sleepTimerMin && p.sleepTimerMin > 0) {
+      if (_sleepLastMin !== p.sleepTimerMin || _sleepLeftSec <= 0) {
+        _sleepLeftSec = p.sleepTimerMin * 60;
+        _sleepLastMin = p.sleepTimerMin;
+      }
+      _sleepLeftSec = Math.max(0, _sleepLeftSec - p.rate);
+      if (_sleepLeftSec <= 0) {
+        _sleepLastMin = 0;
+        setPlayer({ playing: false, positionSec: _tickPosSec, sleepTimerMin: 0 });
+        thToast('定时已到，已停止播放', 'info');
+        const bar0 = root.querySelector('.thw-xmly-player'); if (bar0) bar0.outerHTML = playerBarHtml();
+        return;
+      }
+      const newMin = Math.ceil(_sleepLeftSec / 60);
+      if (newMin !== p.sleepTimerMin) {
+        _sleepLastMin = newMin;
+        setPlayer({ sleepTimerMin: newMin, positionSec: _tickPosSec });
+      }
+    } else {
+      _sleepLeftSec = 0;
+      _sleepLastMin = 0;
+    }
+    const next = _tickPosSec + p.rate;
+    _tickPosSec = next;
     if (next >= ep.durationSec) {
       // 循环模式：单集循环重头播；列表循环跳下一集；不循环则停。
-      if (p.loop === 'one') { setPlayer({ positionSec: 0, playing: true }); }
+      _tickSaveCounter = 0;
+      if (p.loop === 'one') { _tickPosSec = 0; setPlayer({ positionSec: 0, playing: true }); }
       else if (p.loop === 'list') {
-        const nextEp = nextEpisodeOf(p.albumId, p.epId);
-        if (nextEp) setPlayer({ albumId: p.albumId, epId: nextEp.id, positionSec: 0, playing: true });
-        else setPlayer({ positionSec: ep.durationSec, playing: false });
-      } else { setPlayer({ positionSec: ep.durationSec, playing: false }); }
+        const plNext = findPlaylistStep(1);
+        if (plNext) {
+          _tickPosSec = 0; _tickKey = `${plNext.albumId}|${plNext.epId}`;
+          playEpisode(plNext.albumId, plNext.epId);
+        } else {
+          const nextEp = nextEpisodeOf(p.albumId, p.epId);
+          if (nextEp) { _tickPosSec = 0; _tickKey = `${p.albumId}|${nextEp.id}`; setPlayer({ albumId: p.albumId, epId: nextEp.id, positionSec: 0, playing: true }); }
+          else { _tickPosSec = ep.durationSec; setPlayer({ positionSec: ep.durationSec, playing: false }); }
+        }
+      } else { _tickPosSec = ep.durationSec; setPlayer({ positionSec: ep.durationSec, playing: false }); }
+      const bar = root.querySelector('.thw-xmly-player'); if (bar) bar.outerHTML = playerBarHtml();
+      return;
     }
-    else setPlayer({ positionSec: next });
-    // 只刷播放条，避免整树重渲染打断交互
-    const bar = root.querySelector('.thw-xmly-player'); if (bar) bar.outerHTML = playerBarHtml();
+    // 每 5 秒落盘一次位置，避免每秒整库 JSON 序列化与 MutationObserver 重扫
+    if (++_tickSaveCounter >= 5) {
+      _tickSaveCounter = 0;
+      setPlayer({ positionSec: next });
+    }
+    const fill = root.querySelector<HTMLElement>('[data-xm-prog-fill]');
+    const curEl = root.querySelector<HTMLElement>('[data-xm-prog-cur]');
+    if (fill && curEl) {
+      const dur = ep.durationSec || 1;
+      fill.style.width = `${Math.min(100, Math.round((next / dur) * 100))}%`;
+      curEl.textContent = fmtDur(next);
+    } else {
+      const bar = root.querySelector('.thw-xmly-player'); if (bar) bar.outerHTML = playerBarHtml();
+    }
   }, 1000);
 }
-function stopTick(): void { if (_tick) { clearInterval(_tick); _tick = null; } }
+function stopTick(): void {
+  if (_tick) { clearInterval(_tick); _tick = null; }
+  if (_tickKey) {
+    try {
+      const p = getPlayer();
+      if (`${p.albumId}|${p.epId}` === _tickKey && _tickPosSec > 0 && p.positionSec !== _tickPosSec) {
+        setPlayer({ positionSec: _tickPosSec });
+      }
+    } catch { /* ignore */ }
+    _tickSaveCounter = 0;
+  }
+}
+try {
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', stopTick);
+} catch { /* ignore */ }
 // PLACEHOLDER_XM_EVENTS
 // ==================== 事件 ====================
+function onInput(e: Event): void {
+  const t = e.target as HTMLElement;
+  if (t.classList?.contains('thw-xmly-search')) {
+    if ((e as InputEvent).isComposing) return;
+    const inp = t as HTMLInputElement;
+    const pos = inp.selectionStart ?? inp.value.length;
+    _searchQ = inp.value;
+    render();
+    const nextInp = rootEl()?.querySelector<HTMLInputElement>('.thw-xmly-search');
+    if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch { /* ignore */ } }
+    return;
+  }
+  if (t.classList?.contains('thw-xmly-slider')) {
+    const isFlirt = t.classList.contains('thw-xmly-cfg-flirt');
+    const lbl = t.parentElement?.querySelector('.thw-xmly-slider-val');
+    if (lbl) lbl.textContent = isFlirt ? (t as HTMLInputElement).value : ecoValueText(normEco((t as HTMLInputElement).value));
+  }
+}
+
 function bindRoot(): void {
   const root = rootEl(); if (!root || (root as any)._xmBound) return;
   (root as any)._xmBound = true;
   root.addEventListener('click', (e) => { void onClick(e); });
   root.addEventListener('change', (e) => onChange(e));
+  root.addEventListener('input', (e) => onInput(e));
+  root.addEventListener('compositionend', (e) => onInput(e));
 }
 
 async function onClick(e: Event): Promise<void> {
@@ -933,8 +1108,9 @@ async function onClick(e: Event): Promise<void> {
   // 导航
   const tabBtn = t.closest('[data-xm-tab]') as HTMLElement | null;
   if (tabBtn) { goTab(tabBtn.getAttribute('data-xm-tab') as Tab); return; }
-  if (t.closest('[data-xm-detail-back]')) { goTab(_view.name === 'room' ? 'live' : 'recommend'); return; }
-  if (t.closest('[data-xm-settings]')) { _view = { name: 'settings' }; _setCat = 'context'; _promptEditId = null; render(); return; }
+  if (t.closest('[data-xm-detail-back]')) { goTab(_albumBackTab); return; }
+  if (t.closest('[data-xm-settings]')) { if (_promptEditId && !confirmPromptDraftDiscard(rootEl(), _promptEditId, '.thw-xmly-pe-text')) return; _view = { name: 'settings' }; _setCat = 'context'; _promptEditId = null; render(); return; }
+  if (t.closest('[data-xm-search-clear]')) { _searchQ = ''; render(); return; }
   const catChip = t.closest('[data-xm-cat]') as HTMLElement | null;
   if (catChip && catChip.hasAttribute('data-xm-cat')) {
     _cat = catChip.getAttribute('data-xm-cat') || '';
@@ -944,8 +1120,6 @@ async function onClick(e: Event): Promise<void> {
   // 刷新
   if (t.closest('[data-xm-refresh-ow]')) { void aiPopulate(_cat, 'overwrite'); return; }
   if (t.closest('[data-xm-refresh]')) { void aiPopulate(_cat, 'incremental'); return; }
-  if (t.closest('[data-xm-live-refresh-ow]')) { void aiLiveRooms('overwrite'); return; }
-  if (t.closest('[data-xm-live-refresh]')) { void aiLiveRooms('incremental'); return; }
   // 声音榜
   const rk = t.closest('[data-xm-rank]') as HTMLElement | null;
   if (rk) { void aiRank(rk.getAttribute('data-xm-rank') || ''); return; }
@@ -954,8 +1128,6 @@ async function onClick(e: Event): Promise<void> {
   if (await onPlayerClick(t, e)) return;
   // 专辑
   if (await onAlbumClick(t)) return;
-  // 直播间
-  if (await onRoomClick(t)) return;
   // 我的
   if (await onMineClick(t)) return;
   // 设置
@@ -964,10 +1136,18 @@ async function onClick(e: Event): Promise<void> {
 
 // ---- 播放条 ----
 async function onPlayerClick(t: HTMLElement, ev: Event): Promise<boolean> {
-  if (t.closest('[data-xm-toggle]')) { togglePlay(); if (getPlayer().playing) startTick(); render(); return true; }
+  if (t.closest('[data-xm-toggle]')) { togglePlay(); if (getPlayer().playing) startTick(); else stopTick(); render(); return true; }
   if (t.closest('[data-xm-prev]') || t.closest('[data-xm-next]')) {
-    const dir = t.closest('[data-xm-next]') ? 1 : -1;
+    const dir: 1 | -1 = t.closest('[data-xm-next]') ? 1 : -1;
     const p = getPlayer(); if (!p.albumId || !p.epId) { thToast('先挑一集播放', 'info'); return true; }
+    const plStep = findPlaylistStep(dir);
+    if (plStep) {
+      _openEp = plStep.epId;
+      playEpisode(plStep.albumId, plStep.epId);
+      startTick();
+      render();
+      return true;
+    }
     const a = getAlbum(p.albumId); if (!a) return true;
     const idx = a.episodes.findIndex(x => x.id === p.epId);
     const nxt = a.episodes[idx + dir];
@@ -996,7 +1176,11 @@ async function onPlayerClick(t: HTMLElement, ev: Event): Promise<boolean> {
     const rect = seek.getBoundingClientRect();
     const clientX = (ev as MouseEvent).clientX || rect.left;
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    setPlayer({ positionSec: Math.round(ep.durationSec * ratio) }); render(); return true;
+    const targetSec = Math.round(ep.durationSec * ratio);
+    _tickPosSec = targetSec;
+    _tickKey = `${p.albumId}|${p.epId}`;
+    _tickSaveCounter = 0;
+    setPlayer({ positionSec: targetSec }); render(); return true;
   }
   return false;
 }
@@ -1020,8 +1204,34 @@ async function onAlbumClick(t: HTMLElement): Promise<boolean> {
   if (epInj) {
     const [aid, eid] = (epInj.getAttribute('data-xm-epinject') || '').split('|');
     const a = getAlbum(aid || ''); const ep = a?.episodes.find(e => e.id === eid);
-    if (a && ep && ep.content) { addToStash('xmly', `播讲·${a.host}《${a.title}》第${ep.no}集`, `〔${a.cat}·${a.host}播讲《${a.title}》第${ep.no}集「${ep.title}」〕\n${ep.content}`); thToast('这段播讲已加入注入暂存夹', 'success'); }
+    if (a && ep && ep.content) { addToStash('xmly', `播讲·${a.host}《${a.title}》第${ep.no}集`, `〔${a.cat}·${a.host}播讲《${a.title}》第${ep.no}集「${ep.title}」〕\n${ep.content}`); thToast(backfeedToastText(ep.title), 'success'); }
     else thToast('这一集还没有播讲正文', 'warn');
+    return true;
+  }
+  const epPl = t.closest('[data-xm-eppl]') as HTMLElement | null;
+  if (epPl) {
+    const [aid, eid] = (epPl.getAttribute('data-xm-eppl') || '').split('|');
+    if (aid && eid) {
+      let pls = getPlaylists();
+      if (!pls.length) pls = [addPlaylist('睡前歌单')];
+      if (pls.length === 1) {
+        addToPlaylist(pls[0].id, aid, eid);
+        thToast(`已加入歌单「${pls[0].name}」`, 'success');
+      } else {
+        const idxStr = await thPrompt({
+          title: '加入声音歌单',
+          message: pls.map((p, i) => `${i + 1}. ${p.name}（${p.epRefs.length}首）`).join('\n') + '\n请输入序号：',
+          value: '1',
+        });
+        const idx = Number(idxStr) - 1;
+        const picked = pls[idx] || pls[0];
+        if (idxStr != null && picked) {
+          addToPlaylist(picked.id, aid, eid);
+          thToast(`已加入歌单「${picked.name}」`, 'success');
+        }
+      }
+      render();
+    }
     return true;
   }
   // 播放某单集
@@ -1049,6 +1259,7 @@ async function onAlbumClick(t: HTMLElement): Promise<boolean> {
   const open = t.closest('[data-xm-album]') as HTMLElement | null;
   if (open && !t.closest('button[data-xm-collect],button[data-xm-sub]')) {
     const id = open.getAttribute('data-xm-album') || ''; if (!id) return true;
+    if (_view.name === 'tab') _albumBackTab = _view.tab;
     _view = { name: 'album', id }; _promptEditId = null; render(); return true;
   }
   const col = t.closest('[data-xm-collect]') as HTMLElement | null;
@@ -1087,53 +1298,25 @@ async function onAlbumClick(t: HTMLElement): Promise<boolean> {
     render(); return true;
   }
   const inj = t.closest('[data-xm-inject-album]') as HTMLElement | null;
-  if (inj) { const a = getAlbum(inj.getAttribute('data-xm-inject-album') || ''); if (a) { addToStash('xmly', `节目·${a.title}`, xmAlbumInjectLine(a).replace(/^·\s*/, '')); thToast('已加入注入暂存夹', 'success'); } return true; }
+  if (inj) { const a = getAlbum(inj.getAttribute('data-xm-inject-album') || ''); if (a) { addToStash('xmly', `节目·${a.title}`, xmAlbumInjectLine(a).replace(/^·\s*/, '')); thToast(backfeedToastText(a.title), 'success'); } return true; }
   return false;
 }
 // PLACEHOLDER_XM_CLICK3
-// ---- 直播间 ----
-async function onRoomClick(t: HTMLElement): Promise<boolean> {
-  const open = t.closest('[data-xm-room]') as HTMLElement | null;
-  if (open && !t.closest('button[data-xm-room-follow],button[data-xm-room-del]')) {
-    const id = open.getAttribute('data-xm-room') || ''; if (!id) return true;
-    _view = { name: 'room', id }; _promptEditId = null; render(); return true;
-  }
-  const fol = t.closest('[data-xm-room-follow]') as HTMLElement | null;
-  if (fol) { const on = toggleRoomFollow(fol.getAttribute('data-xm-room-follow') || ''); thToast(on ? '已关注电台，开播会推送' : '已取关', 'info'); render(); return true; }
-  const rdel = t.closest('[data-xm-room-del]') as HTMLElement | null;
-  if (rdel) { deleteRoom(rdel.getAttribute('data-xm-room-del') || ''); _view = { name: 'tab', tab: 'live' }; render(); return true; }
-  const more = t.closest('[data-xm-live-more]') as HTMLElement | null;
-  if (more) { void aiLiveInteract(more.getAttribute('data-xm-live-more') || ''); return true; }
-  const call = t.closest('[data-xm-live-call]') as HTMLElement | null;
-  if (call) {
-    const id = call.getAttribute('data-xm-live-call') || '';
-    const txt = await thPrompt({ title: '连麦打进热线', message: '你想对主播说（连麦口播，纯声音）：', value: '', multiline: true });
-    if (txt != null && String(txt).trim()) { addRoomMsg(id, { kind: 'call', author: '我', content: String(txt).trim() }); render(); void aiLiveInteract(id, '（听众"我"连麦说）' + String(txt).trim()); }
-    return true;
-  }
-  const song = t.closest('[data-xm-live-song]') as HTMLElement | null;
-  if (song) {
-    const id = song.getAttribute('data-xm-live-song') || '';
-    const txt = await thPrompt({ title: '点歌台', message: '点一首歌 + 一句留言：', value: '' });
-    if (txt != null && String(txt).trim()) { updateRoom(id, { nowSong: String(txt).trim() }); addRoomMsg(id, { kind: 'song', author: '我', content: `点歌：${String(txt).trim()}` }); render(); void aiLiveInteract(id, '（听众"我"点歌）' + String(txt).trim()); }
-    return true;
-  }
-  const danmu = t.closest('[data-xm-live-danmu]') as HTMLElement | null;
-  if (danmu) {
-    const id = danmu.getAttribute('data-xm-live-danmu') || '';
-    const txt = await thPrompt({ title: '发弹幕', message: '发条弹幕：', value: '' });
-    if (txt != null && String(txt).trim()) { addRoomMsg(id, { kind: 'danmu', author: '我', content: String(txt).trim() }); render(); }
-    return true;
-  }
-  const rinj = t.closest('[data-xm-inject-room]') as HTMLElement | null;
-  if (rinj) { const r = getRoom(rinj.getAttribute('data-xm-inject-room') || ''); if (r) { addToStash('xmly', `电台·${r.host}《${r.topic}》`, `${r.host} 正在开${r.cat}电台《${r.topic}》，${r.listeners}人在听${r.nowSong ? '，正放《' + r.nowSong + '》' : ''}${r.notice ? '。' + r.notice : ''}`); thToast('已加入注入暂存夹', 'success'); } return true; }
-  const rend = t.closest('[data-xm-live-end]') as HTMLElement | null;
-  if (rend) { const ok = await thConfirm({ title: '下播', message: '让这场电台下播？', confirmText: '下播' }); if (ok) { endRoom(rend.getAttribute('data-xm-live-end') || ''); render(); } return true; }
-  return false;
-}
-
 // ---- 我听的 ----
 async function onMineClick(t: HTMLElement): Promise<boolean> {
+  const histPlay = t.closest('[data-xm-play-hist]') as HTMLElement | null;
+  if (histPlay) {
+    const [aid, eid] = (histPlay.getAttribute('data-xm-play-hist') || '').split('|');
+    const a = aid ? getAlbum(aid) : undefined;
+    if (!a) { thToast('该专辑已移除，无法回听', 'warn'); return true; }
+    const ep = (eid && a.episodes.find(e => e.id === eid)) || a.episodes[0];
+    _activePlaylistId = null;
+    if (ep) { _openEp = ep.id; playEpisode(a.id, ep.id); startTick(); }
+    _albumBackTab = 'mine';
+    _view = { name: 'album', id: a.id };
+    render();
+    return true;
+  }
   if (t.closest('[data-xm-taste-edit]')) {
     const cur = getUser().tasteTags.join('、');
     const v = await thPrompt({ title: '声音口味', message: '用「、」分隔你的声音口味（如 治愈系、沙哑系、国风、剧情控）：', value: cur });
@@ -1145,30 +1328,51 @@ async function onMineClick(t: HTMLElement): Promise<boolean> {
     if (v != null && String(v).trim()) { addPlaylist(String(v).trim()); render(); }
     return true;
   }
+  const plPlay = t.closest('[data-xm-pl-play]') as HTMLElement | null;
+  if (plPlay) {
+    const pl = getPlaylists().find(x => x.id === plPlay.getAttribute('data-xm-pl-play'));
+    if (!pl || !pl.epRefs.length) { thToast('这个歌单还没有单集，打开节目展开单集即可加入', 'info'); return true; }
+    const first = pl.epRefs.find(r => getEpisode(r.albumId, r.epId));
+    if (!first) { thToast('歌单内单集已不存在', 'warn'); return true; }
+    _activePlaylistId = pl.id;
+    _openEp = first.epId;
+    playEpisode(first.albumId, first.epId);
+    setPlayer({ loop: 'list', playing: true });
+    startTick();
+    _albumBackTab = 'mine';
+    _view = { name: 'album', id: first.albumId };
+    render();
+    thToast(`正在跨专辑连播歌单「${pl.name}」`, 'success');
+    return true;
+  }
   const pld = t.closest('[data-xm-pl-del]') as HTMLElement | null;
-  if (pld) { removePlaylist(pld.getAttribute('data-xm-pl-del') || ''); render(); return true; }
+  if (pld) {
+    const id = pld.getAttribute('data-xm-pl-del') || '';
+    if (_activePlaylistId === id) _activePlaylistId = null;
+    removePlaylist(id); render(); return true;
+  }
   return false;
 }
 // PLACEHOLDER_XM_CLICK4
 // ---- 设置 ----
 async function onSettingsClick(t: HTMLElement): Promise<boolean> {
-  if (t.closest('[data-xm-pe-close]')) { _promptEditId = null; render(); return true; }
+  if (t.closest('[data-xm-pe-close]')) { if (!confirmPromptDraftDiscard(rootEl(), _promptEditId || '', '.thw-xmly-pe-text')) return true; _promptEditId = null; render(); return true; }
   if (t.closest('[data-xm-pe-save]')) {
     const ta = rootEl()?.querySelector('.thw-xmly-pe-text') as HTMLTextAreaElement | null;
-    if (ta && _promptEditId) { setPromptOverride(_promptEditId, ta.value); thToast('已保存', 'success'); _promptEditId = null; render(); }
+    if (ta && _promptEditId) { if (!ta.value.trim()) { thToast('提示词不能为空；需要默认内容时请点恢复默认', 'warn'); return true; } setPromptOverride(_promptEditId, ta.value); thToast('已保存', 'success'); _promptEditId = null; render(); }
     return true;
   }
-  if (t.closest('[data-xm-pe-reset]')) { if (_promptEditId) { resetPrompt(_promptEditId); thToast('已恢复默认', 'success'); render(); } return true; }
+  if (t.closest('[data-xm-pe-reset]')) { if (_promptEditId && !confirmPromptDraftDiscard(rootEl(), _promptEditId, '.thw-xmly-pe-text')) return true; if (_promptEditId) { resetPrompt(_promptEditId); thToast('已恢复默认', 'success'); render(); } return true; }
   if (_promptEditId && bindAiPromptEditor({ target: t } as unknown as Event, () => (rootEl()?.querySelector('.thw-xmly-pe-text') as HTMLTextAreaElement)?.value || '', (txt) => { const ta = rootEl()?.querySelector('.thw-xmly-pe-text') as HTMLTextAreaElement | null; if (ta) ta.value = txt; })) return true;
   // 设置分类切换（局部刷新右侧 detail）
   const setcat = t.closest('[data-xm-setcat]') as HTMLElement | null;
   if (setcat) {
     _setCat = setcat.getAttribute('data-xm-setcat') || 'context';
-    patchSettingsDetail({ root: rootEl(), detailSel: '.thw-xmly-set-detail', navSel: '[data-xm-setcat]', navAttr: 'data-xm-setcat', navOnClass: 'thw-nav-on', cat: _setCat, html: settingsDetailHtml() });
-    const root = rootEl();
-    if (root) {
-      if (_setCat === 'context' && isWorldbookAvailable()) { const host = root.querySelector('[data-xm-wbpick-host]') as HTMLElement | null; if (host) bindWbPicker(host, () => getXmSettings().worldbookEntryKeys || [], (keys) => updateXmSettings({ worldbookEntryKeys: keys })); }
-      if (_setCat === 'cats') root.querySelectorAll('[data-xm-catwb-host]').forEach(h => bindCatWbHost(h as HTMLElement));
+    const host = rootEl();
+    patchSettingsDetail({ root: host, detailSel: '.thw-xmly-set-detail', navSel: '[data-xm-setcat]', navAttr: 'data-xm-setcat', navOnClass: 'thw-nav-on', cat: _setCat, html: settingsDetailHtml() });
+    if (host) {
+      if (_setCat === 'context' && isWorldbookAvailable()) { const wbHost = host.querySelector('[data-xm-wbpick-host]') as HTMLElement | null; if (wbHost) bindWbPicker(wbHost, () => getXmSettings().worldbookEntryKeys || [], (keys) => updateXmSettings({ worldbookEntryKeys: keys })); }
+      if (_setCat === 'cats') host.querySelectorAll('[data-xm-catwb-host]').forEach(h => bindCatWbHost(h as HTMLElement));
     }
     return true;
   }
@@ -1205,13 +1409,15 @@ function onChange(e: Event): void {
   if (t.closest('[data-wbsync-app]') && bindWbSyncPanelChange(e)) return;
   // 生态/撩你滑块实时标签 + 存
   if (t.classList.contains('thw-xmly-slider')) {
-    const val = Number((t as HTMLInputElement).value);
-    const lbl = t.parentElement?.querySelector('.thw-xmly-slider-val'); if (lbl) lbl.textContent = String(val);
+    const isFlirt = t.classList.contains('thw-xmly-cfg-flirt');
+    const val = isFlirt ? Number((t as HTMLInputElement).value) : normEco((t as HTMLInputElement).value);
+    const lbl = t.parentElement?.querySelector('.thw-xmly-slider-val'); if (lbl) lbl.textContent = isFlirt ? String(val) : ecoValueText(val);
     const map: Record<string, keyof XmSettings> = { 'thw-xmly-eco-activity': 'ecoActivity', 'thw-xmly-eco-quality': 'ecoQuality', 'thw-xmly-eco-hype': 'ecoHype', 'thw-xmly-eco-toxic': 'ecoToxic', 'thw-xmly-eco-erotic': 'ecoErotic', 'thw-xmly-eco-carnal': 'ecoCarnal', 'thw-xmly-cfg-flirt': 'hostFlirt' };
     for (const cls of Object.keys(map)) if (t.classList.contains(cls)) { updateXmSettings({ [map[cls]]: val } as Partial<XmSettings>); return; }
     return;
   }
   if (t.classList.contains('thw-xmly-cfg-floors')) { updateXmSettings({ useFloors: (t as HTMLInputElement).checked }); return; }
+  if (t.classList.contains('thw-xmly-cfg-sync')) { updateXmSettings({ syncEnabled: (t as HTMLInputElement).checked }); return; }
   if (t.classList.contains('thw-xmly-cfg-floorcount')) { updateXmSettings({ floorCount: Math.max(0, Number((t as HTMLInputElement).value) || 0) }); return; }  if (t.classList.contains('thw-xmly-cfg-sleep')) { updateXmSettings({ sleepDefaultMin: Math.max(0, Number((t as HTMLInputElement).value) || 0) }); return; }
   if (t.classList.contains('thw-xmly-cfg-pushlive')) { updateXmSettings({ pushOnLive: (t as HTMLInputElement).checked }); return; }
   // 自动触发开关/间隔
@@ -1232,9 +1438,11 @@ function maybeAutoTrigger(): void {
   if (!s.autoInterval || s.autoInterval <= 0) return;
   const cur = getTavernFloorCount();
   const last = s.lastFloor || 0;
-  if (cur - last >= s.autoInterval) { updateXmSettings({ lastFloor: cur }); void aiPopulate('', 'incremental'); }
+  if (cur - last >= s.autoInterval) { void aiPopulate('', 'incremental').then(ok => { if (ok) updateXmSettings({ lastFloor: cur }); }); }
 }
 function openApp(): void {
+  _embedHost = null;
+  _embedRerender = null;
   openModal2(`${iconHtml('fa-headphones')} 喜马拉雅`, phoneShellHtml({ rid: RID, appClass: 'th-xmly' }), {
     maxWidth: XM_MODAL_MAXW, reset: true, revive: openApp, phone: true,
   });
@@ -1267,8 +1475,10 @@ registerApiPlan({
   features: [
     { id: 'populate', name: '铺节目（听单流）', desc: '刷新时一口气生成一批声音节目，养出听书电台生态。', defaultOn: true, standalone: false },
     { id: 'episodes', name: '排单集列表', desc: '为节目生成/续更单集（追更连载）。', defaultOn: true, standalone: false },
+    { id: 'epcontent', name: '生成单集播讲正文', desc: '为单集生成首播正文、续播或重播内容。', defaultOn: true, standalone: false },
     { id: 'comment', name: '生成声控弹幕/评论', desc: '为节目生成夸音色/催更/理性混杂的评论。', defaultOn: true, standalone: false },
     { id: 'live', name: '开电台/连麦', desc: '开一批直播电台并推进连麦/点歌/弹幕互动。', defaultOn: true, standalone: false },
+    { id: 'immersive', name: '生成沉浸播放稿', desc: '生成哄睡、ASMR、引导或夜话播放稿。', defaultOn: true, standalone: false },
     { id: 'rank', name: '生成声音榜', desc: '据现有节目评主播人气/新星/催泪/助眠榜。', defaultOn: true, standalone: false },
     { id: 'syncWb', name: '声音同步世界书', desc: '把收听焦点/追更足迹写进角色卡世界书，正文可读。', defaultOn: false, standalone: false },
   ],
@@ -1282,13 +1492,13 @@ registerApiPlan({
 // 注入片段（默认全关，封套包裹，按需勾选；注入必带完整字段）
 registerInjectPlan({
   appId: 'xmly', appName: '喜马拉雅',
-  wbGate: () => getXmSettings().syncEnabled === true,   // 世界书注入总闸（=设置里「同步到世界书」，默认关）
+  wbGate: () => getXmSettings().syncEnabled === true && isFeatureOn('xmly', 'syncWb'),   // 世界书注入总闸（设置 + API 利用，默认关）
   segments: [
     {
       id: 'nowplaying', name: '我耳机里正放着', kind: 'state',
       desc: '把「我」当前正在听的节目与进度注入正文，让剧情知道我耳机里放着什么（尤其 ASMR/情感夜话的暧昧场景，角色可撞破/递一只耳机一起听）。',
-      module: '播放器', what: '玩家此刻正在听的节目/主播/当前单集/进度/分类',
-      guide: '后文怎么体现：可让角色注意到「我」戴着耳机在听什么，据此调侃、好奇、要一起听，或撞破我在听私密内容的尴尬暧昧。节目信息已给全，请严格照此，别新编。',
+      module: '播放器', what: '此刻正在收听的声音节目、主播、单集与进度。',
+      guide: '附近角色可注意到正在听的节目并顺势互动，沿用已给节目与主播名，不另编新名。',
       build: () => {
         const p = getPlayer(); if (!p.albumId || !p.epId) return null;
         const a = getAlbum(p.albumId); const ep = getEpisode(p.albumId, p.epId); if (!a || !ep) return null;
@@ -1299,8 +1509,8 @@ registerInjectPlan({
     {
       id: 'subs', name: '我追更的节目', kind: 'state',
       desc: '把「我」追更/收藏的节目注入正文，让角色知道我最近在追哪些声音。',
-      module: '我听的', what: '玩家追更中与收藏的声音节目清单（含主播/分类/进度）',
-      guide: '后文怎么体现：让角色知道「我」的听单口味与在追的节目，可据此安利、调侃或投其所好。',
+      module: '我听的', what: '追更中与已收藏的声音节目清单。',
+      guide: '反映听单口味与在追节目，相关闲聊时自然呼应即可。',
       build: () => {
         const u = getUser();
         const subs = u.subscriptions.map(id => getAlbum(id)).filter(Boolean).slice(0, 6) as XmAlbum[];
@@ -1312,8 +1522,8 @@ registerInjectPlan({
     {
       id: 'hotcast', name: '当前热门声音/顶流', kind: 'fact',
       desc: '把平台当前热门节目/顶流主播注入正文，作为「最近大家都在听什么」的背景（含主播/播放量/一句简介，信息完整避免正文瞎编）。',
-      module: '推荐/声音榜', what: '喜马上当前最火的几档节目与完整档案',
-      guide: '后文怎么体现：当剧情触及听广播/追剧/闲聊时，可让角色提及这些正当红的节目与主播作为生活背景。节目信息已给全，请严格照此描述，别新编节目名。',
+      module: '推荐/声音榜', what: '音频平台当前热门节目与主播档案。',
+      guide: '涉及听广播、追剧或闲聊时直接沿用已给节目与主播名，不另编新名。',
       build: () => {
         const hot = getAlbums().filter(a => a.plays > 0).slice(0, 6);
         const list = hot.length ? hot : getAlbums().slice(0, 6);
@@ -1329,7 +1539,6 @@ try {
   const w = (typeof window !== 'undefined' ? window : globalThis) as any;
   w.__th_world_xmly__ = { openXmly };
 } catch (e) { void e; }
-
 
 
 

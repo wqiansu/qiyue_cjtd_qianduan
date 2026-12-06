@@ -7,6 +7,8 @@ export type ReadConfig = {
   extractTags: ExtractTag[];  // 提取规则（双保险·先跑）：只保留这些成对标签内的内容；配了就以「提取」为准，正文外的结构一律不进
   excludeTags: ExcludeTag[];  // 结构标签剔除（后跑）：把这些标签对（及其包裹内容）从读取正文里抠掉，防止结构撑爆字数
   ctxWbKeys: string[];        // 勾选的世界书条目（作为全局上下文注入），entryKey 列表
+  autoIncludeConstantWb?: boolean; // 是否自动引入当前角色卡世界书的常开（蓝灯）世界观条目（自动过滤 MVU/格式规则，默认开）
+  constantWbMaxChars?: number;     // 常开设定自动引入字数上限（默认 4000，防大卡撑爆上下文）
 };
 
 // 默认排除标签：常见会撑爆字数的结构块。head=<XXX>，tail=</XXX>。
@@ -40,6 +42,8 @@ export const DEFAULT_READ_CONFIG: ReadConfig = {
   extractTags: DEFAULT_EXTRACT_TAGS,
   excludeTags: DEFAULT_EXCLUDE_TAGS,
   ctxWbKeys: [],
+  autoIncludeConstantWb: true,
+  constantWbMaxChars: 4000,
 };
 
 // 提取规则（双保险·先跑）：只保留 head…tail（不含标签自身）之间的内容，其余全部丢弃。
@@ -69,6 +73,26 @@ export function extractByTags(text: string, tags: ExtractTag[]): string | null {
 
 // 用一组标签对剥离文本：移除 head…tail（含标签自身）之间的内容。head/tail 任一为空则跳过。
 // 大小写不敏感、跨行、贪婪到最近的 tail；tail 缺失时退化为「移除 head 之后到文末」防残留。
+type ExcludeTagRegex = { pair?: RegExp; tailTest?: RegExp; headTest?: RegExp; tailGlobal?: RegExp; headRest?: RegExp };
+const _excludeReCache = new Map<string, ExcludeTagRegex>();
+function getExcludeRegex(head: string, tail: string): ExcludeTagRegex {
+  const key = `${head}\0${tail}`;
+  let hit = _excludeReCache.get(key);
+  if (hit) return hit;
+  const h = escapeRe(head);
+  hit = tail
+    ? {
+        pair: new RegExp(h + '[\\s\\S]*?' + escapeRe(tail), 'gi'),
+        tailTest: new RegExp(escapeRe(tail), 'i'),
+        headTest: new RegExp(h, 'i'),
+        tailGlobal: new RegExp(escapeRe(tail), 'gi'),
+      }
+    : { headRest: new RegExp(h + '[\\s\\S]*', 'gi') };
+  if (_excludeReCache.size > 128) _excludeReCache.clear();
+  _excludeReCache.set(key, hit);
+  return hit;
+}
+
 export function stripExcludeTags(text: string, tags: ExcludeTag[]): string {
   if (!text || !tags || !tags.length) return text;
   let out = text;
@@ -76,21 +100,18 @@ export function stripExcludeTags(text: string, tags: ExcludeTag[]): string {
     const head = (tg.head || '').trim();
     if (!head) continue;
     const tail = (tg.tail || '').trim();
-    const h = escapeRe(head);
     try {
-      if (tail) {
-        const t = escapeRe(tail);
+      const rx = getExcludeRegex(head, tail);
+      if (tail && rx.pair && rx.tailTest && rx.headTest && rx.tailGlobal) {
         // ① 正常成对剥离：head…tail 连标签一起删
-        out = out.replace(new RegExp(h + '[\\s\\S]*?' + t, 'gi'), '');
-        // ② 孤儿闭合标签兜底：若仍残留一个 tail 且其前不再有对应 head（畸形消息：开标签丢失、
-        //    只剩闭合），说明有半截结构漏了——把「文首(或上一个已删区)～该孤儿 tail」连同标签删掉，
-        //    避免那段无主结构污染正文。只在「有 tail 无 head」时触发，不误伤正常正文。
-        if (new RegExp(t, 'i').test(out) && !new RegExp(h, 'i').test(out)) {
-          out = out.replace(new RegExp('^[\\s\\S]*?' + t, 'i'), '');
+        out = out.replace(rx.pair, '');
+        // ② 孤儿闭合标签兜底：仅移除孤立残留的闭合标签自身，避免从文首抹空正常正文。
+        if (rx.tailTest.test(out) && !rx.headTest.test(out)) {
+          out = out.replace(rx.tailGlobal, '');
         }
-      } else {
+      } else if (rx.headRest) {
         // 只给了头标签：连同其后整段剔除（保守，避免半截结构残留）
-        out = out.replace(new RegExp(h + '[\\s\\S]*', 'gi'), '');
+        out = out.replace(rx.headRest, '');
       }
     } catch (e) { void e; }
   }

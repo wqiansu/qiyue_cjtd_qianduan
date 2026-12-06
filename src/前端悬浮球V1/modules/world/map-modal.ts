@@ -1,567 +1,40 @@
 // 多层交互地图:DOM/SVG 节点层 + 相机 + 当前位置。样式在 status-bar.css。
 import { esc, qs, qs2, __doc, __win } from '../../lib/dom-utils';
-import { openModal2, closeAllModal2, getUserKey, saveData } from '../../status-bar-init';
+import { openModal2, closeModal2, closeAllModal2, getUserKey, saveData, renderCurrent } from '../../lib/status-bar-bridge';
 import {
   openLocationsModal, parseManagedEntryName, safeRefreshManagedEntryStates,
   disableAllManagedWorldbookEntries, loadInspectorEntries,
   updateInspectorEntry, refreshManagedStatesAfterWorldbookEdit,
 } from '../managed-modal';
-import { managedEntryStates, getManagedItems } from '../../lib/managed-store';
+import { getManagedItems } from '../../lib/managed-store';
 import { thToast, thConfirm, thPrompt, thChoose } from '../../lib/world/ui-kit';
 import { dayPhaseOf, getWorldClock, seasonOf, type DayPhase } from '../../lib/world/world-clock';
 import { festivalsOn } from '../../lib/world/festival-table';
 import {
-  WORLD_W, WORLD_H, CELL_SYS, allRegionGeo, regionGeo, shrinkRing, terraOutline,
-  mapNodes, mapEdges, nodeById, type MapNode, type Pt,
+  WORLD_W, WORLD_H, allRegionGeo, regionGeo,
+  mapNodes, mapEdges, nodeById, type MapNode,
 } from '../../lib/world/map-geo';
-import { matchSeed, type MapAlt } from '../../lib/world/map-seed';
-import { getMapLayout, saveCam, setPlacePos, clearPlacePos, getMapCfg, setMapCfg, getMapArt, setMapArt, clearMapArt, clearMapLog, artOf, logVisit, getMapLog, type MapCfg } from '../../lib/world/map-store';
+import { matchSeed } from '../../lib/world/map-seed';
+import { getMapLayout, saveCam, setPlacePos, clearPlacePos, getMapCfg, setMapCfg, setMapArt, clearMapArt, clearMapLog, artOf, logVisit, getMapLog, getCustomMapPlaces, addCustomMapPlace, removeCustomMapPlace, type MapCfg } from '../../lib/world/map-store';
+import { getPlaces, addPlace } from '../../lib/world/place-store';
+import { runSinglePlaceAdvance } from './places-ui';
+import { getActiveWorldPack } from '../../lib/world/world-pack';
 import { fpsSample, degradeVerdict, MAX_TIER, STALL_DT } from '../../lib/world/map-degrade';
 import { tryGenImage } from '../../lib/world/media';
+import { renderMapSettingsHtml, renderMapBooksHtml, type MapLocEntry } from './map-books-settings-ui';
 
 /* 13.4 文案唯一改口。⚠ 必须声明在所有消费点之前:`var` 提升只给名字不给值。
    表是可信源不是待办单 —— 未接的槽留着,别删。 */
-const COPY = {
-  here: '❀ 你在此处 ❀',
-  noArt: '画卷尚未上色…',
-  loading: '搅匀甜蜜中…',
-  noResult: '地图上还没找到这个地方呢',
-  goOk: '启程啦,风会带你过去',
-  noMatch: '这里还没有名字,先记下啦',
-  emptyLog: '还没留下足迹呢',
-  genFail: '这一帧没画好,稍后再试',
-  wipeAsk: '要把这一页轻轻撕掉吗?',
-  settings: '把地图调成喜欢的样子',
-  alone: '这儿只有你一个人呢',
-};
+import {
+  COPY, ALT_CN, ALT_ORDER, ALT_RBC, PHASES, winNow, paintColor, type MapRT,
+  mkIcon, mapShellHtml, buildClouds, renderSea, renderGrid, renderDecor,
+  renderIsles, renderMini, syncMini, renderCart, renderPaths,
+  wbReal, wbInfoOf, wbSwitchHtml, applyBookmarkStates, renderNodes, vw, vh_,
+} from './map-modal-svg';
 
-const ALT_CN: Record<string, string> = {
-  ground: '常规层', float: '悬浮层', high: '极高空', under: '地下·下层', edge: '边缘·异空间',
-};
-const MATS: Record<string, string> = {
-  high: 'thin', float: 'glass', ground: 'jade', under: 'frost', edge: 'shard',
-};
-/* 7.6② 剖面序:自上而下 = 真实高度序,不是数量序 */
-const ALT_ORDER: MapAlt[] = ['high', 'float', 'ground', 'under', 'edge'];
-const ALT_RBC: Record<string, string> = {
-  high: '#9fc6ee', float: '#c9d4ea', ground: '#8fc9ac', under: '#9aa6e6', edge: '#b084e8',
-};
-/* 4.2 奶粉系施工色 —— 覆盖种子表原色(那几个偏荧光) */
-const RG_PAINT: Record<string, string> = {
-  hub: '#ff92b0', zx: '#ffc0d8', tf: '#aecdf2', yy: '#ffd694', fx: '#b8ead9',
-  zh: '#d3b8f5', ns: '#c2dbf5', xj: '#ffdf9e', my: '#dde3ee',
-};
-/* 7.1④ 细胞明度按该区主高度层微调 */
-const ALT_FILL: Record<string, string> = {
-  high: 'color-mix(in srgb,#fffdfd 88%,#eaf2ff)',
-  float: 'url(#thmIsleFill)',
-  ground: 'url(#thmIsleFill)',
-  under: 'color-mix(in srgb,#f7ecec 88%,#e4d8e6)',
-  edge: 'color-mix(in srgb,#f7eff8 90%,#e6dcf0)',
-};
-
-/* 4.4 时相,由 world-clock.dayPhaseOf 驱动 */
-type PhaseDef = { n: string; a: string; b: string; sun: string; glow: string; wick: string; rim: string };
-const PHASES: Record<DayPhase, PhaseDef> = {
-  dawn: { n: '清晨', a: '#cfe0fb', b: '#ffe4d6', sun: 'rgba(255,206,168,.60)', glow: '0.90', wick: '0.70', rim: '#ffd9b0' },
-  day: { n: '白昼', a: '#cfe4fd', b: '#ffeef4', sun: 'rgba(255,214,170,.55)', glow: '1.00', wick: '0.55', rim: '#ffe9c9' },
-  dusk: { n: '黄昏', a: '#d9c4f0', b: '#ffc9b8', sun: 'rgba(255,168,120,.62)', glow: '0.82', wick: '0.85', rim: '#ffbe92' },
-  night: { n: '深夜', a: '#2e2a4a', b: '#4a3d63', sun: 'rgba(150,150,240,.34)', glow: '0.52', wick: '1.00', rim: '#8f86c9' },
-};
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-function paintColor(id: string): string { return RG_PAINT[id] || regionGeo(id)?.color || '#ff92b0'; }
-function inkColor(id: string): string { return `color-mix(in srgb,${paintColor(id)} 46%,#4a3026)`; }
-function mk(tag: string, attrs: Record<string, string | number>): SVGElement {
-  const e = __doc.createElementNS(SVG_NS, tag);
-  for (const k of Object.keys(attrs)) e.setAttribute(k, String(attrs[k]));
-  return e;
-}
-
-/* ⚠ 全部运行时状态收在这一个对象里 —— destroyMap 靠它一处清干净(12-16)。 */
-type MapRT = {
-  root: HTMLElement;
-  shell: HTMLElement; view: HTMLElement; world: HTMLElement; nodes: HTMLElement;
-  gIsles: SVGElement; gPaths: SVGElement;
-  cam: { x: number; y: number; s: number };
-  vel: { x: number; y: number };
-  nodeEls: Record<string, HTMLElement>;
-  /** 三层云,按 c1→c3 存。相机视差要喂,不许在回调里 querySelector。 */
-  cloudEls: HTMLElement[];
-  clusterEls: Record<string, HTMLElement>;
-  plateAt: Record<string, { cx: number; cy: number; w: number }>;
-  lblBox: Record<string, { w: number; h: number; top: number }>;
-  guideOf: Record<string, SVGElement[]>;
-  cur: string;
-  /** MVU 写的自由文本匹配不上种子表时的原文(9-B:胶囊显示它、不点亮节点)。 */
-  rawLoc: string;
-  altFocus: string;
-  /** 标签筛选(9 G 36):激活的标签名,'' = 不过滤。和 altFocus 并存、各自压暗,不互斥。 */
-  tagFilter: string;
-  /** 搜索命中的闪环定时器(flashNode 要撤前一发)。 */
-  flashT: number;
-  tier: number; lockTier: boolean;
-  fpsHist: number[]; lowStreak: number; frames: number; lastDegrade: number; fpsShow: number;
-  slowRun: number; perfTxt: string;
-  lastT: number; lodAt: number;
-  reduceMotion: boolean; lastRaw: DayPhase;
-  rafId: number; pollId: number;
-  drag: { px: number; py: number; t: number; moved: number } | null;
-  /** 已对本次拖拽要过指针捕获(见 pointermove 里那条:捕获会改写 click 目标)。 */
-  dragCap: boolean;
-  nodeDrag: { id: string; el: HTMLElement } | null;
-  camAnim: number;
-  ac: AbortController;
-  ro: ResizeObserver | null;
-  /** view 尺寸缓存:每帧读 clientWidth 会强制 reflow,只在 resize 时刷新。 */
-  vwNow: number;
-  vhNow: number;
-  mo: MutationObserver | null;
-  timers: number[];
-  onVarUpdate: (() => void) | null;
-  l3: HTMLElement;
-  /** 设置抽屉容器。 */
-  setDrawer: HTMLElement;
-  /** 已开世界书总览抽屉。与设置抽屉同一落点,互斥开。 */
-  books: HTMLElement;
-  /** 标签筛选下拉。topbar 内 #... 挂着,动态 innerHTML。 */
-  tagpop: HTMLElement;
-  /** 开着的地点卡状态。null = 卡关着。cast = 开卡那一刻的在场角色(数据桥 NPC.*.是否在场)。 */
-  card: { id: string; verb: string; obj: string; power: 0 | 1 | 2; typer: number; cast: string[]; custom: boolean } | null;
-  /** 等着看会不会来第二击的开卡定时器(见 DBL_WAIT)。 */
-  cardWait: number;
-  /** 上一次拖拽的位移量。拖完浏览器会补一发 click,靠它把那一发挡掉。 */
-  moved: number;
-};
 let RT: MapRT | null = null;
-
-/* ===================== HTML 骨架 ===================== */
-function mapShellHtml(): string {
-  return `<div class="thm-shell" data-thm-root="1">
-  <div class="thm-topbar">
-    <div class="thm-title">☁ 此间天地 · <b>云海之上</b></div>
-    <span class="thm-bow" aria-hidden="true"><i></i><i></i><b></b></span>
-    <div class="thm-here" data-thm-here="1" title="点击回到当前位置" role="button" tabindex="0">
-      <span class="dot"></span>
-      <span class="mark" data-thm-here-mark="1">${esc(COPY.here)}</span>
-      <span data-thm-here-txt="1"></span>
-      <span class="rg" data-thm-here-rg="1"></span>
-    </div>
-    <label class="thm-find" title="搜索地点,回车飞过去">
-      <i class="fa-solid fa-magnifying-glass"></i>
-      <input data-thm-search="1" placeholder="搜地点…" />
-    </label>
-    <div class="thm-tagwrap">
-      <button class="thm-btn" data-thm-act="tags" title="按标签筛选" aria-label="标签筛选">
-        <i class="fa-solid fa-tags"></i> 标签
-      </button>
-      <div class="thm-tagpop" data-thm-tagpop="1" hidden></div>
-    </div>
-    <div class="thm-spacer"></div>
-    <div class="thm-perf" data-thm-perf="1">fps <b>--</b>  档 <b>0</b></div>
-    <button class="thm-btn" data-thm-act="books" aria-label="已开世界书"><i class="fa-solid fa-book-open"></i> 已开书</button>
-    <button class="thm-btn" data-thm-act="edit" aria-label="编辑布局">编辑模式</button>
-    <button class="thm-btn" data-thm-act="settings" aria-label="地图设置"><i class="fa-solid fa-gear"></i> 设置</button>
-    <button class="thm-btn" data-thm-act="list" aria-label="切换到列表视图">列表视图</button>
-  </div>
-  <div class="thm-view" data-thm-view="1">
-   <div class="thm-scroll">
-    <div class="thm-clouds" data-thm-clouds="1">
-      <div class="thm-cloud c3" data-thm-cloud="3"></div>
-      <div class="thm-cloud c2" data-thm-cloud="2"></div>
-      <div class="thm-cloud c1" data-thm-cloud="1"></div>
-    </div>
-    <div class="thm-stars"></div>
-    <div class="thm-cradle" data-thm-cradle="1"></div>
-    <div class="thm-aurora"></div>
-    <div class="thm-rainbow"></div>
-    <div class="thm-wx"></div>
-    <div class="thm-grid"></div>
-    <div class="thm-world" data-thm-world="1">
-      <svg class="thm-svg" width="${WORLD_W}" height="${WORLD_H}">
-        <defs>
-          <filter id="thmIsleAO" x="-25%" y="-25%" width="150%" height="165%">
-            <feDropShadow dx="0" dy="12" stdDeviation="11" flood-color="rgba(150,90,110,.22)"/>
-          </filter>
-          <linearGradient id="thmIsleFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0"  stop-color="#fffefe" stop-opacity=".97"/>
-            <stop offset=".45" stop-color="#fff7f5" stop-opacity=".93"/>
-            <stop offset="1"  stop-color="#f0dcdd" stop-opacity=".9"/>
-          </linearGradient>
-          <linearGradient id="thmScroll" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0"  stop-color="#fffdfd" stop-opacity=".97"/>
-            <stop offset=".5" stop-color="#fff4f3" stop-opacity=".95"/>
-            <stop offset="1"  stop-color="#f6e3e2" stop-opacity=".95"/>
-          </linearGradient>
-          <linearGradient id="thmRod" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0"  stop-color="#ffe9e4"/>
-            <stop offset=".55" stop-color="#d99a94"/>
-            <stop offset="1"  stop-color="#a86a70"/>
-          </linearGradient>
-        </defs>
-        <g data-thm-isles="1"></g>
-        <g data-thm-mini="1"></g>
-        <g data-thm-paths="1"></g>
-      </svg>
-      <div class="thm-nodes" data-thm-nodes="1"></div>
-    </div>
-    <div class="thm-fly" data-thm-fly="1" aria-hidden="true"></div>
-   </div>
-    <div class="thm-wash"></div>
-    <div class="thm-ribbon" data-thm-ribbon="1"></div>
-    <div class="thm-zoom">
-      <button data-thm-act="zin" aria-label="放大">+</button>
-      <div class="lv" data-thm-zlv="1">1.00</div>
-      <button data-thm-act="zout" aria-label="缩小">−</button>
-      <button data-thm-act="home" title="归位" aria-label="归位" style="font-size:11px">⌾</button>
-    </div>
-    <div class="thm-editbar">
-      <span>编辑模式 · 拖动节点改坐标</span>
-      <button class="thm-btn" data-thm-act="edreset">重置回种子</button>
-      <button class="thm-btn on" data-thm-act="eddone">完成</button>
-    </div>
-    <div class="thm-vig"></div>
-    <div class="thm-frame">
-      <div class="thm-vines" aria-hidden="true"></div>
-      <div class="thm-nacre" aria-hidden="true"></div>
-      <div class="thm-sheen" aria-hidden="true"><i></i></div>
-      <div class="thm-drop l" aria-hidden="true"><i></i><b></b></div>
-      <div class="thm-drop r" aria-hidden="true"><i></i><b></b></div>
-      ${corners()}
-    </div>
-  </div>
-  <div class="thm-l3" data-thm-l3="1" role="dialog" aria-modal="true" aria-label="地点内部"></div>
-  <div class="thm-set" data-thm-set="1" role="dialog" aria-modal="true" aria-label="地图设置" hidden></div>
-  <div class="thm-set thm-books" data-thm-books="1" role="dialog" aria-modal="true" aria-label="已开世界书总览" hidden></div>
-</div>`;
-}
-/* 四角花角:第一枚是实体 + defs,另三枚 <use>。
-   ⚠ 片段引用 `url(#thmCg)` 在有 <base> 的宿主页会解析到别的文档 —— id 前缀 thm 保唯一,
-     真被 <base> 打断时四角只丢金色不影响功能(11.1-a 点验项)。 */
-function corners(): string {
-  const art = `<path d="M4 4h20M4 4v20" stroke="url(#thmCg)" stroke-width="2.4" stroke-linecap="round"/>
-      <path d="M10 26c0-9 7-16 16-16" stroke="url(#thmCg)" stroke-width="1.3" opacity=".85"/>
-      <path d="M14 34c8-1 14-7 15-15 3 6 8 9 14 9-6 2-10 7-11 13-2-5-9-8-18-7z" fill="url(#thmCg)" opacity=".55"/>
-      <circle cx="30" cy="30" r="2.1" fill="url(#thmCg)"/>`;
-  let s = `<svg class="thm-corner tl" viewBox="0 0 60 60" fill="none" aria-hidden="true">${art}
-      <defs><linearGradient id="thmCg" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#ffe9e4"/><stop offset=".5" stop-color="#d99a94"/><stop offset="1" stop-color="#a86a70"/>
-      </linearGradient><g id="thmCornerArt">${art}</g></defs></svg>`;
-  for (const c of ['tr', 'bl', 'br']) {
-    s += `<svg class="thm-corner ${c}" viewBox="0 0 60 60" fill="none" aria-hidden="true"><use href="#thmCornerArt"/></svg>`;
-  }
-  return s;
-}
-
-/* ===================== 云与云托 ===================== */
-function cloudBg(op: number, h: number, seed: number): string {
-  let s = '';
-  for (let i = 0; i < 7; i++) {
-    const x = 60 + i * 190 + ((seed * 37) % 90);
-    const y = h * 0.5 + Math.sin(i + seed) * h * 0.22;
-    const rx = 120 + (i % 3) * 46, ry = 26 + (i % 2) * 12;
-    s += `<ellipse cx='${x}' cy='${y.toFixed(0)}' rx='${rx}' ry='${ry}' fill='white' opacity='${op}'/>`;
-  }
-  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='1400' height='${h}'>` +
-    `<filter id='b'><feGaussianBlur stdDeviation='18'/></filter><g filter='url(#b)'>${s}</g></svg>`;
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
-}
-function buildClouds(rt: MapRT): void {
-  const spec: [number, number, number][] = [[0.95, 300, 1], [0.7, 260, 2], [0.5, 220, 3]];
-  rt.cloudEls = [];
-  spec.forEach(([op, h, n]) => {
-    const el = rt.root.querySelector<HTMLElement>(`[data-thm-cloud="${n}"]`);
-    if (!el) return;
-    el.style.backgroundImage = cloudBg(op, h, n);
-    rt.cloudEls[n - 1] = el;
-  });
-}
-function buildCradle(rt: MapRT): void {
-  const host = rt.root.querySelector<HTMLElement>('[data-thm-cradle="1"]');
-  if (!host) return;
-  // [left%, top%, w%, h%, 色偏] —— 云絮无硬边,靠 blur + 半透明叠
-  const blobs: number[][] = [
-    [6, 26, 26, 34, 0], [24, 34, 30, 40, 1], [44, 22, 34, 46, 0], [64, 32, 28, 38, 1], [82, 26, 24, 34, 0],
-  ];
-  for (const b of blobs) {
-    const s = __doc.createElement('span');
-    s.style.left = `${b[0]}%`; s.style.top = `${b[1]}%`;
-    s.style.width = `${b[2]}%`; s.style.height = `${b[3]}%`;
-    s.style.setProperty('--crf', b[4] ? 'rgba(255,244,248,.95)' : 'rgba(255,255,255,.95)');
-    host.appendChild(s);
-  }
-}
-/* ===================== 7.1 版图细胞 + 7.2 双边线 + 7.3 海岸线 ===================== */
-function renderIsles(rt: MapRT): void {
-  const cells = CELL_SYS.cells;
-  /* 次序按面积从大到小:枢纽的环含飞地那块,必须先画、飞地后画盖上去。
-     Object.keys 是种子表次序,不保证这一点。 */
-  const keys = Object.keys(cells).sort((a, b) => cells[b].area - cells[a].area);
-  // 飞地不参与合并:它在版图内部,并进去会在中央凭空多一圈内影
-  const terraD = keys.filter(k => k !== 'xj').map(k => cells[k].d).join('');
-  rt.gIsles.appendChild(mk('path', { class: 'thm-terra-ao', d: terraD, 'fill-rule': 'evenodd', filter: 'url(#thmIsleAO)' }));
-  const rgAlt = mainAltByRegion();
-  for (const k of keys) {
-    const cell = cells[k];
-    const g = mk('g', {}) as SVGGElement;
-    g.style.setProperty('--rg', paintColor(k));
-    const face = mk('path', { class: 'thm-cell', d: cell.d }) as SVGPathElement;
-    face.style.fill = ALT_FILL[rgAlt[k] || 'ground'] || ALT_FILL.ground;
-    g.appendChild(face);
-    // 内圈按细胞**面积质心**缩:六宫的区心在内环上,按它缩会把内圈拽偏
-    g.appendChild(mk('path', { class: 'thm-isle-inner', d: CELL_SYS.smoothPath(shrinkRing(cell.ring, 0.66, cell.ctr)) }));
-    rt.gIsles.appendChild(g);
-  }
-  /* ⚠ 双边线只许画 dInland:临海那段归海岸线独占,两条线抢同一条边会糊成脏边。 */
-  for (const k of keys) rt.gIsles.appendChild(mk('path', { class: 'thm-brd thm-brd-gap', d: cells[k].dInland }));
-  for (const k of keys) {
-    const cell = cells[k];
-    const gl = mk('path', { class: 'thm-brd thm-brd-l', d: cell.dInset }) as SVGPathElement;
-    gl.style.stroke = inkColor(k);
-    rt.gIsles.appendChild(gl);
-  }
-  const outlineD = CELL_SYS.smoothPath(terraOutline(96));
-  rt.gIsles.appendChild(mk('path', { class: 'thm-shore', d: outlineD }));
-  rt.gIsles.appendChild(mk('path', { class: 'thm-terra-rim', d: outlineD }));
-  // 卷轴铭牌:锚点跟细胞面积质心,下沉量按细胞自己的纵向半高(不许用区半径,那与细胞真实大小无关)
-  for (const k of keys) {
-    const r = regionGeo(k); const cell = cells[k];
-    if (!r) continue;
-    const ax = cell.ctr.x, ay = cell.ctr.y;
-    let down = 0;
-    for (const p of cell.ring) if (p[1] > ay) down = Math.max(down, p[1] - ay);
-    const g = mk('g', {}) as SVGGElement;
-    g.style.setProperty('--rg', paintColor(k));
-    const ly = ay + down * 0.62;
-    const w = r.name.length * 20 + 26, hh = 28;
-    const gp = mk('g', { class: 'thm-isle-nameplate', 'data-rg': k });
-    gp.appendChild(mk('rect', { class: 'thm-isle-plate', x: ax - w / 2, y: ly - hh / 2, width: w, height: hh, rx: 3 }));
-    gp.appendChild(mk('path', {
-      class: 'thm-isle-plate-line',
-      d: `M${ax - w / 2 + 4} ${ly - hh / 2 + 4}h${w - 8}M${ax - w / 2 + 4} ${ly + hh / 2 - 4}h${w - 8}`,
-    }));
-    for (const sd of [-1, 1]) {
-      const rx = ax + sd * (w / 2 + 3);
-      gp.appendChild(mk('rect', { class: 'thm-isle-rod', x: rx - 3.5, y: ly - hh / 2 - 3, width: 7, height: hh + 6, rx: 3.5 }));
-      gp.appendChild(mk('circle', { class: 'thm-isle-rod-cap', cx: rx, cy: ly, r: 2 }));
-    }
-    const t = mk('text', { class: 'thm-isle-label', x: ax, y: ly });
-    t.textContent = r.name;
-    gp.appendChild(t);
-    g.appendChild(gp);
-    rt.plateAt[k] = { cx: ax, cy: ly, w: w + 14 };
-    rt.gIsles.appendChild(g);
-  }
-}
-/* 每区的主高度层 = 该区地点数最多的那层。⚠ 按数据数出来,不写死。 */
-function mainAltByRegion(): Record<string, string> {
-  const tally: Record<string, Record<string, number>> = {};
-  for (const p of mapNodes()) {
-    const t = (tally[p.rg] = tally[p.rg] || {});
-    t[p.alt] = (t[p.alt] || 0) + 1;
-  }
-  const out: Record<string, string> = {};
-  for (const k of Object.keys(tally)) {
-    out[k] = Object.keys(tally[k]).sort((a, b) => tally[k][b] - tally[k][a])[0] || 'ground';
-  }
-  return out;
-}
-
-/* ===================== 7.5 路网 ===================== */
-function renderPaths(rt: MapRT): void {
-  const K1 = 0.18, K2 = 0.26;
-  const CXW = WORLD_W / 2, CYW = WORLD_H / 2, IYF = 0.64;
-  const drawn: Pt[][] = [];
-  /* 弧度统一朝云海侧(外侧)鼓:中垂线两侧取离版图中心更远的那个控制点。 */
-  function ctrl(a: MapNode, b: MapNode, kk: number): { x: number; y: number } {
-    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
-    const off = len * kk;
-    const c1 = { x: mx - (dy / len) * off, y: my + (dx / len) * off };
-    const c2 = { x: mx + (dy / len) * off, y: my - (dx / len) * off };
-    const d1 = Math.hypot(c1.x - CXW, (c1.y - CYW) / IYF);
-    const d2 = Math.hypot(c2.x - CXW, (c2.y - CYW) / IYF);
-    return d1 >= d2 ? c1 : c2;
-  }
-  function sampleQ(a: MapNode, q: { x: number; y: number }, b: MapNode, n: number): Pt[] {
-    const out: Pt[] = [];
-    for (let i = 0; i <= n; i++) {
-      const t = i / n, u = 1 - t;
-      out.push([u * u * a.x + 2 * u * t * q.x + t * t * b.x, u * u * a.y + 2 * u * t * q.y + t * t * b.y]);
-    }
-    return out;
-  }
-  function segX(p1: Pt, p2: Pt, p3: Pt, p4: Pt): boolean {
-    const d = (p2[0] - p1[0]) * (p4[1] - p3[1]) - (p2[1] - p1[1]) * (p4[0] - p3[0]);
-    if (Math.abs(d) < 1e-9) return false;
-    const t = ((p3[0] - p1[0]) * (p4[1] - p3[1]) - (p3[1] - p1[1]) * (p4[0] - p3[0])) / d;
-    const s = ((p3[0] - p1[0]) * (p2[1] - p1[1]) - (p3[1] - p1[1]) * (p2[0] - p1[0])) / d;
-    // 端点邻域不算交叉:共享节点的边天然在端点相接
-    return t > 0.04 && t < 0.96 && s > 0.04 && s < 0.96;
-  }
-  function crosses(poly: Pt[]): boolean {
-    for (const q of drawn) {
-      for (let m = 0; m < poly.length - 1; m++) {
-        for (let n = 0; n < q.length - 1; n++) if (segX(poly[m], poly[m + 1], q[n], q[n + 1])) return true;
-      }
-    }
-    return false;
-  }
-  mapEdges().forEach(e => {
-    const a = nodeById(e.a), b = nodeById(e.b);
-    if (!a || !b) return;
-    if (a.rg === b.rg) {
-      // 区内只画极淡引路线,不参与交叉检测:淡到 .15 的素线彼此叠一下读不出来
-      const qi = ctrl(a, b, K1);
-      const di = `M${a.x},${a.y}Q${qi.x.toFixed(1)},${qi.y.toFixed(1)} ${b.x},${b.y}`;
-      const gi = mk('path', { class: 'thm-guide', d: di }) as SVGPathElement;
-      gi.style.setProperty('--rg', paintColor(a.rg));
-      rt.gPaths.appendChild(gi);
-      (rt.guideOf[a.id] = rt.guideOf[a.id] || []).push(gi);
-      (rt.guideOf[b.id] = rt.guideOf[b.id] || []).push(gi);
-      return;
-    }
-    /* 采样密度 40:折线近似太粗会漏掉两条弧"擦着过"的相交。改小这个数会漏检。 */
-    const SEG = 40;
-    let q = ctrl(a, b, K1), poly = sampleQ(a, q, b, SEG), bumped = false;
-    if (crosses(poly)) { q = ctrl(a, b, K2); poly = sampleQ(a, q, b, SEG); bumped = crosses(poly); }
-    drawn.push(poly);
-    const d = `M${a.x},${a.y}Q${q.x.toFixed(1)},${q.y.toFixed(1)} ${b.x},${b.y}`;
-    const g = mk('g', {}) as SVGGElement;
-    g.style.setProperty('--rg', paintColor(a.rg));
-    g.appendChild(mk('path', { class: 'thm-path dash', d }));
-    g.appendChild(mk('path', { class: 'thm-path-ink', d }));
-    if (bumped) rt.gPaths.insertBefore(g, rt.gPaths.firstChild); else rt.gPaths.appendChild(g);
-  });
-}
-
-/* 辖区顶饰:轮廓线稿 × 层位基线气质,一枚内联 SVG。
-   ⚠ 玫瑰金 currentColor + fill:none —— 辖区色只许待在灯芯里(4.1 面积律)。 */
-const CROWN_P: Record<string, string> = {
-  hub: '<circle cx="12" cy="11" r="5"/><circle cx="12" cy="11" r="1.1" fill="currentColor" stroke="none"/>',
-  zx: '<path d="M12 4c1.6 2.3 3.1 3.3 3.1 5.6a3.1 3.1 0 1 1 -6.2 0C8.9 7.3 10.4 6.3 12 4z"/>',
-  tf: '<path d="M12 12L9.6 6.4M12 12l-4.8 1.4M12 12l6 2.6M12 12l-1.2-5.6"/><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/>',
-  yy: '<path d="M15.5 5.5a8 8 0 1 0 0 13"/><path d="M12.5 9.5a4.8 4.8 0 0 0 0 9"/>',
-  fx: '<path d="M12 4v9M9.8 6.7l4.4 3.6M14.2 6.7l-4.4 3.6"/>',
-  zh: '<path d="M5 19c.6-5.5 4.5-10.2 14-12.4"/><path d="M9 16.4c2.6-3.6 5.6-6.2 9-7.8"/>',
-  ns: '<path d="M12 4l7 7-7 7-7-7z"/><path d="M6.5 11h11"/>',
-  xj: '<path d="M12 4.5l2 4.2 4.6.6-3.3 3.2.8 4.5-4.1-2.2-4.1 2.2.8-4.5-3.3-3.2 4.6-.6z"/>',
-  my: '<path d="M12 4l1.5 6 6 2-6 2-1.5 6-1.5-6-6-2 6-2z"/>',
-};
-/* 五种层位的基线/拱线/位移。w = SVG 线宽(SVG 即节点主体)。 */
-const CROWN_ALT: Record<string, { base: string; dy: number; w: number; dash?: string }> = {
-  high: { base: '', dy: -2, w: 1.1 },
-  float: { base: '<path d="M6.5 20.5h3M14.5 20.5h3" opacity=".75"/>', dy: -0.5, w: 1.3 },
-  ground: { base: '<path d="M6 20.5h12" opacity=".9"/>', dy: 0, w: 1.6 },
-  under: { base: '<path d="M6.5 6q5.5-4.5 11 0" opacity=".8"/><path d="M6.5 20.5h11" opacity=".8"/>', dy: 1.5, w: 1.6 },
-  edge: { base: '', dy: 0, w: 1.4, dash: '3 2.5' },
-};
-function crownSvg(rg: string, alt: string): string {
-  const a = CROWN_ALT[alt] || CROWN_ALT.ground;
-  const p = CROWN_P[rg] || '';
-  const dash = a.dash ? ` stroke-dasharray="${a.dash}"` : '';
-  const g = a.dy ? `<g transform="translate(0 ${a.dy})">${p}</g>` : p;
-  return `<svg class="thm-crown-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    stroke-width="${a.w}" stroke-linecap="round" stroke-linejoin="round"${dash} aria-hidden="true">${g}${a.base}</svg>`;
-}
-
-/* ===================== 11.1 节点 + 11.2 书签光片 ===================== */
-/* 11.2 书签三态唯一判定口,接真实世界书绑定态(managedEntryStates.location)。
-   ⚠ 刷新只会在 mountMap 里发起一次,首帧必是「未刷新」⇒ loc 空桶时回落老判法,
-     否则开局那一下所有光片会全灭一帧。非【地点】条目(home)同走回落。 */
-function bmState(p: MapNode): 'on' | 'part' | 'off' {
-  const loc = managedEntryStates.location;
-  if (!loc || !Object.keys(loc).length) return p.wb ? 'on' : 'off';
-  const { kind, name } = parseManagedEntryName(p.wb);
-  if (kind !== 'location' || !name) return p.wb ? 'on' : 'off';
-  /* 真实态优先:注册表没登记的地点在这儿会判成 off,而卡上开关已按真实态显示"已开",
-     两个指示物就会互相打脸。 */
-  const real = wbReal[name];
-  if (real) return real.on ? 'on' : 'part';
-  const s = loc[name];
-  if (!s) return 'off';
-  return s.enabled ? 'on' : s.bound ? 'part' : 'off';
-}
-/* 地点卡上的世界书开关要的三样:条目名、开关态、命中份数。
-   ⚠ 注册表(managedEntryStates)只装 localStorage 登记过的地点 ⇒ 查不到时给 unknown 而非
-     "没有绑定":真实存在但未登记的条目照样能开,判死会让开关白白禁掉。 */
-const wbReal: Record<string, { on: boolean; count: number }> = {};
-function wbInfoOf(p: MapNode): { name: string; state: 'on' | 'off' | 'unknown'; count: number } | null {
-  const { kind, name } = parseManagedEntryName(p.wb);
-  if (kind !== 'location' || !name) return null;
-  const real = wbReal[name];
-  if (real) return { name, state: real.on ? 'on' : 'off', count: real.count };
-  const s = managedEntryStates.location?.[name];
-  if (!s) return { name, state: 'unknown', count: 0 };
-  return { name, state: s.enabled ? 'on' : 'off', count: s.count };
-}
-function wbSwitchHtml(p: MapNode): string {
-  const info = wbInfoOf(p);
-  if (!info) return '';
-  const label = info.state === 'on' ? '世界书已开' : info.state === 'off' ? '世界书未开' : '世界书';
-  const cnt = info.count > 1 ? `<b>${info.count}</b>` : '';
-  return `<button class="thm-wbsw" data-l3-wb="1" data-st="${info.state}" type="button"
-    aria-pressed="${info.state === 'on'}" title="${esc(info.name)} · 点击开关该地点世界书条目">
-    <i class="fa-solid fa-book-open"></i><span>${label}</span>${cnt}</button>`;
-}
-/* 世界书刷新是异步的,扫完就地改光片三态,不重排整图(12-16)。 */
-function applyBookmarkStates(rt: MapRT): void {
-  for (const p of mapNodes()) {
-    const el = rt.nodeEls[p.id]; if (!el) continue;
-    const st = bmState(p);
-    const pin = el.querySelector('.thm-pin');
-    const old = el.querySelector<HTMLElement>('.thm-bm');
-    if (st === 'off') { old?.remove(); continue; }
-    if (old) { old.dataset.st = st; continue; }
-    const bm = __doc.createElement('span');
-    bm.className = 'thm-bm'; bm.dataset.st = st;
-    pin?.appendChild(bm);
-  }
-}
-function renderNodes(rt: MapRT): void {
-  const order = allRegionGeo().map(r => r.id);
-  const layout = getMapLayout();
-  for (const p of mapNodes()) {
-    /* 玩家拖过的坐标覆盖种子:落回 MapNode 上,摆位以后一切消费都按它。
-       ⚠ 没覆盖时必须显式写回 sx/sy,不能"保持原样":x/y 是上一次渲染留下的可变量,
-         「重置坐标」清掉存储后若不写回,节点会停在拖走的位置上还报成功。 */
-    const ov = layout.pos?.[p.full];
-    const has = !!ov && typeof ov.x === 'number' && typeof ov.y === 'number';
-    p.x = has ? (ov as { x: number }).x : p.sx;
-    p.y = has ? (ov as { y: number }).y : p.sy;
-    const el = __doc.createElement('div');
-    el.className = 'thm-node';
-    el.dataset.id = p.id; el.dataset.tier = p.tier; el.dataset.rg = p.rg;
-    el.dataset.alt = p.alt;                      // 丝带筛选按这个选,别去读 pin 的 data-mat
-    el.style.left = `${p.x}px`; el.style.top = `${p.y}px`;
-    el.style.setProperty('--rg', paintColor(p.rg));
-    el.style.transitionDelay = `${order.indexOf(p.rg) * 40 + 120}ms`;
-    const pin = __doc.createElement('div');
-    pin.className = 'thm-pin'; pin.dataset.mat = MATS[p.alt] || 'glass';
-    // 灯芯 + 顶饰(SVG 主体):SVG 就是节点本身,珐琅圆饼已由 CSS 移除
-    pin.innerHTML = '<span class="thm-dot"></span>';
-    const cr = __doc.createElement('span');
-    cr.className = 'thm-crown';
-    cr.innerHTML = crownSvg(p.rg, p.alt);
-    pin.appendChild(cr);
-    const st = bmState(p);
-    if (st !== 'off') {
-      const bm = __doc.createElement('span');
-      bm.className = 'thm-bm'; bm.dataset.st = st;
-      pin.appendChild(bm);
-    }
-    el.appendChild(pin);
-    const lb = __doc.createElement('div');
-    lb.className = 'thm-label';
-    // 只写短名:高度层由 pin 材质 + 图例表达,写进标签会让每条宽出四成、挤掉别人
-    lb.textContent = p.short;
-    el.appendChild(lb);
-    rt.nodes.appendChild(el);
-    rt.nodeEls[p.id] = el;
-  }
-}
-/* hover 飞出卡:轻卡浮节点旁,一句 env。屏幕层,相机移动由 applyCam 同步。 */
 let flyNode: string | null = null;
+
 function showFly(rt: MapRT, p: MapNode): void {
   flyNode = p.id;
   placeFly(rt);
@@ -577,8 +50,8 @@ function placeFly(rt: MapRT): void {
   const fly = rt.root.querySelector<HTMLElement>('[data-thm-fly="1"]');
   if (!p || !fly) return;
   fly.innerHTML =
-    `<span class="thm-fly-name">${esc(p.short)}</span>` +
-    `<span class="thm-fly-env">${esc(p.env)}</span>`;
+    `<span class="mk-fly-name">${esc(p.short)}</span>` +
+    `<span class="mk-fly-env">${esc(p.env)}</span>`;
   fly.style.left = `${(p.x * rt.cam.s + rt.cam.x).toFixed(1)}px`;
   fly.style.top = `${(p.y * rt.cam.s + rt.cam.y).toFixed(1)}px`;
   fly.classList.add('show');
@@ -603,7 +76,7 @@ function decorateCurrent(rt: MapRT): void {
   for (const id of Object.keys(rt.nodeEls)) {
     const el = rt.nodeEls[id];
     el.classList.toggle('cur', id === rt.cur);
-    el.querySelectorAll('.thm-beam,.thm-halo,.thm-mote,.thm-vine').forEach(n => n.remove());
+    el.querySelectorAll('.thm-beam,.thm-halo,.thm-mote,.mk-vine').forEach(n => n.remove());
     if (id !== rt.cur) continue;
     const beam = __doc.createElement('div'); beam.className = 'thm-beam';
     phaseLock(beam, 0.30); el.appendChild(beam);
@@ -622,7 +95,7 @@ function decorateCurrent(rt: MapRT): void {
     for (let v = 0; v < VN; v++) {
       const t = ((v + 0.5) / VN) * Math.PI * 2;
       const depth = Math.cos(t);
-      const fl = __doc.createElement('div'); fl.className = 'thm-vine';
+      const fl = __doc.createElement('div'); fl.className = 'mk-vine';
       fl.style.setProperty('--vx', `${(Math.sin(t) * VR).toFixed(1)}px`);
       fl.style.setProperty('--vy', `${-(10 + (v / (VN - 1)) * VH).toFixed(1)}px`);
       fl.style.fontSize = `${(6 + (depth + 1) * 1.6).toFixed(1)}px`;
@@ -661,8 +134,6 @@ const AGG_AT = 0.26;
 const LBL_DENSITY = 0.6, PAR = 0.55;
 const CAP = 190;              // 9.10 视差软饱和上限
 
-function vw(rt: MapRT): number { return rt.vwNow || rt.view.clientWidth; }
-function vh_(rt: MapRT): number { return rt.vhNow || rt.view.clientHeight; }
 function camBounds(rt: MapRT) {
   return {
     minX: vw(rt) - (WORLD_W + MARGIN) * rt.cam.s, maxX: MARGIN * rt.cam.s,
@@ -685,10 +156,17 @@ function overflow(rt: MapRT): { x: number; y: number } {
 function applyCam(rt: MapRT): void {
   rt.world.style.transform =
     `translate3d(${rt.cam.x.toFixed(2)}px,${rt.cam.y.toFixed(2)}px,0) scale(${rt.cam.s.toFixed(4)})`;
+  // 仅当缩放系数实际变化时才更新 --thm-inv 与缩放角标，避免纯平移触发全树 202 节点样式重算
+  const sRounded = +rt.cam.s.toFixed(4);
+  if (rt.lastInvS !== sRounded) {
+    rt.lastInvS = sRounded;
+    try { rt.root.style.setProperty('--thm-inv', (1 / rt.cam.s).toFixed(4)); } catch (e) { void e; }
+    const lv = (rt.zlvEl && rt.zlvEl.isConnected) ? rt.zlvEl : (rt.zlvEl = rt.root.querySelector<HTMLElement>('[data-thm-zlv="1"]'));
+    if (lv) lv.textContent = rt.cam.s.toFixed(2);
+  }
+  syncMini(rt);
   applyClouds(rt);
   if (flyNode) placeFly(rt);
-  const lv = rt.root.querySelector<HTMLElement>('[data-thm-zlv="1"]');
-  if (lv) lv.textContent = rt.cam.s.toFixed(2);
   refreshLOD(rt);
 }
 /* 三层云各自的 transform 只有这一个写入方(9.10),**纯相机视差,只在相机变时调**。
@@ -696,6 +174,8 @@ function applyCam(rt: MapRT): void {
    ⚠ 越界用软饱和 tanh 不用硬 clamp:硬 clamp 一饱和各层撞同一上限,层间速度差消失、纵深没了。 */
 function soft(v: number): number { return CAP * Math.tanh(v / CAP); }
 function applyClouds(rt: MapRT): void {
+  /* 节能档两层云已隐藏、剩余一层静止；拖动时不再写三份 transform。 */
+  if (rt.tier >= 1) return;
   const k = PAR;
   const set = (n: number, fx: number, fy: number) => {
     const el = rt.cloudEls[n - 1];
@@ -715,17 +195,17 @@ function zoomAt(rt: MapRT, px: number, py: number, mul: number): void {
   clampCam(rt); applyCam(rt);
 }
 function animCam(rt: MapRT, tx: number, ty: number, ts: number, ms: number): void {
-  const t0 = performance.now();
+  const t0 = winNow();
   const x0 = rt.cam.x, y0 = rt.cam.y, s0 = rt.cam.s;
-  if (rt.camAnim) cancelAnimationFrame(rt.camAnim);
+  if (rt.camAnim) __win.cancelAnimationFrame(rt.camAnim);
   const step = (now: number) => {
-    const k = Math.min(1, (now - t0) / ms);
+    const k = Math.max(0, Math.min(1, (now - t0) / ms));
     const e = 1 - Math.pow(1 - k, 3);
     rt.cam.x = x0 + (tx - x0) * e; rt.cam.y = y0 + (ty - y0) * e; rt.cam.s = s0 + (ts - s0) * e;
     applyCam(rt);
-    if (k < 1) rt.camAnim = requestAnimationFrame(step); else rt.camAnim = 0;
+    if (k < 1) rt.camAnim = __win.requestAnimationFrame(step); else rt.camAnim = 0;
   };
-  rt.camAnim = requestAnimationFrame(step);
+  rt.camAnim = __win.requestAnimationFrame(step);
 }
 function centerOn(rt: MapRT, wx: number, wy: number, s: number, ms: number): void {
   const ts = Math.min(MAX_S, Math.max(MIN_S, s));
@@ -747,7 +227,10 @@ function bbox(): { x0: number; x1: number; y0: number; y1: number; cx: number; c
   return { x0, x1, y0, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
 }
 function fitScale(rt: MapRT): number {
-  const b = bbox(), pad = 108;
+  /* pad 已按设计稿（w3-map.png）放大到 152：108 时 bbox 只留 108 世界单位边距，
+     进图后最外一圈地名标签压在窗口底边上（「云阶天梯」被切一半），也看不到大陆外缘。
+     设计稿是"整块大陆 + 四周云海"都在框内，所以边距取到 152。 */
+  const b = bbox(), pad = 152;
   const s = Math.min(vw(rt) / (b.x1 - b.x0 + pad * 2), vh_(rt) / (b.y1 - b.y0 + pad * 2));
   // 下限必须 ≥ AGG_AT:否则一进图就掉进聚合带,看到的是几颗球不是地图
   return Math.max(AGG_AT + 0.02, Math.min(1.05, s));
@@ -767,6 +250,7 @@ function refreshLOD(rt: MapRT, force?: boolean): void {
   if (!force && Math.abs(rt.cam.s - rt.lodAt) < 0.004) return;
   rt.lodAt = rt.cam.s;
   rt.nodes.style.setProperty('--lblk', lblScale(rt).toFixed(3));
+  rt.nodes.dataset.z = rt.cam.s < 0.48 ? 'far' : rt.cam.s < 0.85 ? 'mid' : rt.cam.s >= 1.35 ? 'close' : 'near';
   const agg = rt.cam.s < AGG_AT;
   const all = mapNodes();
   /* ⚠ 泛区不许聚合:它的点撒满整张图,聚成一颗球会压在枢纽头上,
@@ -778,7 +262,7 @@ function refreshLOD(rt: MapRT, force?: boolean): void {
     let ce = rt.clusterEls[k];
     if (should && !ce) {
       ce = __doc.createElement('div');
-      ce.className = 'thm-cluster';
+      ce.className = 'mk-cluster';
       ce.style.setProperty('--rg', paintColor(k));
       ce.style.left = `${r.cx}px`; ce.style.top = `${r.cy}px`;
       ce.innerHTML = `<div class="thm-cluster-bub">${members.length}</div>` +
@@ -836,7 +320,7 @@ function refreshLOD(rt: MapRT, force?: boolean): void {
 function syncPlates(rt: MapRT): void {
   const kk = lblScale(rt);
   for (const k of Object.keys(rt.plateAt)) {
-    const g = rt.gIsles.querySelector<SVGGElement>(`.thm-isle-nameplate[data-rg="${k}"]`);
+    const g = rt.gIsles.querySelector<SVGGElement>(`.mk-rgname-g[data-rg="${k}"]`);
     if (!g) continue;
     const a = rt.plateAt[k];
     g.setAttribute('transform', `translate(${a.cx},${a.cy}) scale(${kk.toFixed(3)}) translate(${-a.cx},${-a.cy})`);
@@ -861,7 +345,7 @@ function measureLabels(rt: MapRT): void {
   const s = rt.cam.s || 1;
   for (const p of mapNodes()) {
     const el = rt.nodeEls[p.id]; if (!el) continue;
-    const lb = el.querySelector<HTMLElement>('.thm-label'); if (!lb) continue;
+    const lb = el.querySelector<HTMLElement>('.mk-label'); if (!lb) continue;
     const a = el.getBoundingClientRect(), b = lb.getBoundingClientRect();
     if (!b.width) continue;
     rt.lblBox[p.id] = {
@@ -884,13 +368,13 @@ function paintRibbon(rt: MapRT): void {
   for (const a of ALT_ORDER) {
     const n = cnt[a] || 0;
     const b = __doc.createElement('div');
-    b.className = 'rbb'; b.dataset.alt = a;
+    b.className = 'mk-rbb'; b.dataset.alt = a;
     b.style.setProperty('--rbc', ALT_RBC[a]);
     b.style.flexBasis = `${((100 * n) / (tot || 1)).toFixed(2)}%`;   // 按百分比分,容器高度变了不用改
     b.title = `${ALT_CN[a]} · ${n} 处(点击只看这一层)`;
     b.setAttribute('role', 'button');
     b.tabIndex = 0;
-    b.innerHTML = `<span class="rbn">${n}</span>`;
+    b.innerHTML = `<span class="rbl">${esc(ALT_CN[a])}</span><span class="rbn">${n}</span>`;
     box.appendChild(b);
   }
 }
@@ -901,14 +385,19 @@ function setAltFocus(rt: MapRT, a: string, preview?: boolean): void {
   if (a) rt.nodes.dataset.altFocus = a; else delete rt.nodes.dataset.altFocus;
   if (preview) return;
   const box = rt.root.querySelector<HTMLElement>('[data-thm-ribbon="1"]');
-  box?.querySelectorAll<HTMLElement>('.rbb').forEach(e => {
+  box?.querySelectorAll<HTMLElement>('.mk-rbb').forEach(e => {
     e.classList.toggle('on', e.dataset.alt === rt.altFocus);
   });
 }
 
 function setTier(rt: MapRT, t: number): void {
   rt.tier = t;
-  rt.shell.classList.toggle('thm-tier1', t >= 1);
+  /* 新版粉白舆图的 shell 就是 .mk-wrap(root)。类与属性都落在 root，
+     不再只依赖旧版 .thm-shell 的样式钩子；属性同时供真实酒馆探针核验。 */
+  rt.root.classList.toggle('thm-tier1', t >= 1);
+  rt.root.dataset.thmTier = String(t);
+  if (rt.shell !== rt.root) rt.shell.classList.toggle('thm-tier1', t >= 1);
+  if (t < 1) applyClouds(rt);
 }
 /* 10 三个氛围/画质开关的统一落地:intro auto 时交给 8.12 自动降级。 */
 function applyPerfTier(rt: MapRT): void {
@@ -916,12 +405,23 @@ function applyPerfTier(rt: MapRT): void {
   if (rt.reduceMotion) { rt.lockTier = true; setTier(rt, MAX_TIER); return; }
   /* 存储里可能是字符串旧值(JSON.parse),统一 Number() 归一。 */
   const n = Number(getMapCfg().perfTier);
-  if (Number.isNaN(n)) { rt.lockTier = false; return; }   // auto
+  if (Number.isNaN(n)) {
+    /* 从手动节能切回自动时应先恢复高画质，再让真实帧率决定是否降级；
+       旧实现只解锁、不清 tier，界面会永久停在节能，看起来像档位又失效。 */
+    const wasLocked = rt.lockTier;
+    rt.lockTier = false;
+    if (wasLocked) {
+      setTier(rt, 0);
+      rt.fpsHist = []; rt.lowStreak = 0; rt.slowRun = 0;
+      rt.lastDegrade = winNow();
+    }
+    return;
+  }
   /* 中/低(0/1)同落满档,高(2)归 0。 */
   rt.lockTier = true; setTier(rt, n >= 2 ? 0 : MAX_TIER);
 }
 function applyVisualCfg(rt: MapRT): void {
-  rt.shell.classList.toggle('thm-nb', !getMapCfg().breath);
+  rt.shell.setAttribute('data-breath', getMapCfg().breath ? '1' : '0');
   applyPerfTier(rt);
   applyPhase(rt);
   refreshAtmosphere(rt);
@@ -929,7 +429,15 @@ function applyVisualCfg(rt: MapRT): void {
 }
 
 /* ===================== 主循环 ===================== */
+function ensureLoop(rt: MapRT): void {
+  if (rt.rafId || RT !== rt) return;
+  rt.lastT = winNow();
+  rt.rafId = __win.requestAnimationFrame(t => loop(rt, t));
+}
+
 function loop(rt: MapRT, now: number): void {
+  if (RT !== rt) { rt.rafId = 0; return; }
+  rt.rafId = 0;
   const dt = now - rt.lastT;
   rt.lastT = now;
   const fps = 1000 / Math.max(1, dt);
@@ -938,10 +446,14 @@ function loop(rt: MapRT, now: number): void {
     { hist: rt.fpsHist, streak: rt.lowStreak, frames: rt.frames, slowRun: rt.slowRun }, dt, fps);
   rt.fpsHist = sm.hist; rt.lowStreak = sm.streak; rt.slowRun = sm.slowRun;
   // 惯性
+  let moving = !!rt.drag;
   if (!rt.drag && (Math.abs(rt.vel.x) > 0.05 || Math.abs(rt.vel.y) > 0.05)) {
     rt.cam.x += rt.vel.x; rt.cam.y += rt.vel.y;
     rt.vel.x *= 0.92; rt.vel.y *= 0.92;
     clampCam(rt, true); applyCam(rt);
+    moving = true;
+  } else if (!rt.drag) {
+    rt.vel.x = 0; rt.vel.y = 0;
   }
   // 橡皮筋回弹
   if (!rt.drag) {
@@ -949,6 +461,7 @@ function loop(rt: MapRT, now: number): void {
     if (Math.abs(o.x) > 0.4 || Math.abs(o.y) > 0.4) {
       rt.cam.x -= o.x * 0.16; rt.cam.y -= o.y * 0.16;
       applyCam(rt);
+      moving = true;
     }
   }
   const vd = degradeVerdict({
@@ -961,18 +474,21 @@ function loop(rt: MapRT, now: number): void {
   /* 读数走独立 EMA,判定窗每满窗清空,借它显示会闪空白。
      ⚠ 门限取 STALL_DT 不取 LONG_DT:后者会把真卡的每一帧挡掉,读数冻在开局那帧。 */
   if (dt <= STALL_DT) rt.fpsShow = rt.fpsShow ? rt.fpsShow + (fps - rt.fpsShow) * 0.08 : fps;
-  if (rt.fpsShow) {
+  /* FPS 只是仪表，不值得每帧查 DOM/解析 HTML。缓存节点、每 250ms 最多刷一次；
+     判定仍逐帧进行，不会因此推迟自动降级。 */
+  if (rt.fpsShow && (!rt.perfTxt || now - rt.perfAt >= 250)) {
+    rt.perfAt = now;
     const txt = `fps <b>${rt.fpsShow.toFixed(0)}</b>  档 <b>${rt.tier}</b>${rt.lockTier ? ' 锁' : ''}`;
-    if (txt !== rt.perfTxt) {          // 每帧重写 innerHTML 会白付一次解析 + 重排
+    if (txt !== rt.perfTxt) {
       rt.perfTxt = txt;
-      const pe = rt.root.querySelector<HTMLElement>('[data-thm-perf="1"]');
-      if (pe) {
-        pe.innerHTML = txt;
-        pe.classList.toggle('warn', rt.tier > 0);
+      if (rt.perfEl) {
+        rt.perfEl.innerHTML = txt;
+        rt.perfEl.classList.toggle('warn', rt.tier > 0);
       }
     }
   }
-  rt.rafId = requestAnimationFrame(t => loop(rt, t));
+  // 仅在拖拽/惯性滑动/橡皮筋回弹期间继续排帧，静止时自动停帧省电
+  if (moving) rt.rafId = __win.requestAnimationFrame(t => loop(rt, t));
 }
 
 /* ===================== 4.4 时相 ===================== */
@@ -989,6 +505,10 @@ function applyPhase(rt: MapRT): DayPhase {
   ss.setProperty('--thm-glow-lv', q.glow);
   ss.setProperty('--thm-wick-lv', q.wick);
   rt.shell.classList.toggle('night', ph === 'night');
+  /* 夜态同时落成属性：新舆图（.th-map-stage[data-night]）走属性选择器，
+     旧 .thm-* 走 .night 类 —— 两条线并存，谁也不影响谁。 */
+  const stageEl = rt.root.closest('.th-map-stage') as HTMLElement | null;
+  if (stageEl) { if (ph === 'night') stageEl.setAttribute('data-night', '1'); else stageEl.removeAttribute('data-night'); }
   /* 深夜的字色:token 已声明在 .thm-shell 上,覆盖它只影响地图子树。
      ⚠ 不许给 .thm-dot 逐节点写行内 box-shadow:行内优先级最高,会顶掉跟灯芯量联动的那两层发光。 */
   ss.setProperty('--thw-text', ph === 'night' ? '#f2ecf8' : '#1b1620');
@@ -1017,7 +537,7 @@ function refreshAtmosphere(rt: MapRT): void {
   rt.shell.dataset.weather = cfg.weather ? (SEASON_WX[seasonOf(clk.month)] || '') : '';
   const want = cfg.festival ? festivalRegions(clk.month, clk.day) : null;
   for (const id of Object.keys(rt.nodeEls)) {
-    const p = nodeById(id), pin = rt.nodeEls[id].querySelector<HTMLElement>('.thm-pin');
+    const p = nodeById(id), pin = rt.nodeEls[id].querySelector<HTMLElement>('.mk-pin, .thm-pin');
     if (!p || !pin) continue;
     const old = pin.querySelector('.thm-fest');
     if (want?.has(p.rg)) {
@@ -1217,6 +737,20 @@ function cardHtml(p: MapNode, cast: string[]): string {
   const looks = looksArr.length ? `<span class="thm-looks">${looksArr.join('')}</span>` : '';
   const un = p.un ? `<button class="thm-hot thm-hot-only" data-l3-obj="${esc(p.un)}" type="button"><i></i>${esc(p.un)}</button>` : '';
   const kw = p.short || p.full;
+  const placeEvo = getPlaces().find(x => x.name === p.full || x.name === p.short || x.name === p.id);
+  const placeEvoHtml = placeEvo
+    ? `<div class="thm-l3-placeevo" data-l3-place-evo="1" style="margin:6px 14px 0;padding:8px 10px;border-radius:10px;background:rgba(255,244,248,.92);border:1px solid rgba(239,106,128,.22);font-size:12px;display:grid;gap:4px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <b style="color:#b8435b"><i class="fa-solid fa-satellite-dish"></i> 此刻镜头外动静</b>
+          <button class="thm-btn" data-l3-place-run="${esc(placeEvo.name)}" type="button" style="font-size:11px;padding:2px 8px">单推此处近况</button>
+        </div>
+        <div>${esc(placeEvo.busy || '（尚无最新动静，点右上按钮推演）')}</div>
+        ${(placeEvo.who || placeEvo.mood || placeEvo.traces) ? `<div style="font-size:11px;opacity:.78">${[placeEvo.who ? `出没：${placeEvo.who}` : '', placeEvo.mood ? `氛围：${placeEvo.mood}` : '', placeEvo.traces ? `留痕：${placeEvo.traces}` : ''].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
+      </div>`
+    : `<div class="thm-l3-placeevo" data-l3-place-evo="1" style="margin:6px 14px 0;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.78);border:1px dashed rgba(239,106,128,.26);font-size:11.5px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span style="opacity:.78"><i class="fa-solid fa-location-dot"></i> 此地尚未纳入后台「地点演化」追踪</span>
+        <button class="thm-btn" data-l3-place-track="1" type="button" style="font-size:11px;padding:2px 8px">加入地点演化</button>
+      </div>`;
   return `<div class="thm-l3-card" data-l3-card="1" style="--rg:${paintColor(p.rg)}">
   <div class="thm-l3-art">${art ? `<img src="${esc(art)}" alt="">` : ''}</div>
   ${art ? '' : `<div class="thm-l3-artnote">${esc(COPY.noArt)}</div>`}
@@ -1229,6 +763,7 @@ function cardHtml(p: MapNode, cast: string[]): string {
     <button class="thm-btn" data-l3-act="close" aria-label="关闭">✕</button>
   </div>
   <div class="thm-ruletext" data-l3-ruletext="1"></div>
+  ${placeEvoHtml}
   <div class="thm-stage">
     ${art ? '' : `<div class="thm-l3-kw">${esc(kw)}</div>`}
     <div class="thm-band">${un}${hots}${looks}</div>
@@ -1310,22 +845,22 @@ const TYPE_CPS = 48;
 function typeScene(rt: MapRT, text: string): void {
   const el = cardQ<HTMLElement>(rt, '[data-l3-scene="1"]');
   if (!el) return;
-  if (rt.card) { clearInterval(rt.card.typer); rt.card.typer = 0; }
+  if (rt.card) { __win.clearInterval(rt.card.typer); rt.card.typer = 0; }
   el.textContent = '';
   el.classList.add('typing');
-  const t0 = performance.now();
+  const t0 = winNow();
   const id = __win.setInterval(() => {
-    if (!rt.card || RT !== rt) { clearInterval(id); return; }
-    const n = Math.floor((performance.now() - t0) / 1000 * TYPE_CPS);
+    if (!rt.card || RT !== rt) { __win.clearInterval(id); return; }
+    const n = Math.floor((winNow() - t0) / 1000 * TYPE_CPS);
     el.textContent = text.slice(0, n);
-    if (n >= text.length) { clearInterval(id); rt.card.typer = 0; el.classList.remove('typing'); }
+    if (n >= text.length) { __win.clearInterval(id); rt.card.typer = 0; el.classList.remove('typing'); }
   }, 42);
   if (rt.card) rt.card.typer = id;
 }
 function skipType(rt: MapRT, text: string): void {
   const el = cardQ<HTMLElement>(rt, '[data-l3-scene="1"]');
   if (!rt.card?.typer || !el) return;
-  clearInterval(rt.card.typer); rt.card.typer = 0;
+  __win.clearInterval(rt.card.typer); rt.card.typer = 0;
   el.textContent = text; el.classList.remove('typing');
 }
 
@@ -1338,7 +873,8 @@ function sceneText(p: MapNode): string {
   return raw ? raw : `${PHASES[ph].n}。${p.env}`;
 }
 function openPlaceCard(rt: MapRT, p: MapNode): void {
-  const cast = presentCast();
+  // 仅当点击的是主角当前所在地点时展示 MVU 在场角色，避免远方地点错显随行同伴
+  const cast = rt.cur && p.id === rt.cur ? presentCast() : [];
   rt.card = { id: p.id, verb: '', obj: '', power: 1, typer: 0, cast, custom: false };
   rt.l3.innerHTML = cardHtml(p, cast);
   /* 先 offsetWidth 逼出 style resolve 再加类:地图跑在常 0 尺寸的 iframe,
@@ -1351,18 +887,102 @@ function openPlaceCard(rt: MapRT, p: MapNode): void {
 }
 function closePlaceCard(rt: MapRT): void {
   if (!rt.card) return;
-  if (rt.card.typer) clearInterval(rt.card.typer);
+  if (rt.card.typer) __win.clearInterval(rt.card.typer);
   rt.card = null;
   rt.l3.classList.remove('show');
   rt.l3.innerHTML = '';
   try { rt.shell.focus(); } catch { /* 焦点回不去不影响关闭 */ }
 }
+/** 卡内的单行横向词组带（设施/景观、附近地点）。
+ *
+ * 这些带子原来是 `flex-wrap:wrap` 铺开，光胶囊就吃掉 6 行、正文被挤成两行，
+ * 所以粉白版压成 `overflow-x:auto` 的单行。但桌面鼠标没有横向滚轮：
+ *   · 滚轮只有 deltaY，浏览器不会替 `overflow-x` 容器转成横滚；
+ *   · 胶囊是按钮，按住拖动既不选中也不滚，等于这条路走不通。
+ * 这里补三件事：滚轮纵向→横向、按住拖拽、拖完吞掉随之而来的那次 click
+ * （否则一拖就误选了胶囊、把卡重渲染掉）。
+ * 只在真的溢出时才接管，没溢出时滚轮照常滚外层页面。 */
+function bindBands(rt: MapRT): void {
+  const SEL = '.thm-band, .thm-navrow';
+  const sig = { signal: rt.ac.signal };
+  const overflowX = (el: HTMLElement) => el.scrollWidth - el.clientWidth;
+  let drag: { el: HTMLElement; x: number; left: number; moved: number } | null = null;
+  let swallowUntil = 0;
+
+  rt.l3.addEventListener('wheel', e => {
+    const el = (e.target as HTMLElement).closest?.(SEL) as HTMLElement | null;
+    if (!el) return;
+    const max = overflowX(el);
+    if (max <= 1) return;
+    /* 横向滚轮优先（触控板双指横滑），否则拿竖向滚轮顶 */
+    const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    /* 已经到底还想往外滚，就交还给外层 —— 别把整页/卡的滚动锁死 */
+    if ((el.scrollLeft <= 0 && d < 0) || (el.scrollLeft >= max - 1 && d > 0)) return;
+    e.preventDefault();
+    el.scrollLeft = Math.max(0, Math.min(max, el.scrollLeft + d));
+  }, { passive: false, signal: rt.ac.signal });
+
+  rt.l3.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    const el = (e.target as HTMLElement).closest?.(SEL) as HTMLElement | null;
+    if (!el || overflowX(el) <= 1) return;
+    drag = { el, x: e.clientX, left: el.scrollLeft, moved: 0 };
+  }, sig);
+
+  rt.l3.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x;
+    if (Math.abs(dx) > drag.moved) drag.moved = Math.abs(dx);
+    if (drag.moved < 4) return;      // 4px 以内仍算点击，不抢
+    if (!drag.el.hasPointerCapture?.(e.pointerId)) {
+      try { drag.el.setPointerCapture(e.pointerId); } catch { /* 退回普通事件流 */ }
+    }
+    drag.el.classList.add('is-drag');
+    drag.el.scrollLeft = drag.left - dx;
+    e.preventDefault();
+  }, sig);
+
+  const endDrag = () => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    d.el.classList.remove('is-drag');
+    if (d.el.hasPointerCapture?.(1)) { /* capture 由浏览器在 pointerup 自动释放 */ }
+    /* 拖过就不是点击：留 300ms 窗口把紧随其后的 click 吃掉 */
+    if (d.moved >= 4) swallowUntil = performance.now() + 300;
+  };
+  rt.l3.addEventListener('pointerup', endDrag, sig);
+  rt.l3.addEventListener('pointercancel', endDrag, sig);
+  rt.l3.addEventListener('click', e => {
+    if (performance.now() >= swallowUntil) return;
+    swallowUntil = 0;
+    e.stopPropagation();
+    e.preventDefault();
+  }, { capture: true, signal: rt.ac.signal });
+}
+
 /** 卡内一处委托。返回 true = 已消费,别让外层再当地图操作处理。 */
 function onCardClick(rt: MapRT, t: HTMLElement): boolean {
   const c = rt.card;
   const p = c ? nodeById(c.id) : null;
   if (!c || !p) return false;
   if (t.closest('[data-l3-act="close"]')) { closePlaceCard(rt); return true; }
+  if (t.closest('[data-l3-place-track="1"]')) {
+    addPlace(p.full, p.wb || undefined);
+    thToast(`已将「${p.full}」加入后台地点演化`, 'success');
+    openPlaceCard(rt, p);
+    return true;
+  }
+  const runEvoBtn = t.closest<HTMLElement>('[data-l3-place-run]');
+  if (runEvoBtn) {
+    const pname = runEvoBtn.dataset.l3PlaceRun || p.full;
+    runEvoBtn.setAttribute('disabled', 'disabled');
+    runEvoBtn.textContent = '推演中…';
+    void runSinglePlaceAdvance(pname).finally(() => {
+      if (RT === rt && rt.card?.id === p.id) openPlaceCard(rt, p);
+    });
+    return true;
+  }
   if (t.closest('[data-l3-wb="1"]')) { void toggleCardWb(rt, p); return true; }
   if (t.closest('[data-l3-prev-reset="1"]')) {
     if (c.custom) { c.custom = false; syncCard(rt); }
@@ -1501,6 +1121,7 @@ async function goPlace(rt: MapRT, p: MapNode): Promise<void> {
         const u = d[uk] as Record<string, unknown> | undefined;
         if (u) setLeaf(u, '位置', p.full);
         saveData(d as Record<string, any>);
+        try { renderCurrent(); } catch { /* ignore */ }
       }
     } catch (e) { void e; thToast('位置没写进变量,只记了日志', 'warn'); }
     logVisit(p.full);
@@ -1528,6 +1149,8 @@ async function goPlace(rt: MapRT, p: MapNode): Promise<void> {
 function bindEvents(rt: MapRT): void {
   const sig = { signal: rt.ac.signal };
   rt.view.addEventListener('wheel', e => {
+    /* 抽屉/地点卡自己的滚轮用于滚动正文，不能顺手缩放背后的地图。 */
+    if ((e.target as HTMLElement).closest?.('.mk-drawer,.mk-l3')) return;
     e.preventDefault();
     const r = rt.view.getBoundingClientRect();
     zoomAt(rt, e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? ZSTEP : 1 / ZSTEP);
@@ -1535,12 +1158,17 @@ function bindEvents(rt: MapRT): void {
 
   rt.view.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
-    const node = (e.target as HTMLElement).closest?.('.thm-node') as HTMLElement | null;
+    const target = e.target as HTMLElement;
+    /* 缩放/归位/小地图/抽屉等控件不是拖图起点。旧流程会先进入 drag，
+       手点稍有位移就 setPointerCapture，随后 click 被改写到 view，按钮静默失效。 */
+    if (target.closest?.('button,input,select,textarea,a,[data-thm-act],.mk-mini,.mk-drawer,.mk-l3')) return;
+    const node = target.closest?.('.mk-node') as HTMLElement | null;
     if (node && rt.view.classList.contains('edit')) { startNodeDrag(rt, e, node); return; }
     rt.drag = { px: e.clientX, py: e.clientY, t: performance.now(), moved: 0 };
     rt.moved = 0;                        // 位移量的寿命是一次手势,不许跨手势留到下一发 click
     rt.vel.x = rt.vel.y = 0;
     rt.view.classList.add('dragging');
+    ensureLoop(rt);
   }, sig);
   rt.view.addEventListener('pointermove', e => {
     if (rt.nodeDrag) { moveNodeDrag(rt, e); return; }
@@ -1562,7 +1190,13 @@ function bindEvents(rt: MapRT): void {
     rt.cam.x += dx * (o.x ? 0.34 : 1);   // 越界时位移打三折 = 橡皮筋阻尼
     rt.cam.y += dy * (o.y ? 0.34 : 1);
     rt.vel.x = (dx / dt) * 16; rt.vel.y = (dy / dt) * 16;
-    clampCam(rt, true); applyCam(rt);
+    clampCam(rt, true);
+    if (!rt.panRaf) {
+      rt.panRaf = __win.requestAnimationFrame(() => {
+        rt.panRaf = 0;
+        if (RT === rt) applyCam(rt);
+      });
+    }
   }, sig);
   const endDrag = (e?: PointerEvent) => {
     if (rt.nodeDrag) { endNodeDrag(rt); return; }
@@ -1574,6 +1208,7 @@ function bindEvents(rt: MapRT): void {
     rt.dragCap = false;
     rt.moved = moved;                    // 紧随其后那一发 click 靠它判是拖是点
     if (moved <= DRAG_MIN) { rt.vel.x = rt.vel.y = 0; }
+    else { ensureLoop(rt); }
     saveCam(rt.cam.x, rt.cam.y, rt.cam.s);   // 12-20 相机位跨刷新保留
   };
   rt.view.addEventListener('pointerup', endDrag, sig);
@@ -1581,11 +1216,11 @@ function bindEvents(rt: MapRT): void {
 
   // 双击节点 = 居中 + 轻推近(9.9)
   rt.view.addEventListener('dblclick', e => {
-    const node = (e.target as HTMLElement).closest?.('.thm-node') as HTMLElement | null;
+    const node = (e.target as HTMLElement).closest?.('.mk-node') as HTMLElement | null;
     if (!node) return;
     /* 第二击到了 ⇒ 撤掉单击排的开卡,双击只居中。两者共用同一个目标,
        不撤就会既居中又开卡,而开的那张还盖住刚居中的画面。 */
-    if (rt.cardWait) { clearTimeout(rt.cardWait); rt.cardWait = 0; }
+    if (rt.cardWait) { __win.clearTimeout(rt.cardWait); rt.cardWait = 0; }
     const p = nodeById(node.dataset.id || '');
     if (p) centerOn(rt, p.x, p.y, Math.min(MAX_S, rt.cam.s * 1.5), 420);
   }, sig);
@@ -1601,17 +1236,28 @@ function bindEvents(rt: MapRT): void {
   // 顶栏 / 缩放条 / 编辑条:一处委托,按 data-thm-act 分派
   rt.root.addEventListener('click', e => {
     /* 抽屉开着、点的是抽屉外 → 先关抽屉,不落到地图操作。 */
+    /* 点抽屉外先收抽屉；但这一击若落在顶栏按钮上，收完还要放行去执行那个动作 ——
+       否则「开着设置再点已开书」会被吞掉，看起来像按钮坏了。 */
+    const topAct = (e.target as HTMLElement).closest?.('[data-thm-act]');
     const dd = rt.setDrawer;
-    if (!dd.hidden && !dd.contains(e.target as Node)) { closeSettings(rt); return; }
-    if (!rt.books.hidden && !rt.books.contains(e.target as Node)) { closeBooks(rt); return; }
+    if (!dd.hidden && !dd.contains(e.target as Node)) { closeSettings(rt); if (!topAct) return; }
+    if (!rt.books.hidden && !rt.books.contains(e.target as Node)) { closeBooks(rt); if (!topAct) return; }
     /* 卡内点击最先判:卡是 root 的后代,事件会冒到这儿,不先吃掉就会被
        下面几条当成地图操作(如卡面落在某个 cluster 上就跳去聚焦那个辖区)。 */
     if (rt.card && onCardClick(rt, e.target as HTMLElement)) return;
+    if ((e.target as HTMLElement).closest?.('[data-tag-clear]')) {
+      rt.tagFilter = '';
+      applyFilter(rt);
+      refreshTagPop(rt);
+      return;
+    }
     const chip = (e.target as HTMLElement).closest?.('.thm-tagchip') as HTMLElement | null;
     if (chip && !chip.classList.contains('empty')) { pickTag(rt, chip.dataset.tagVal || ''); return; }
+    /* 弹窗自身吃掉剩余点击（标题、页脚），别让它穿透到地图上去 */
+    if (!rt.tagpop.hidden && rt.tagpop.contains(e.target as Node)) return;
     const t = (e.target as HTMLElement).closest?.('[data-thm-act]') as HTMLElement | null;
     if (t) { void onAct(rt, t.dataset.thmAct || ''); return; }
-    const node = (e.target as HTMLElement).closest?.('.thm-node') as HTMLElement | null;
+    const node = (e.target as HTMLElement).closest?.('.mk-node') as HTMLElement | null;
     if (node && !rt.view.classList.contains('edit')) {
       /* 拖完浏览器会补一发 click,落点还在节点上 ⇒ 一拖就开卡。按位移量挡掉。 */
       if (rt.moved > DRAG_MIN) { rt.moved = 0; return; }
@@ -1619,13 +1265,25 @@ function bindEvents(rt: MapRT): void {
       /* 单击开卡与双击居中抢同一个目标:先等 DBL_WAIT,没等到第二击才开。
          直接开的话第一击就把卡铺上来,第二击落在卡上,dblclick 永远凑不齐。 */
       if (p) {
-        if (rt.cardWait) clearTimeout(rt.cardWait);
+        if (rt.cardWait) __win.clearTimeout(rt.cardWait);
         rt.cardWait = __win.setTimeout(() => { rt.cardWait = 0; if (RT === rt) openPlaceCard(rt, p); }, DBL_WAIT);
       }
       return;
     }
     const cl = (e.target as HTMLElement).closest?.('[data-thm-cluster]') as HTMLElement | null;
     if (cl) { focusRegion(rt, cl.dataset.thmCluster || ''); return; }
+    // 小舆图点按移动视野：把点击落在 SVG 内的归一化坐标映射到世界坐标并平滑居中
+    const mini = (e.target as HTMLElement).closest?.('.mk-mini') as HTMLElement | null;
+    if (mini) {
+      const svgEl = (mini.querySelector('[data-mk-mini-svg="1"]') as HTMLElement | null) || mini;
+      const r = svgEl.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        const rx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+        const ry = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+        centerOn(rt, rx * WORLD_W, ry * WORLD_H, rt.cam.s, 260);
+      }
+      return;
+    }
     const here = (e.target as HTMLElement).closest?.('[data-thm-here="1"]');
     if (here) focusCur(rt);
   }, sig);
@@ -1633,7 +1291,7 @@ function bindEvents(rt: MapRT): void {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const here = (e.target as HTMLElement).closest?.('[data-thm-here="1"]');
     if (here) { e.preventDefault(); focusCur(rt); return; }
-    const rb = (e.target as HTMLElement).closest?.('.rbb') as HTMLElement | null;
+    const rb = (e.target as HTMLElement).closest?.('.mk-rbb') as HTMLElement | null;
     if (rb) { e.preventDefault(); toggleAlt(rt, rb.dataset.alt || ''); }
   }, sig);
 
@@ -1660,18 +1318,19 @@ function bindEvents(rt: MapRT): void {
     if (rt.tagpop.hidden) return;
     if (rt.tagpop.contains(e.target as Node) || (e.target as HTMLElement).closest?.('[data-thm-act="tags"]')) return;
     rt.tagpop.hidden = true;
+    syncTopState(rt);
   }, sig);
 
   // 丝带三档态机
   const ribbon = rt.root.querySelector<HTMLElement>('[data-thm-ribbon="1"]');
   if (ribbon) {
     ribbon.addEventListener('mouseover', e => {
-      const b = (e.target as HTMLElement).closest?.('.rbb') as HTMLElement | null;
+      const b = (e.target as HTMLElement).closest?.('.mk-rbb') as HTMLElement | null;
       if (b) setAltFocus(rt, b.dataset.alt || '', true);
     }, sig);
     ribbon.addEventListener('mouseleave', () => setAltFocus(rt, rt.altFocus, true), sig);
     ribbon.addEventListener('click', e => {
-      const b = (e.target as HTMLElement).closest?.('.rbb') as HTMLElement | null;
+      const b = (e.target as HTMLElement).closest?.('.mk-rbb') as HTMLElement | null;
       if (b) toggleAlt(rt, b.dataset.alt || '');
     }, sig);
   }
@@ -1679,14 +1338,14 @@ function bindEvents(rt: MapRT): void {
   /* hover 飞出卡:按住/拖拽时不出卡。 */
   rt.nodes.addEventListener('mouseover', e => {
     if (rt.drag || rt.nodeDrag || rt.view.classList.contains('dragging')) return;
-    const node = (e.target as HTMLElement).closest?.('.thm-node') as HTMLElement | null;
+    const node = (e.target as HTMLElement).closest?.('.mk-node') as HTMLElement | null;
     if (!node) { hideFly(rt); return; }
     const p = nodeById(node.dataset.id || '');
     if (!p) { hideFly(rt); return; }
     showFly(rt, p);
   }, sig);
   rt.nodes.addEventListener('mouseout', e => {
-    const node = (e.target as HTMLElement).closest?.('.thm-node') as HTMLElement | null;
+    const node = (e.target as HTMLElement).closest?.('.mk-node') as HTMLElement | null;
     if (node) hideFly(rt);
   }, sig);
 
@@ -1751,10 +1410,95 @@ function toggleAlt(rt: MapRT, a: string): void {
   rt.altFocus = rt.altFocus === a ? '' : a;   // 再点同一带 = 解锁
   setAltFocus(rt, rt.altFocus);
 }
+function openCustomPlacesPanel(rt: MapRT, isRefresh = false): void {
+  const pack = getActiveWorldPack();
+  const isFrostMoon = pack.id === 'frost_moon';
+  const managedLocs = Object.keys(getManagedItems('location') || {});
+  const trackedPlaces = getPlaces();
+  const trackedByName = new Map(trackedPlaces.map(p => [p.name, p]));
+  const customList = getCustomMapPlaces();
+  const allNames = new Set<string>([...customList.map(c => c.name), ...trackedPlaces.map(p => p.name), ...managedLocs]);
+  const rows = [...allNames].map(name => {
+    const custom = customList.find(c => c.name === name);
+    const evo = trackedByName.get(name);
+    return `<div style="display:grid;gap:6px;padding:10px 12px;border-radius:12px;border:1px solid #f0dfe8;background:#fff">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div><b>${esc(name)}</b>${custom?.region ? ` <span style="font-size:11px;opacity:.7">· ${esc(custom.region)}</span>` : ''}${evo ? ` <span style="font-size:11px;color:#b8435b;background:#fff0f4;padding:1px 6px;border-radius:999px">演化追踪中</span>` : ''}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${evo
+            ? `<button class="th-btn th-btn-mini" data-cp-run="${esc(name)}" type="button">单推近况</button>`
+            : `<button class="th-btn th-btn-mini" data-cp-track="${esc(name)}" type="button">加入演化</button>`}
+          ${custom ? `<button class="th-btn th-btn-mini" data-cp-del="${esc(custom.id)}" type="button" style="color:#c93d5a">删除</button>` : ''}
+        </div>
+      </div>
+      ${custom?.desc ? `<div style="font-size:12px;opacity:.82">${esc(custom.desc)}</div>` : ''}
+      ${evo?.busy ? `<div style="font-size:12px;color:#8a4054;background:#fff7fa;padding:6px 8px;border-radius:8px"><b>镜头外动静：</b>${esc(evo.busy)}${evo.mood ? ` · 氛围：${esc(evo.mood)}` : ''}</div>` : ''}
+    </div>`;
+  }).join('');
+  const html = `<div data-cp-root style="padding:16px;display:grid;gap:12px;max-height:74vh;overflow:auto">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <div>
+        <div style="font-size:14px;font-weight:700">当前世界观：${esc(pack.name)}</div>
+        <div style="font-size:12px;opacity:.76">${isFrostMoon ? '霜月仙宫模式已自带 202+ 画卷节点；此处可补充你的自定义地点或集中查看地点演化动静。' : '非霜月世界观下，系统自动聚合已绑定的地点资产与自定义节点，可直接纳入「地点演化」并追踪镜头外近况。'}</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="th-btn th-btn-mini" data-cp-back type="button">← 返回地图</button>
+        <button class="th-btn th-btn-mini th-btn-primary" data-cp-add type="button">＋ 新建自定义地点</button>
+      </div>
+    </div>
+    <div style="display:grid;gap:8px">${rows || '<div style="text-align:center;padding:24px;opacity:.65;font-size:13px">暂无自定义或世界书地点，点击右上角「新建自定义地点」添加。</div>'}</div>
+  </div>`;
+  openModal2('世界地点与自定义节点', html, { maxWidth: 'min(760px,94vw)', replace: isRefresh });
+  setTimeout(() => {
+    const box = qs2<HTMLElement>('[data-cp-root]');
+    if (!box) return;
+    box.addEventListener('click', ev => {
+      const el = ev.target as HTMLElement;
+      if (el.closest('[data-cp-back]')) { closeModal2(); return; }
+      if (el.closest('[data-cp-add]')) {
+        void (async () => {
+          const name = (await thPrompt({ title: '新建自定义地点', placeholder: '如：阿克塞尔冒险者公会 / 城南旧书店' }) || '').trim();
+          if (!name) return;
+          const region = (await thPrompt({ title: '所属区域（可选）', placeholder: '如：新手城镇 / 港区' }) || '').trim();
+          const desc = (await thPrompt({ title: '地点简述（可选）', placeholder: '一句话描绘氛围与标志物' }) || '').trim();
+          addCustomMapPlace(name, { region, desc });
+          addPlace(name);
+          thToast(`已添加「${name}」并加入地点演化`, 'success');
+          openCustomPlacesPanel(rt, true);
+        })();
+        return;
+      }
+      const delBtn = el.closest<HTMLElement>('[data-cp-del]');
+      if (delBtn) {
+        const id = delBtn.dataset.cpDel || '';
+        if (id) { removeCustomMapPlace(id); thToast('已删除自定义地点', 'success'); openCustomPlacesPanel(rt, true); }
+        return;
+      }
+      const trkBtn = el.closest<HTMLElement>('[data-cp-track]');
+      if (trkBtn) {
+        const nm = trkBtn.dataset.cpTrack || '';
+        if (nm) { addPlace(nm); thToast(`已将「${nm}」加入地点演化`, 'success'); openCustomPlacesPanel(rt, true); }
+        return;
+      }
+      const runBtn = el.closest<HTMLElement>('[data-cp-run]');
+      if (runBtn) {
+        const nm = runBtn.dataset.cpRun || '';
+        if (nm) {
+          runBtn.setAttribute('disabled', 'disabled');
+          runBtn.textContent = '推演中…';
+          void runSinglePlaceAdvance(nm).finally(() => openCustomPlacesPanel(rt, true));
+        }
+      }
+    });
+  }, 40);
+}
+
 async function onAct(rt: MapRT, act: string): Promise<void> {
+  if (act === 'custom-places') { openCustomPlacesPanel(rt); return; }
   if (act === 'zin') { zoomAt(rt, vw(rt) / 2, vh_(rt) / 2, ZSTEP); return; }
   if (act === 'zout') { zoomAt(rt, vw(rt) / 2, vh_(rt) / 2, 1 / ZSTEP); return; }
   if (act === 'home') { goHome(rt); return; }
+  if (act === 'back') { closeAllModal2(); return; }
   if (act === 'list') {
     /* 列表视图 = 现有 modal 原样。⚠ 它走**一级** modal 而地图在二级 ——
        不先退二级,列表会开在地图那层遮罩底下(看着像"渲染在地图下方")。
@@ -1791,7 +1535,7 @@ function flashNode(rt: MapRT, id: string): void {
   for (const k of Object.keys(rt.nodeEls)) rt.nodeEls[k].classList.remove('flash');
   const el = rt.nodeEls[id]; if (!el) return;
   el.classList.add('flash');
-  clearTimeout(rt.flashT);
+  __win.clearTimeout(rt.flashT);
   rt.flashT = __win.setTimeout(() => { if (RT === rt) el.classList.remove('flash'); }, 900);
 }
 /* 全部地点标签的并集,只读 item.tags —— 标签字典 location 桶是空的。 */
@@ -1801,17 +1545,31 @@ function allTags(): string[] {
   for (const k of Object.keys(items)) for (const t of items[k].tags || []) if (!seen.includes(t)) seen.push(t);
   return seen;
 }
+/* 顶栏按钮的开启态：开关在哪儿必须一眼看见，否则抽屉像「自己冒出来的」 */
+function syncTopState(rt: MapRT): void {
+  const set = (act: string, on: boolean) => {
+    rt.root.querySelector(`[data-thm-act="${act}"]`)?.classList.toggle('on', on);
+  };
+  set('tags', !rt.tagpop.hidden);
+  set('settings', !rt.setDrawer.hidden);
+  set('books', !rt.books.hidden);
+}
 function toggleTagPop(rt: MapRT): void {
-  if (!rt.tagpop.hidden) { rt.tagpop.hidden = true; return; }
+  if (!rt.tagpop.hidden) { rt.tagpop.hidden = true; syncTopState(rt); return; }
   refreshTagPop(rt);
   rt.tagpop.hidden = false;
+  syncTopState(rt);
 }
 function refreshTagPop(rt: MapRT): void {
   const tags = allTags();
-  const clear = rt.tagFilter ? `<button class="thm-tagchip on" data-tag-val="">清除</button>` : '';
+  const clear = rt.tagFilter
+    ? `<button class="mk-tagpop-clear" data-tag-clear="1" type="button">清除</button>`
+    : '';
   const chips = tags.map(t =>
-    `<button class="thm-tagchip${rt.tagFilter === t ? ' on' : ''}" data-tag-val="${esc(t)}">${esc(t)}</button>`).join('');
-  rt.tagpop.innerHTML = clear + (tags.length ? chips : '<span class="thm-tagchip empty">暂无标签</span>');
+    `<button class="thm-tagchip${rt.tagFilter === t ? ' on' : ''}" data-tag-val="${esc(t)}" type="button">${esc(t)}</button>`).join('');
+  rt.tagpop.innerHTML = `<div class="mk-tagpop-hd">按标签筛选${clear}</div>
+    <div class="mk-tagpop-bd">${tags.length ? chips : '<span class="thm-tagchip empty">还没有给地点打过标签</span>'}</div>
+    <div class="mk-tagpop-ft">点一枚标签，不属于它的地点会淡下去；再点一次取消。</div>`;
 }
 function pickTag(rt: MapRT, tag: string): void {
   rt.tagFilter = rt.tagFilter === tag ? '' : tag;
@@ -1831,80 +1589,35 @@ function applyFilter(rt: MapRT): void {
       const tags = kind === 'location' && name ? (items![name]?.tags || []) : [];
       on = tags.includes(tf);
     }
-    rt.nodeEls[id].classList.toggle('thm-off', !on);
+    rt.nodeEls[id].classList.toggle('dim', !on);
   }
 }
 
 /* ===================== 设置抽屉 ===================== */
 function toggleSettings(rt: MapRT): void {
-  if (rt.setDrawer.hidden) { closeBooks(rt); renderSettingsInto(rt); rt.setDrawer.hidden = false; }
-  else closeSettings(rt);
+  if (rt.setDrawer.hidden) {
+    closeBooks(rt);
+    if (!rt.tagpop.hidden) { rt.tagpop.hidden = true; }
+    /* 抽屉和地点卡占的是同一块右侧竖向空间（卡 412 / 抽屉 335），
+       叠在一起时卡会从抽屉左边露出半截，看着像排版坏了。开抽屉先收卡。 */
+    closePlaceCard(rt);
+    renderSettingsInto(rt);
+    rt.setDrawer.hidden = false;
+  } else closeSettings(rt);
+  syncTopState(rt);
 }
-function closeSettings(rt: MapRT): void { rt.setDrawer.hidden = true; }
+function closeSettings(rt: MapRT): void { rt.setDrawer.hidden = true; syncTopState(rt); }
 function renderSettingsInto(rt: MapRT): void { rt.setDrawer.innerHTML = renderSettings(); }
 
 function renderSettings(): string {
-  const cfg = getMapCfg();
-  const art = getMapArt();
-  const on = (v: boolean) => (v ? 'checked' : '');
-  const tierOpt = (v: MapCfg['perfTier'], label: string) =>
-    `<option value="${v}"${String(cfg.perfTier) === String(v) ? ' selected' : ''}>${label}</option>`;
-  const artRows = mapNodes().map(p => {
-    const u = art[p.full] || '';
-    const thumb = u
-      ? `<img class="thm-set-thumb" src="${esc(u)}" alt="" onerror="this.className='thm-set-thumb thm-set-none'">`
-      : `<span class="thm-set-thumb thm-set-none">未上色</span>`;
-    const del = u ? `<button class="thm-set-btn danger" data-art="del" title="清空这张">清空</button>` : '';
-    return `<div class="thm-set-art" data-art-key="${esc(p.full)}">
-      ${thumb}<span class="thm-set-art-name" title="${esc(p.full)}">${esc(p.short)}</span>
-      <button class="thm-set-btn" data-art="url" title="贴图片 URL">贴图</button>
-      <button class="thm-set-btn" data-art="gen" title="AI 生成立绘">生成</button>${del}</div>`;
-  }).join('');
-  return `<div class="thm-set-head"><b>地图设置</b><button class="thm-set-btn" data-cfg-act="close" title="关闭">✕</button></div>
-  <div class="thm-set-body">
-    <div class="thm-set-sec">
-      <div class="thm-set-label">世界</div>
-      <div class="thm-set-row"><span>位置同步</span><em>移动即自动写「当前所处区域/具体位置/主角.位置」</em></div>
-      <label class="thm-set-row"><input type="checkbox" data-cfg="confirmGo" ${on(cfg.confirmGo)}><span>前往细分</span><em>点前往弹「只改变量/兼顾/只注入」,关则默认兼顾</em></label>
-    </div>
-    <div class="thm-set-sec">
-      <div class="thm-set-label">氛围</div>
-      <label class="thm-set-row"><input type="checkbox" data-cfg="phaseSkin" ${on(cfg.phaseSkin)}><span>时辰皮肤</span><em>昼夜四相接色,关则定格白昼</em></label>
-      <label class="thm-set-row"><input type="checkbox" data-cfg="breath" ${on(cfg.breath)}><span>呼吸</span><em>节点与云海的轻浮动画</em></label>
-      <label class="thm-set-row"><input type="checkbox" data-cfg="weather" ${on(cfg.weather)}><span>天气层</span><em>按季节落雨雪薄纱</em></label>
-      <label class="thm-set-row"><input type="checkbox" data-cfg="festival" ${on(cfg.festival)}><span>节庆挂彩</span><em>当日有节时相关地点挂灯笼</em></label>
-    </div>
-    <div class="thm-set-sec">
-      <div class="thm-set-label">画质</div>
-      <label class="thm-set-row"><span>地图档位</span><select data-cfg="perfTier">${tierOpt('auto', '自动')}${tierOpt(2, '高画质')}${tierOpt(1, '节能')}</select><em>手动选档锁定,节能关云海等重特效</em></label>
-    </div>
-    <div class="thm-set-sec">
-      <div class="thm-set-label">布局</div>
-      <div class="thm-set-actbar">
-        <button class="thm-set-btn" data-cfg-act="edit">进入编辑模式</button>
-        <button class="thm-set-btn" data-cfg-act="reset">重置坐标回种子</button>
-      </div>
-    </div>
-    <div class="thm-set-sec">
-      <div class="thm-set-label">立绘管理</div>
-      <div class="thm-set-artlist">${artRows}</div>
-    </div>
-    <div class="thm-set-sec">
-      <div class="thm-set-label">清空地图数据</div>
-      <div class="thm-set-actbar thm-set-actbar-col">
-        <button class="thm-set-btn danger" data-cfg-act="wipe-layout" title="保存的拖拽坐标">清空布局(坐标)</button>
-        <button class="thm-set-btn danger" data-cfg-act="wipe-log">清空日志</button>
-        <button class="thm-set-btn danger" data-cfg-act="wipe-art">清空立绘</button>
-      </div>
-    </div>
-  </div>`;
+  return renderMapSettingsHtml(mapNodes());
 }
 
 /* ===================== 已开世界书总览 ===================== */
 /* 只列**已开**的条目:未开的不显示(要开新的走地点卡上的开关)。
    ⚠ 列表扫真实世界书而不读 managedEntryStates —— 注册表只装 localStorage 登记过的地点,
      真实开着但未登记的条目不能从总览里漏掉。 */
-type LocEntry = { book: string; uid: number; name: string; enabled: boolean };
+type LocEntry = MapLocEntry;
 async function scanLocEntries(): Promise<LocEntry[]> {
   const all = await loadInspectorEntries();
   const rows = all
@@ -1935,33 +1648,17 @@ function nodeByManagedName(): Record<string, MapNode> {
   return m;
 }
 function booksHtml(rows: LocEntry[]): string {
-  const idx = nodeByManagedName();
-  const list = rows.map(r => {
-    const p = idx[r.name];
-    const fly = p ? `<button class="thm-set-btn" data-bk="fly" title="在地图上定位">定位</button>` : '';
-    return `<div class="thm-books-row" data-bk-book="${esc(r.book)}" data-bk-uid="${r.uid}" data-bk-name="${esc(r.name)}">
-      <span class="thm-bm" data-st="on" aria-hidden="true"></span>
-      <span class="thm-books-name" title="${esc(r.name)}">${esc(r.name)}</span>
-      ${fly}<button class="thm-set-btn danger" data-bk="off" title="关闭这条世界书">关闭</button>
-    </div>`;
-  }).join('');
-  const body = rows.length
-    ? `<div class="thm-books-list">${list}</div>`
-    : `<div class="thm-books-empty">还没有开着的地点世界书。<br>在地点卡右上角点「世界书」即可开启。</div>`;
-  return `<div class="thm-set-head"><b>已开世界书 · ${rows.length}</b>
-    <span class="thm-books-headbtns">
-      ${rows.length ? `<button class="thm-set-btn danger" data-bk="offall" title="关闭全部地点世界书">全部关闭</button>` : ''}
-      <button class="thm-set-btn" data-bk="close" title="关闭">✕</button>
-    </span></div>
-  <div class="thm-set-body">${body}</div>`;
+  return renderMapBooksHtml(rows, nodeByManagedName(), mkIcon('search'));
 }
-function closeBooks(rt: MapRT): void { rt.books.hidden = true; }
+function closeBooks(rt: MapRT): void { rt.books.hidden = true; syncTopState(rt); }
 function toggleBooks(rt: MapRT): void {
   if (!rt.books.hidden) { closeBooks(rt); return; }
   closeSettings(rt);
+  closePlaceCard(rt);
   rt.books.innerHTML = `<div class="thm-set-head"><b>已开世界书</b></div>
     <div class="thm-set-body"><div class="thm-books-empty">正在扫描世界书…</div></div>`;
   rt.books.hidden = false;
+  syncTopState(rt);
   void refreshBooks(rt);
 }
 async function refreshBooks(rt: MapRT): Promise<void> {
@@ -1979,6 +1676,21 @@ async function refreshBooks(rt: MapRT): Promise<void> {
 }
 /* 容器级委托:内层 innerHTML 每次重渲染,监听只绑一次。 */
 function bindBooks(rt: MapRT): void {
+  /* 搜索：只改 hidden，不重排 DOM —— 202 行每次重建会闪烁 */
+  rt.books.addEventListener('input', e => {
+    const inp = (e.target as HTMLElement).closest?.('[data-bk-q]') as HTMLInputElement | null;
+    if (!inp) return;
+    const q = inp.value.trim().toLowerCase();
+    let shown = 0;
+    for (const row of rt.books.querySelectorAll<HTMLElement>('.thm-books-row')) {
+      const hit = !q || (row.dataset.bkName || '').toLowerCase().includes(q);
+      row.hidden = !hit;
+      if (hit) shown++;
+    }
+    const empty = rt.books.querySelector<HTMLElement>('.thm-books-empty');
+    if (empty) empty.hidden = shown > 0;
+  }, { signal: rt.ac.signal });
+
   rt.books.addEventListener('click', e => {
     const btn = (e.target as HTMLElement).closest?.('[data-bk]') as HTMLElement | null;
     if (!btn) return;
@@ -2130,21 +1842,22 @@ export function destroyMap(): void {
   const rt = RT;
   if (!rt) return;
   RT = null;
-  if (rt.rafId) cancelAnimationFrame(rt.rafId);
-  if (rt.camAnim) cancelAnimationFrame(rt.camAnim);
-  if (rt.pollId) clearInterval(rt.pollId);
-  if (rt.cardWait) clearTimeout(rt.cardWait);
-  if (rt.card?.typer) clearInterval(rt.card.typer);   // 打字机是 setInterval,不在 timers 里
-  for (const t of rt.timers) clearTimeout(t);
-  rt.ro?.disconnect();
-  rt.mo?.disconnect();
-  rt.ac.abort();                       // 一次收掉全部 addEventListener
-  if (rt.onVarUpdate) {
-    try {
-      (__win as unknown as { eventRemoveListener?: (n: string, f: () => void) => void })
-        .eventRemoveListener?.('VARIABLE_UPDATE_ENDED', rt.onVarUpdate);
-    } catch { /* 宿主没这个接口就只剩轮询,轮询本来是主力 */ }
+  if (rt.rafId) __win.cancelAnimationFrame(rt.rafId);
+  if (rt.panRaf) __win.cancelAnimationFrame(rt.panRaf);
+  if (rt.camAnim) __win.cancelAnimationFrame(rt.camAnim);
+  if (rt.pollId) __win.clearInterval(rt.pollId);
+  if (rt.cardWait) __win.clearTimeout(rt.cardWait);
+  if (rt.card?.typer) __win.clearInterval(rt.card.typer);   // 打字机是 setInterval,不在 timers 里
+  if (rt.flashT) __win.clearTimeout(rt.flashT);
+  for (const t of rt.timers) __win.clearTimeout(t);
+  rt.ro?.disconnect(); rt.mo?.disconnect(); rt.ac.abort();
+  if (rt.onVarStop) { try { rt.onVarStop(); } catch { /* ignore */ } rt.onVarStop = null; }
+  else if (rt.onVarUpdate) {
+    const evName = (window as any).Mvu?.events?.VARIABLE_UPDATE_ENDED || 'mag_variable_update_ended';
+    try { ((window as any).eventRemoveListener || (__win as any).eventRemoveListener)?.(evName, rt.onVarUpdate); } catch { /* ignore */ }
   }
+  try { rt.root.closest('.th-modal-2')?.classList.remove('th-map-host'); } catch { /* ignore */ }
+  flyNode = null;
   rt.root.remove();
 }
 /* 幂等挂载:已有实例 —— 宿主同一份 DOM 还在就复用,否则先 destroy 再建。 */
@@ -2176,8 +1889,8 @@ function mountMap(host: HTMLElement): MapRT {
     cur: '', rawLoc: '', altFocus: '', tagFilter: '', flashT: 0,
     tier: 0, lockTier: false,
     fpsHist: [], lowStreak: 0, frames: 0, lastDegrade: 0, fpsShow: 0,
-    slowRun: 0, perfTxt: '',
-    lastT: performance.now(), lodAt: -1, reduceMotion: false, lastRaw: 'day',
+    slowRun: 0, perfTxt: '', perfAt: 0, perfEl: q<HTMLElement>('[data-thm-perf="1"]'),
+    lastT: winNow(), lodAt: -1, reduceMotion: false, lastRaw: 'day',
     rafId: 0, pollId: 0, drag: null, dragCap: false, nodeDrag: null, camAnim: 0,
     ac: new AbortController(), ro: null, mo: null, timers: [], onVarUpdate: null,
     vwNow: 0, vhNow: 0,
@@ -2209,15 +1922,21 @@ function mountMap(host: HTMLElement): MapRT {
   rt.rawLoc = readMvuLoc();
   const seed = rt.rawLoc ? matchSeed(rt.rawLoc) : undefined;
   rt.cur = seed ? seed.wb : '';    // 同上:节点 id 是 `w`
-  buildClouds(rt);
-  buildCradle(rt);
-  lockStaticBreath(rt);
-  renderIsles(rt);
-  renderPaths(rt);
-  renderNodes(rt);
-  decorateCurrent(rt);
-  paintRibbon(rt);
+  buildClouds(rt); lockStaticBreath(rt);
+  renderSea(rt); renderGrid(rt); renderIsles(rt); renderDecor(rt); renderPaths(rt); renderNodes(rt);
+  decorateCurrent(rt); paintRibbon(rt); renderMini(rt); renderCart(rt);
+  /* 载入层只是「铺开版图」那半秒的过渡：渲染是同步的，给一帧展示机会就撤。
+     ⚠ 用 hidden 而不是 remove —— 重挂载时要能再用；也不许依赖任何异步，
+     否则一旦后面某步抛错，这层白纱会永久盖住整张图。 */
+  const loadEl = rt.root.querySelector<HTMLElement>('[data-mk-load="1"]');
+  if (loadEl) {
+    rt.timers.push(__win.setTimeout(() => {
+      loadEl.style.opacity = '0';
+      rt.timers.push(__win.setTimeout(() => { loadEl.hidden = true; }, 420));
+    }, 180));
+  }
   bindEvents(rt);
+  bindBands(rt);
   applyVisualCfg(rt);   // 10 画质/呼吸/时辰皮肤;reduceMotion 已在 bindEvents 里读好
   /* 书签绑定态靠世界书异步扫描好,先按回落画、扫完就地更新(9 G 35)。 */
   void safeRefreshManagedEntryStates('location').then(() => { if (RT === rt) applyBookmarkStates(rt); });
@@ -2231,14 +1950,17 @@ function mountMap(host: HTMLElement): MapRT {
       measureLabels(rt); refreshLOD(rt, true);
     });
   }
-  /* 9-B 双通道:轮询主力 + VARIABLE_UPDATE_ENDED 加速(事件跨不了 iframe,不能只靠它)。 */
+  rt.setDrawer.addEventListener('error', ev => { const img = ev.target as HTMLElement | null; if (img?.matches?.('img[data-thm-thumb="1"]')) img.className = 'thm-set-thumb thm-set-none'; }, { capture: true, signal: rt.ac.signal });
+  /* 9-B 双通道:轮询主力 + MVU 变量更新事件加速 */
   rt.pollId = __win.setInterval(() => syncCurrentFromMvu(rt), 1500);
   rt.onVarUpdate = () => { if (RT === rt) syncCurrentFromMvu(rt); };
   try {
-    (__win as unknown as { eventOn?: (n: string, f: () => void) => void })
-      .eventOn?.('VARIABLE_UPDATE_ENDED', rt.onVarUpdate);
+    const evName = (window as any).Mvu?.events?.VARIABLE_UPDATE_ENDED || 'mag_variable_update_ended';
+    const evOn = (window as any).eventOn || (__win as any).eventOn;
+    const ret = typeof evOn === 'function' ? evOn(evName, rt.onVarUpdate) : null;
+    if (ret && typeof ret.stop === 'function') rt.onVarStop = () => ret.stop?.();
   } catch { rt.onVarUpdate = null; }
-  rt.rafId = requestAnimationFrame(t => loop(rt, t));
+  ensureLoop(rt);
   return rt;
 }
 

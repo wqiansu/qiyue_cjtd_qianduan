@@ -72,7 +72,6 @@ import {
   // 淘宝：电商分区/规格/物流/钱包/直播等图标
   Truck, Laptop, Cloud, Wine, FlaskConical, Banknote, ShoppingBasket,
   SprayCan, Apple, Cookie, Baby, BriefcaseMedical, Footprints, PersonStanding,
-  Shield, Receipt, Heart as HeartIcon, Theater,
   // 美团：碗食/骰子/客服耳机/骑手头盔/电动车/团购券（补全白方块）
   Soup, Dices, Headphones, HardHat, Bike, Ticket,
   // 全局生态分区（性别）
@@ -90,6 +89,7 @@ import {
   BedDouble, Disc3, Rss, Waypoints, MessageSquareHeart,
   // 工作台（造物机）：新增图标（lucide-static 官方导出名）。
   Hammer, Shapes, Sailboat, Building2,
+// eslint-disable-next-line import-x/no-unresolved -- webpack externals resolved via CDN
 } from 'lucide-static';
 
 function inner(svg: string | undefined): string {
@@ -113,7 +113,8 @@ const ICONS: Record<string, string> = {
   'face-smile':               inner(Smile),
   'triangle-exclamation':     inner(TriangleAlert),
   check:                      inner(Check),
-  circle:                     '',                       // fa-circle 多用于点缀，渲染空
+  // fa-circle 既用于点缀，也用于日历未完成状态；必须渲染可交互尺寸，不能返回空串。
+  circle:                     inner(CircleDot),
   'heart-circle-plus':        inner(HeartPulse),
 
   // 位置 / 场景
@@ -581,8 +582,11 @@ const ICONS: Record<string, string> = {
   'boxes-stacked':            inner(Boxes),                 // 堆叠箱/库存
   'plug-circle-check':        inner(Plug),                  // 插头已连
   'crop-simple':              inner(Crop),                  // 读取管理·提取标签
+  stop:                       inner(Square),                // 停止生成
+  'volume-xmark':             inner(CircleMinus),           // 静音/屏蔽提醒
+  'face-meh':                 inner(Smile),                 // 空状态表情
+  'arrow-up-right-from-square': inner(Forward),             // 外跳/打开
 };
-void HeartIcon; void ShoppingCart; void MessageCircle; void Theater; void Receipt; void Shield;
 
 /**
  * 返回一个 Lucide SVG 字符串。
@@ -614,10 +618,17 @@ export function stripFa(s: unknown): string {
   return s.replace(/<i\s+class="([^"]*)"\s*><\/i>/gi, (tag, clsRaw: string) => {
     const cls = (clsRaw || '').trim();
     if (!cls || !cls.includes('fa-')) return tag;
-    const word = cls.split(/\s+/).find(w => w.startsWith('fa-') && !FA_MODS.test(w)) || cls.split(/\s+/).find(w => w.startsWith('fa-')) || '';
+    const classes = cls.split(/\s+/).filter(Boolean);
+    const word = classes.find(w => w.startsWith('fa-') && !FA_MODS.test(w)) || classes.find(w => w.startsWith('fa-')) || '';
     if (!word) return tag;
     const key = word.startsWith('fa-') ? word.slice(3) : word;
     if (!(key in ICONS)) return tag;
-    return iconHtml(word);
+    const rendered = iconHtml(word);
+    // 保留 FontAwesome 修饰类和业务类（例如 fa-spin、th-wbp-caret），
+    // 否则宿主动画与依赖类名的交互都会在转换时丢失。
+    const extraClasses = classes
+      .filter(c => c !== word && /^[A-Za-z0-9_-]+$/.test(c));
+    if (!extraClasses.length) return rendered;
+    return rendered.replace('class="th-ico ', `class="th-ico ${extraClasses.join(' ')} `);
   });
 }

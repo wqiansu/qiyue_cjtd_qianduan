@@ -14,13 +14,15 @@ export type ForumReply = {
   stance?: ReplyStance;    // 立场（对线/盖楼用）
   ts: number;
   likes: number;
+  userLiked?: boolean;     // 玩家是否已点赞（支持取消点赞）
+  god?: boolean;           // 神评封神置顶（源自最右）
   isAi?: boolean;          // 是否 AI 生成
   isMod?: boolean;         // 吧主/官方发言
   reported?: boolean;      // 被举报（挂人/网暴治理）
 };
 
-// 帖子类型：普通 / 投票 / 悬赏求助 / 连载楼主 / 爆料瓜（有生命周期）
-export type PostType = 'normal' | 'vote' | 'bounty' | 'serial' | 'expose';
+// 帖子类型：普通 / 投票 / 悬赏求助 / 连载楼主 / 爆料瓜 / 段子接龙（源自最右）
+export type PostType = 'normal' | 'vote' | 'bounty' | 'serial' | 'expose' | 'chain';
 
 // 瓜的生命周期阶段
 export type GossipStage = 'seed' | 'ferment' | 'peak' | 'twist' | 'settle';
@@ -60,8 +62,19 @@ export type ForumPost = {
   bounty?: { reward: string; solved?: boolean; answer?: string };  // 悬赏帖
   gossip?: { stage: GossipStage; tracking?: boolean };  // 爆料瓜的生命周期
   serial?: { chapters: SerialChapter[]; urge: number; completed?: boolean };  // 连载帖：章节列表 + 催更数 + 是否完结
+  topic?: string;          // 关联话题标签（源自微博热搜/话题聚合）
+  battle?: { aId: string; bId: string; aVotes: number; bVotes: number; voted?: 'a' | 'b' }; // 神评 Battle PK（源自最右）
   replies: ForumReply[];
   metadata?: any;          // 板块类型专属（赛事:比分/MVP/轮次；报纸:期号/栏目文章）
+};
+
+// 全网实时热搜榜条目（源自微博热搜融入世界论坛）
+export type ForumHotItem = {
+  rank: number;
+  keyword: string;
+  tag?: string;
+  desc?: string;
+  heat?: string;
 };
 
 // 板块类型：普通论坛 / 赛事战报 / 报纸 / 榜单评分 / 问答知乎体
@@ -93,7 +106,6 @@ export type ForumMeme = {
 export type ForumSettings = {
   useFloors: boolean;
   floorCount: number;
-  useWorldbook: boolean;
   worldbookEntryKeys: string[];
   autoInterval: number;        // 每 N 楼自动生成一批新帖，0=关
   lastFloor: number;           // 上次自动触发时的楼层
@@ -114,7 +126,7 @@ export type ForumSettings = {
   autoMeme: boolean;           // 盖楼时自动沉淀热词到黑话百科
 };
 export const DEFAULT_FORUM_SETTINGS: ForumSettings = {
-  useFloors: true, floorCount: 6, useWorldbook: true, worldbookEntryKeys: [],
+  useFloors: true, floorCount: 6, worldbookEntryKeys: [],
   autoInterval: 0, lastFloor: 0,
   injectToChat: false, decentralized: true, theme: 'fairy', font: 'system',
   ecoActivity: 60, ecoGossip: 70, ecoToxic: 25, ecoMeme: 55, ecoErotic: 30, ecoCarnal: 35,
@@ -125,6 +137,7 @@ type ForumData = {
   boards: ForumBoard[];
   posts: ForumPost[];
   memes?: ForumMeme[];
+  hotList?: ForumHotItem[];
   settings?: ForumSettings;
 };
 
@@ -194,7 +207,8 @@ export function createPost(p: Partial<ForumPost> & { boardId: string; title: str
     // 允许铺帖时带入初始点赞数与自定义时间戳（营造已有热度的论坛氛围）
     content: p.content, ts: typeof p.ts === 'number' ? p.ts : Date.now(), likes: typeof p.likes === 'number' ? p.likes : 0, hot: !!p.hot, essence: !!p.essence,
     pinned: !!p.pinned, locked: !!p.locked, isAi: !!p.isAi,
-    postType: p.postType || 'normal', poll: p.poll, bounty: p.bounty, gossip: p.gossip,
+    postType: p.postType || 'normal', poll: p.poll, bounty: p.bounty, gossip: p.gossip, serial: p.serial,
+    topic: p.topic, battle: p.battle,
     replies: [], metadata: p.metadata,
   };
   d.posts.push(post);
@@ -235,8 +249,13 @@ export function togglePostLike(id: string): void {
   const d = read();
   const p = d.posts.find(x => x.id === id);
   if (!p) return;
-  p.likes = (p.likes || 0) + 1;
-  p.userLiked = true;
+  if (p.userLiked) {
+    p.likes = Math.max(0, (p.likes || 0) - 1);
+    p.userLiked = false;
+  } else {
+    p.likes = (p.likes || 0) + 1;
+    p.userLiked = true;
+  }
   write(d);
 }
 // 连载帖：追加一章（返回新章序号；玩家更新时也算「玩家互动」，避免被覆盖刷新清掉）
@@ -264,6 +283,7 @@ export function toggleSerialComplete(id: string): void {
   const d = read();
   const p = d.posts.find(x => x.id === id); if (!p || !p.serial) return;
   p.serial.completed = !p.serial.completed;
+  p.userLiked = true;
   write(d);
 }
 // 投票
@@ -274,6 +294,7 @@ export function votePoll(postId: string, optIndex: number): void {
   if (typeof p.poll.voted === 'number') return;  // 已投过
   p.poll.options[optIndex].votes = (p.poll.options[optIndex].votes || 0) + 1;
   p.poll.voted = optIndex;
+  p.userLiked = true;
   write(d);
 }
 // 推进瓜的生命周期阶段
@@ -319,7 +340,67 @@ export function toggleReplyLike(postId: string, replyId: string): void {
   if (!p) return;
   const r = p.replies.find(x => x.id === replyId);
   if (!r) return;
-  r.likes = (r.likes || 0) + 1;
+  if (r.userLiked) {
+    r.likes = Math.max(0, (r.likes || 0) - 1);
+    r.userLiked = false;
+  } else {
+    r.likes = (r.likes || 0) + 1;
+    r.userLiked = true;
+  }
+  write(d);
+}
+export function toggleReplyGod(postId: string, replyId: string): boolean {
+  const d = read();
+  const p = d.posts.find(x => x.id === postId);
+  if (!p) return false;
+  const r = p.replies.find(x => x.id === replyId);
+  if (!r) return false;
+  r.god = !r.god;
+  write(d);
+  return !!r.god;
+}
+export function startReplyBattle(postId: string, aId: string, bId: string): boolean {
+  const d = read();
+  const p = d.posts.find(x => x.id === postId);
+  if (!p || !aId || !bId || aId === bId) return false;
+  p.battle = { aId, bId, aVotes: 12 + Math.floor(Math.random() * 40), bVotes: 12 + Math.floor(Math.random() * 40) };
+  write(d);
+  return true;
+}
+export function voteReplyBattle(postId: string, side: 'a' | 'b'): boolean {
+  const d = read();
+  const p = d.posts.find(x => x.id === postId);
+  if (!p || !p.battle || p.battle.voted) return false;
+  p.battle.voted = side;
+  if (side === 'a') p.battle.aVotes += 1; else p.battle.bVotes += 1;
+  p.userLiked = true;
+  write(d);
+  return true;
+}
+export function getHotList(): ForumHotItem[] {
+  return (read().hotList || []).slice().sort((a, b) => a.rank - b.rank);
+}
+export function setHotList(items: ForumHotItem[]): void {
+  const d = read();
+  d.hotList = items.slice(0, 15).map((h, i) => ({
+    rank: Number.isFinite(h.rank) ? h.rank : i + 1,
+    keyword: String(h.keyword || '').trim(),
+    tag: h.tag ? String(h.tag).trim() : undefined,
+    desc: h.desc ? String(h.desc).trim() : undefined,
+    heat: h.heat ? String(h.heat).trim() : undefined,
+  })).filter(h => h.keyword);
+  write(d);
+}
+export function pushHotItem(item: { keyword: string; tag?: string; desc?: string; heat?: string }): void {
+  const kw = String(item.keyword || '').trim();
+  if (!kw) return;
+  const d = read();
+  const rest = (d.hotList || []).filter(h => h.keyword !== kw);
+  const next: ForumHotItem[] = [
+    { rank: 1, keyword: kw, tag: item.tag || '热', desc: item.desc, heat: item.heat || '爆' },
+    ...rest,
+  ].slice(0, 15).map((h, i) => ({ ...h, rank: i + 1 }));
+  d.hotList = next;
   write(d);
 }
 export function toggleReplyReported(postId: string, replyId: string): void {

@@ -7,6 +7,7 @@
 import {
   esc,
   escAttr,
+  safeImgUrl,
   qs,
   qsa,
   clamp,
@@ -32,7 +33,6 @@ import {
 } from './item-skill-grid';
 import {
   getNPCInfo,
-  getNPCs,
   getCurrentStatusData,
   getAvatarImages,
   getAvatarFullUrl,
@@ -53,7 +53,7 @@ import {
   getDotCls,
   attrPct,
   openClothingListModal,
-} from '../status-bar-init';
+} from '../lib/status-bar-bridge';
 // hover-tip 系列已抽至 ./hover-tip
 import {
   showHoverTip,
@@ -312,39 +312,6 @@ function clothChips(info:Record<string,any>,name:string): string {
 
 // 悬浮球 hover tip 用的"隐形数据层"。
 // 在 NPC 卡片 DOM 内插入 5 数值 / 内心想法 / 本能渴望 / 身份 / 生日 / 属性 的 data-attr，
-// 球只读 DOM，不直接读 stat_data。
-// 默认 display:none，避免撑开状态栏 NPC 卡片高度；如需在状态栏内可见可单独调整 CSS。
-// 属性可扩展(超过 10 条),用 Object.keys 动态枚举,不 hardcode。
-function buildFabNpcData(npc:{name:string;info:Record<string,any>}): string {
-  const {info} = npc;
-  const metricsHtml = NPC_METRICS.map(m => {
-    const v = Number(info[m.key] ?? 0);
-    return `<span class="th-npc-fab-metric" data-fab-metric="${escAttr(m.key)}" data-fab-value="${escAttr(String(v))}" data-fab-cls="${escAttr(m.cls)}" title="${escAttr(m.key)}"></span>`;
-  }).join('');
-  // 属性:动态枚举 info['属性'] 里的所有 key,可超过 10 条
-  // ATTR_CLS 里有的属性用对应 cls,未定义的自定义属性 fallback 到 attr-type-default
-  const attrsObj = (info['属性'] && typeof info['属性'] === 'object') ? info['属性'] : {};
-  const attrsHtml = Object.keys(attrsObj).map(k => {
-    const v = Number(attrsObj[k] ?? 0);
-    const cls = ATTR_CLS[k] || 'attr-type-default';
-    return `<span class="th-npc-fab-attr" data-attr-name="${escAttr(k)}" data-attr-value="${escAttr(String(v))}" data-attr-cls="${escAttr(cls)}"></span>`;
-  }).join('');
-  const thought = String(info['内心想法'] || '');
-  const thoughtShort = thought.length > 75 ? thought.slice(0, 75) + '…' : thought;
-  const desire = String(info['当前本能渴望'] || '');
-  const identity = String(info['身份'] || '');
-  const bdayRaw = String(info['生日日期'] || '');
-  const bday = bdayRaw && bdayRaw !== '未知' ? bdayRaw : '';
-  return `<div class="th-npc-fab-data" aria-hidden="true">
-    ${metricsHtml}
-    ${attrsHtml}
-    <span class="th-npc-fab-thought" data-fab-thought="${escAttr(thought)}">${esc(thoughtShort)}</span>
-    <span class="th-npc-fab-desire" data-fab-desire="${escAttr(desire)}">${esc(desire)}</span>
-    <span class="th-npc-fab-identity" data-fab-identity="${escAttr(identity)}">${esc(identity)}</span>
-    <span class="th-npc-fab-bday" data-fab-bday="${escAttr(bday)}">${esc(bday)}</span>
-  </div>`;
-}
-
 export function buildNPCCard(npc:{name:string;info:Record<string,any>},idx:number): string {
   const{name,info}=npc;
   const present=info['是否在场']??false;
@@ -370,7 +337,7 @@ export function buildNPCCard(npc:{name:string;info:Record<string,any>},idx:numbe
   const orgasm=info['高潮次数']??0;
   const creampie=info['被内射次数']??0;
   const hasCounts=(Number(orgasm)>0||Number(creampie)>0);
-  icons+=`<span class="th-npc-icon-item th-npc-icon-counts" data-orgasm="${orgasm}" data-creampie="${creampie}" style="opacity:${hasCounts?1:0.4}"><i class="fa-solid fa-heart-circle-plus"></i></span>`;
+  icons+=`<span class="th-npc-icon-item th-npc-icon-counts" data-orgasm="${escAttr(orgasm)}" data-creampie="${escAttr(creampie)}" style="opacity:${hasCounts?1:0.4}"><i class="fa-solid fa-heart-circle-plus"></i></span>`;
   // NPC当前状态图标
   const statuses=info['状态']||{}; const hasStatus=Object.keys(statuses).length>0;
   icons+=`<span class="th-npc-icon-item th-npc-icon-status" data-npc-status="${esc(name)}" style="opacity:${hasStatus?1:0.4}"><i class="fa-solid fa-wand-magic-sparkles"></i></span>`;
@@ -412,7 +379,6 @@ export function buildNPCCard(npc:{name:string;info:Record<string,any>},idx:numbe
       <span class="th-npc-gallery-corner" data-npc-gallery="${esc(name)}" title="画廊"><i class="fa-solid fa-images"></i></span>
       <span class="th-npc-attr-corner" data-npc-attr="${esc(name)}" title="属性详情"><i class="fa-solid fa-chart-pie"></i></span>
       <span class="th-npc-clothing-corner" data-npc-clothing="${esc(name)}" title="衣物详情"><i class="fa-solid fa-vest"></i></span>
-      ${buildFabNpcData(npc)}
     </div>
   </div>`;
 }
@@ -459,15 +425,18 @@ export function openNPCDetail(npcName:string) {
   const info=getNPCInfo(cd,npcName); if(!info) return;
   const name=npcName;
   const basePath=`NPC.${name}`;
-  const npcIndex=getNPCs(cd).findIndex(n=>n.name===name);
   let h='';
 
   // 头像+名称行
   h+=`<div class="th-modal-hero">`;
-  const hasImg=!!getAvatarImages()['npc:'+name];
+  const rawAvatar = getAvatarImages()['npc:' + name] || '';
+  const safeAvatar = safeImgUrl(rawAvatar);
+  const hasImg = !!safeAvatar;
   h+=`<div class="th-modal-avatar-section">`;
-  if(hasImg) h+=`<div class="th-modal-avatar-ring"><div class="th-modal-avatar-img-wrap"><img src="${esc(getAvatarImages()['npc:'+name])}" alt="" style="width:100%;height:100%;object-fit:cover;cursor:pointer" data-view-avatar="npc:${escAttr(name)}"></div></div>`;
-  else h+=`<div class="th-modal-avatar-ring"><div class="th-modal-avatar-img-wrap"><span style="font-size:30px;color:${getAvatarColor(name,npcIndex>=0?npcIndex:0)}"><i class="fa-solid fa-user-astronaut"></i></span></div></div>`;
+  // 头像：首字兜底常驻，图片绝对覆盖在其上；图挂了（断网/外链失效）通过 JS error 监听移除，绝不用内联 onerror
+  if(hasImg) h+=`<div class="th-modal-avatar-ring"><div class="th-modal-avatar-img-wrap"><span class="th-avatar-letter">${esc(name[0]||'?')}</span><img src="${escAttr(safeAvatar)}" alt="" style="width:100%;height:100%;object-fit:cover;cursor:pointer" data-view-avatar="npc:${escAttr(name)}" data-avatar-fallback="remove"></div></div>`;
+  // 无头像：用姓名首字做占位（比宇航员图标更像「一个人」，也不会显得没加载完）
+  else h+=`<div class="th-modal-avatar-ring"><div class="th-modal-avatar-img-wrap"><span style="font-size:30px">${esc(name[0]||'?')}</span></div></div>`;
   h+=`<div class="th-modal-avatar-btns" style="display:flex;gap:6px;margin-top:4px"><button class="th-avatar-btn th-avatar-btn-upload" data-upload-avatar="npc:${escAttr(name)}"><i class="fa-solid fa-camera"></i></button>${hasImg?`<button class="th-avatar-btn th-avatar-btn-delete" data-delete-avatar="npc:${escAttr(name)}"><i class="fa-solid fa-trash"></i></button>`:''}</div>`;
   h+=`</div>`;
   const bday=info['生日日期']&&info['生日日期']!=='未知'?info['生日日期']:'';
@@ -595,6 +564,10 @@ export function openNPCDetail(npcName:string) {
     // 头像三键事件委托（替代原 inline onclick）：inline onclick 在 parent 文档上下文执行，
     //   window.__uploadTarget__ 落到 parent 窗口，iframe 内 change 处理器读不到 → NPC 上传错塞 user 头像。
     //   改委托后直接在 iframe 上下文调 setUploadingTarget/deleteAvatar/showImage，与 user 上传同链路。
+    qsa<HTMLImageElement>('img[data-avatar-fallback="remove"]').forEach(img => {
+      if (img.complete && img.naturalWidth === 0) { img.remove(); return; }
+      img.addEventListener('error', () => img.remove(), { once: true });
+    });
     qsa('[data-view-avatar]').forEach(el=>el.addEventListener('click',function(this:HTMLElement){const key=this.getAttribute('data-view-avatar')||'';const url=getAvatarFullUrl(getAvatarImages()[key]||'');if(url)showImage(url);}));
     qsa('[data-upload-avatar]').forEach(btn=>btn.addEventListener('click',function(this:HTMLElement,e:Event){e.stopPropagation();const key=this.getAttribute('data-upload-avatar')||'';setUploadingTarget(key);qs<HTMLInputElement>('.th-avatar-file-input')?.click();}));
     qsa('[data-delete-avatar]').forEach(btn=>btn.addEventListener('click',function(this:HTMLElement){const key=this.getAttribute('data-delete-avatar')||'';deleteAvatar(key);closeModal();if(getCurrentStatusData())openNPCDetail(npcName);}));
@@ -614,7 +587,8 @@ export function openNPCDetail(npcName:string) {
 // 更新 data 属性 + is-off + head/foot（含新 chip）；若 fold 展开则收起（值已变，避免显示旧详情）。
 function refreshClothingFoldBlock(el:HTMLElement, owner:string, cname:string) {
   const cd=getCurrentStatusData(); if(!cd) return;
-  const c=_.get(cd,`${owner}.当前穿着衣物.${cname}`,{})||{};
+  const ownerSegs = owner.startsWith('NPC.') ? ['NPC', owner.slice(4)] : [owner];
+  const c=_.get(cd, [...ownerSegs, '当前穿着衣物', cname], {})||{};
   const wear=c['穿着情况']||'穿着';
   const dmg=c['破损状态']||'完好无缺';
   const evalTxt=c['评价']||'';
@@ -753,14 +727,14 @@ export function buildAttrBarHtml(attrs:Record<string,any>): string {
   let h='<div class="th-attr-grid-modal" style="gap:6px 12px;font-size:12px">';
   for(const k of ATTR_KEYS){
     const v=clamp(Number(attrs[k])||0,0,ATTR_MAX); const p=attrPct(v); const cls=ATTR_CLS[k]||'attr-type-default';
-    h+=`<div class="th-attr-item" style="font-size:12px"><span class="th-attr-name" style="font-size:12px;min-width:36px">${k}</span><div class="th-attr-bar-wrap" style="height:7px"><div class="th-attr-bar-fill ${cls}" style="width:${p}%"></div></div><span class="th-attr-val" style="font-size:13px;min-width:28px">${v}</span></div>`;
+    h+=`<div class="th-attr-item" style="font-size:12px"><span class="th-attr-name" style="font-size:12px;min-width:36px">${esc(k)}</span><div class="th-attr-bar-wrap" style="height:7px"><div class="th-attr-bar-fill ${cls}" style="width:${p}%"></div></div><span class="th-attr-val" style="font-size:13px;min-width:28px">${v}</span></div>`;
   }
   let extraIdx=0;
   for(const[k,v]of Object.entries(attrs)){
     if((ATTR_KEYS as readonly string[]).includes(k)) continue;
     const val=clamp(Number(v)||0,0,ATTR_MAX); const p=attrPct(val);
     const color=`background:${pickExtraAttrColor(extraIdx++)};`;
-    h+=`<div class="th-attr-item" style="font-size:12px"><span class="th-attr-name" style="font-size:12px;min-width:36px">${k}</span><div class="th-attr-bar-wrap" style="height:7px"><div class="th-attr-bar-fill" style="width:${p}%;${color}"></div></div><span class="th-attr-val" style="font-size:13px;min-width:28px">${val}</span></div>`;
+    h+=`<div class="th-attr-item" style="font-size:12px"><span class="th-attr-name" style="font-size:12px;min-width:36px">${esc(k)}</span><div class="th-attr-bar-wrap" style="height:7px"><div class="th-attr-bar-fill" style="width:${p}%;${color}"></div></div><span class="th-attr-val" style="font-size:13px;min-width:28px">${val}</span></div>`;
   }
   h+=`</div>`;
   return h;
@@ -775,7 +749,7 @@ export function openAttrModal(name:string,attrs:Record<string,any>, editPath?:st
     // 编辑态保留灰化 bar(视觉反馈不丢)+ 数字 input 叠加
     const barEditStyle=getStatusEditMode()?'opacity:0.35;':'';
     const barHtml=`<div class="th-attr-bar-wrap" style="${barEditStyle}"><div class="th-attr-bar-fill ${cls}" style="width:${p}%"></div></div>`;
-    h+=`<div class="th-attr-item"><span class="th-attr-name">${k}</span>${barHtml}${valHtml}</div>`;
+    h+=`<div class="th-attr-item"><span class="th-attr-name">${esc(k)}</span>${barHtml}${valHtml}</div>`;
   }
   for(const[k,v]of Object.entries(attrs)){
     if((ATTR_KEYS as readonly string[]).includes(k)) continue;
@@ -784,7 +758,7 @@ export function openAttrModal(name:string,attrs:Record<string,any>, editPath?:st
     const valHtml=getStatusEditMode()&&editPath?editableInput(`${val}`,editPath+'.'+k,'number'):`<span class="th-attr-val">${val}</span>`;
     const barEditStyle=getStatusEditMode()?'opacity:0.35;':'';
     const barHtml=`<div class="th-attr-bar-wrap" style="${barEditStyle}"><div class="th-attr-bar-fill" style="width:${p}%;${color}"></div></div>`;
-    h+=`<div class="th-attr-item"><span class="th-attr-name">${k}</span>${barHtml}${valHtml}</div>`;
+    h+=`<div class="th-attr-item"><span class="th-attr-name">${esc(k)}</span>${barHtml}${valHtml}</div>`;
   }
   h+=`</div>`;
   // openModal2 叠加,关闭后回 NPC 详情而非回状态栏

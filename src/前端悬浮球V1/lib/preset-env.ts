@@ -104,12 +104,13 @@ type CustomApiFromPreset = {
   temperature?: 'same_as_preset' | 'unset' | number; max_tokens?: 'same_as_preset' | 'unset' | number;
   top_p?: 'same_as_preset' | 'unset' | number; frequency_penalty?: 'same_as_preset' | 'unset' | number;
   presence_penalty?: 'same_as_preset' | 'unset' | number; top_k?: 'same_as_preset' | 'unset' | number;
+  proxy_preset?: string;
+  reasoning_effort?: '' | 'low' | 'medium' | 'high';
+  thinking_budget?: 'unset' | number;
+  custom_include_body?: string | Record<string, unknown>;
 };
 
-function readApiActivePreset(): { source: string; apiurl: string; key: string; model: string;
-  temperature: 'same_as_preset' | 'unset' | number; max_tokens: 'same_as_preset' | 'unset' | number;
-  top_p: 'same_as_preset' | 'unset' | number; frequency_penalty: 'same_as_preset' | 'unset' | number;
-  presence_penalty: 'same_as_preset' | 'unset' | number; top_k: 'same_as_preset' | 'unset' | number; } | null {
+function readApiActivePreset(): ReturnType<typeof apiPresetToConfig> | null {
   try {
     const presetsRaw = localStorage.getItem('_th_api_presets_v1');
     if (!presetsRaw) return null;
@@ -122,10 +123,7 @@ function readApiActivePreset(): { source: string; apiurl: string; key: string; m
 }
 
 // 按名读已保存的 API 预设（来自 _th_api_presets_v1）。找不到返回 null。
-function readApiPresetByName(name: string): { source: string; apiurl: string; key: string; model: string;
-  temperature: 'same_as_preset' | 'unset' | number; max_tokens: 'same_as_preset' | 'unset' | number;
-  top_p: 'same_as_preset' | 'unset' | number; frequency_penalty: 'same_as_preset' | 'unset' | number;
-  presence_penalty: 'same_as_preset' | 'unset' | number; top_k: 'same_as_preset' | 'unset' | number; } | null {
+function readApiPresetByName(name: string): ReturnType<typeof apiPresetToConfig> | null {
   try {
     const presetsRaw = localStorage.getItem('_th_api_presets_v1');
     if (!presetsRaw) return null;
@@ -144,6 +142,13 @@ function apiPresetToConfig(p: any) {
     temperature: p.temperature ?? 'same_as_preset', max_tokens: p.max_tokens ?? 'same_as_preset',
     top_p: p.top_p ?? 'same_as_preset', frequency_penalty: p.frequency_penalty ?? 'same_as_preset',
     presence_penalty: p.presence_penalty ?? 'same_as_preset', top_k: p.top_k ?? 'same_as_preset',
+    should_stream: typeof p.should_stream === 'boolean' ? p.should_stream : true,
+    proxy_preset: typeof p.proxy_preset === 'string' && p.proxy_preset.trim() ? p.proxy_preset.trim() : undefined,
+    wire_schema_mode: (p.wire_schema_mode === 'strict' || p.wire_schema_mode === 'off' ? p.wire_schema_mode : 'auto') as 'auto' | 'strict' | 'off',
+    reasoning_effort: (p.reasoning_effort === 'low' || p.reasoning_effort === 'medium' || p.reasoning_effort === 'high' ? p.reasoning_effort : '') as '' | 'low' | 'medium' | 'high',
+    thinking_budget: typeof p.thinking_budget === 'number' && Number.isFinite(p.thinking_budget) ? p.thinking_budget : ('unset' as const),
+    timeout_sec: typeof p.timeout_sec === 'number' && Number.isFinite(p.timeout_sec) && p.timeout_sec > 0 ? p.timeout_sec : undefined,
+    custom_include_body: p.custom_include_body || undefined,
   };
 }
 
@@ -160,14 +165,19 @@ export function getApiPresetNames(): string[] {
 
 export type GenerateApiConfig = {
   custom_api?: CustomApiFromPreset;
+  should_stream?: boolean;
   preset_name?: string;
   /** 提示词预设是否仅本次有效：true=generate 临时传不切全局；false=调用方需先 loadPreset 切酒馆全局预设 */
   onceOnly?: boolean;
   /** 实际使用的 API 预设名（优先指定名，否则活动预设）— 供调用方记录/提示 */
   usedApiPresetName?: string;
+  /** 原生 json_schema 模式（auto|strict|off），与世界套件对齐 */
+  wireSchemaMode?: 'auto' | 'strict' | 'off';
+  /** 单次请求超时秒数（4H/推理模型可配 120-180s） */
+  timeoutSec?: number;
 };
 
-// 主组装函数：给 ai-summarize 调。
+// 主组装函数：给 ai-summarize / ai-refine 调。
 // - aiPresetNameOverride: 指定用哪个已保存 API 预设；'' 或 undefined = 用活动预设兜底
 // - presetNameOverride / onceOnlyOverride: 覆盖提示词预设选择
 // 以"选哪个已保存的 API 预设"为准；custom_api 一律从 _th_api_presets_v1 取。
@@ -175,11 +185,20 @@ export function resolveGenerateApiConfig(aiPresetNameOverride?: string, presetNa
   const cfg: GenerateApiConfig = {};
   const aiName = aiPresetNameOverride !== undefined ? aiPresetNameOverride : loadPresetEnv().aiPresetName;
   const p = (aiName ? readApiPresetByName(aiName) : null) || readApiActivePreset();
+  if (p) {
+    cfg.should_stream = p.should_stream;
+    cfg.wireSchemaMode = p.wire_schema_mode;
+    if (p.timeout_sec) cfg.timeoutSec = p.timeout_sec;
+  }
   if (p && p.apiurl) {
     const c: CustomApiFromPreset = { source: p.source, apiurl: p.apiurl, model: p.model };
     if (p.key) c.key = p.key;
     c.temperature = p.temperature; c.max_tokens = p.max_tokens; c.top_p = p.top_p;
     c.frequency_penalty = p.frequency_penalty; c.presence_penalty = p.presence_penalty; c.top_k = p.top_k;
+    if (p.proxy_preset) c.proxy_preset = p.proxy_preset;
+    if (p.reasoning_effort) c.reasoning_effort = p.reasoning_effort;
+    if (typeof p.thinking_budget === 'number') c.thinking_budget = p.thinking_budget;
+    if (p.custom_include_body) c.custom_include_body = p.custom_include_body;
     cfg.custom_api = c;
     cfg.usedApiPresetName = aiName || (localStorage.getItem('_th_api_active_v1') || '');
   }
@@ -199,13 +218,23 @@ export function setPresetEnvPersist(p: PresetEnvPersist): void { savePresetEnv(p
 
 // ==================== 连接测试：发 ping ====================
 
-// 酒馆当前源/环境预设测试：发一句 ping。成功返回回复文本，失败 throw。
-export async function envTestPing(): Promise<string> {
+// 优先测试指定/当前自定义 API 预设；未配置 apiurl 时回退测酒馆当前源。
+export async function envTestPing(aiPresetName?: string): Promise<string> {
   const fn = getFn<(cfg: any) => Promise<string>>('generateRaw');
   if (!fn) throw new Error('当前环境无 generateRaw 接口');
+  const resolved = resolveGenerateApiConfig(aiPresetName);
   try {
-    const result = await fn({ ordered_prompts: [{ role: 'user', content: 'ping' }], should_silence: true });
-    return typeof result === 'string' ? result : JSON.stringify(result);
+    const req: any = { ordered_prompts: [{ role: 'user', content: 'ping' }], should_silence: true };
+    if (resolved.custom_api) req.custom_api = resolved.custom_api;
+    const result = await fn(req);
+    const rawText = typeof result === 'string' ? result : JSON.stringify(result);
+    const cleaned = rawText
+      .replace(/<!--\s*<(?:think|thinking|thought|reasoning|think_nya|scratchpad)\b[^>]*>[\s\S]*?<\/(?:think|thinking|thought|reasoning|think_nya|scratchpad)>\s*-->/gi, '')
+      .replace(/<(?:think|thinking|thought|reasoning|think_nya|scratchpad)\b[^>]*>[\s\S]*?<\/(?:think|thinking|thought|reasoning|think_nya|scratchpad)>/gi, '')
+      .replace(/^[\s\S]*?<\/(?:think|thinking|thought|reasoning|think_nya|scratchpad)>(?:\s*-->)?/i, '')
+      .replace(/(?:<!--\s*)?<(?:think|thinking|thought|reasoning|think_nya|scratchpad)\b[^>]*>[\s\S]*/i, '')
+      .trim();
+    return cleaned || '模型响应正常（ping 成功）';
   } catch (e) { throw e instanceof Error ? e : new Error(String(e)); }
 }
 

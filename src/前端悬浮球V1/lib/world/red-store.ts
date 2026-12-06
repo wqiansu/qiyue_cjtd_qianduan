@@ -83,7 +83,6 @@ type RedData = {
 export type RedSettings = {
   useFloors: boolean;
   floorCount: number;
-  useWorldbook: boolean;
   worldbookEntryKeys: string[];
   autoInterval: number;
   lastFloor: number;
@@ -109,7 +108,7 @@ export type RedSettings = {
   catPrompts: Record<string, string>;
 };
 export const DEFAULT_RED_SETTINGS: RedSettings = {
-  useFloors: true, floorCount: 6, useWorldbook: false, worldbookEntryKeys: [],
+  useFloors: true, floorCount: 6, worldbookEntryKeys: [],
   autoInterval: 0, lastFloor: 0, noteTypePref: '', filterStyle: '清新', nearbyPlace: '',
   coverOn: false, memoryEnabled: true, syncEnabled: false,
   ecoActivity: 60, ecoCommerce: 45, ecoSnark: 40, ecoMeme: 60, blockWords: [],
@@ -255,13 +254,40 @@ export function deleteNote(id: string): void {
   if (Array.isArray(d.boards)) for (const b of d.boards) b.noteIds = b.noteIds.filter(x => x !== id);
   write(d);
 }
+function bumpCountText(raw: string | undefined, delta: number): string {
+  const s = String(raw || '0').trim();
+  if (/^\d+$/.test(s)) return String(Math.max(0, Number(s) + delta));
+  return s;
+}
 export function toggleCollect(id: string): void {
   const d = read(); const n = d.notes.find(x => x.id === id); if (!n) return;
-  n.collected = !n.collected; write(d);
+  n.collected = !n.collected;
+  n.collects = bumpCountText(n.collects, n.collected ? 1 : -1);
+  write(d);
 }
 export function toggleLike(id: string): void {
   const d = read(); const n = d.notes.find(x => x.id === id); if (!n) return;
-  n.liked = !n.liked; write(d);
+  n.liked = !n.liked;
+  n.likes = bumpCountText(n.likes, n.liked ? 1 : -1);
+  write(d);
+}
+export function setNoteCover(id: string, coverUrl: string): void {
+  const d = read(); const n = d.notes.find(x => x.id === id); if (!n || !coverUrl) return;
+  n.img = coverUrl;
+  write(d);
+}
+export function toggleCommentLike(noteId: string, commentId: string): void {
+  const d = read(); const n = d.notes.find(x => x.id === noteId); if (!n) return;
+  const c = n.comments.find(x => x.id === commentId) as (RedComment & { userLiked?: boolean }) | undefined;
+  if (!c) return;
+  if (c.userLiked) { c.likes = Math.max(0, (c.likes || 0) - 1); c.userLiked = false; }
+  else { c.likes = (c.likes || 0) + 1; c.userLiked = true; }
+  write(d);
+}
+export function deleteComment(noteId: string, commentId: string): void {
+  const d = read(); const n = d.notes.find(x => x.id === noteId); if (!n) return;
+  n.comments = n.comments.filter(x => x.id !== commentId);
+  write(d);
 }
 export function setComments(id: string, comments: Partial<RedComment>[]): void {
   const d = read(); const n = d.notes.find(x => x.id === id); if (!n) return;
@@ -400,24 +426,41 @@ export function deleteActivity(id: string): void {
 // ---- 个人主页（③涨粉/商单）----
 export function getProfile(): RedProfile {
   const d = read();
-  return { ...DEFAULT_RED_PROFILE, ...(d.profile || {}) };
+  const base = { ...DEFAULT_RED_PROFILE, ...(d.profile || {}) };
+  base.brandDealsTaken = Array.isArray(base.brandDealsTaken) ? [...base.brandDealsTaken] : [];
+  return base;
 }
 export function updateProfile(patch: Partial<RedProfile>): RedProfile {
   const d = read();
-  d.profile = { ...DEFAULT_RED_PROFILE, ...(d.profile || {}), ...patch };
+  const prev = { ...DEFAULT_RED_PROFILE, ...(d.profile || {}) };
+  const next = { ...prev, ...patch };
+  next.brandDealsTaken = Array.isArray(next.brandDealsTaken) ? [...next.brandDealsTaken] : [];
+  d.profile = next;
   write(d);
   return d.profile;
+}
+export function bloggerLevelByFans(fansNum: number): string {
+  if (fansNum >= 50000) return '全站红人 Lv.6';
+  if (fansNum >= 10000) return '薯队长 Lv.5';
+  if (fansNum >= 3000) return '爆款薯 Lv.4';
+  if (fansNum >= 800) return '口碑达人 Lv.3';
+  if (fansNum >= 150) return '种草新秀 Lv.2';
+  return '薯薯生 Lv.1';
 }
 export function addFans(n: number): number {
   const d = read();
   const cur = { ...DEFAULT_RED_PROFILE, ...(d.profile || {}) };
-  cur.fansNum = Math.max(0, cur.fansNum + n);
+  cur.brandDealsTaken = Array.isArray(cur.brandDealsTaken) ? [...cur.brandDealsTaken] : [];
+  const delta = Number.isFinite(n) ? n : 0;
+  cur.fansNum = Math.max(0, (Number.isFinite(cur.fansNum) ? cur.fansNum : 0) + delta);
+  cur.level = bloggerLevelByFans(cur.fansNum);
   d.profile = cur; write(d);
   return cur.fansNum;
 }
 export function markBrandDealTaken(brand: string): void {
   const d = read();
   const cur = { ...DEFAULT_RED_PROFILE, ...(d.profile || {}) };
+  cur.brandDealsTaken = Array.isArray(cur.brandDealsTaken) ? [...cur.brandDealsTaken] : [];
   if (!cur.brandDealsTaken.includes(brand)) cur.brandDealsTaken.push(brand);
   d.profile = cur; write(d);
 }

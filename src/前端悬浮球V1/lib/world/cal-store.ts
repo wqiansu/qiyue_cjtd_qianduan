@@ -26,6 +26,7 @@ export type CalMemo = {
   title: string;
   type: string;             // CAL_MEMO_TYPES 之一的 id
   done?: boolean;
+  repeatYearly?: boolean;   // 每年循环（生日/纪念日/年度大典）
   source: 'manual' | 'ai' | 'external';   // external=其它 app 推来的约局/事件
   sourceApp?: string;
   sourceLabel?: string;
@@ -36,7 +37,6 @@ export type CalMemo = {
 export type CalSettings = {
   useFloors: boolean;
   floorCount: number;
-  useWorldbook: boolean;
   worldbookEntryKeys: string[];
   autoInterval: number;        // 每 N 楼自动规划一次，0=关
   lastFloor: number;
@@ -50,7 +50,7 @@ export type CalSettings = {
   syncEnabled: boolean;
 };
 export const DEFAULT_CAL_SETTINGS: CalSettings = {
-  useFloors: true, floorCount: 8, useWorldbook: false, worldbookEntryKeys: [],
+  useFloors: true, floorCount: 8, worldbookEntryKeys: [],
   autoInterval: 0, lastFloor: 0, weekStart: 0,
   ecoErotic: 50, ecoCarnal: 50, ecoDaily: 50, festivalFromWb: true, aggregateExternal: true,
   memoryEnabled: true, syncEnabled: false,
@@ -71,15 +71,19 @@ function write(d: CalData): void { writeWorldJson(WORLD_LS_KEYS.cal, d); }
 
 export function getMemos(): CalMemo[] { return read().memos; }
 export function getMemosByDate(dateKey: string): CalMemo[] {
-  return read().memos.filter(m => m.dateKey === dateKey).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  const md = dateKey.slice(5);
+  return read().memos
+    .filter(m => m.dateKey === dateKey || (!!m.repeatYearly && m.dateKey.slice(5) === md))
+    .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
 }
 export function getDatesWithMemos(): Set<string> { return new Set(read().memos.map(m => m.dateKey)); }
 
-export function addMemo(p: { dateKey: string; time?: string; title: string; type?: string; source?: 'manual' | 'ai'; note?: string }): CalMemo {
+export function addMemo(p: { dateKey: string; time?: string; title: string; type?: string; repeatYearly?: boolean; source?: 'manual' | 'ai'; note?: string }): CalMemo {
   const d = read();
   const m: CalMemo = {
     id: rid('cm'), dateKey: p.dateKey, time: (p.time || '').slice(0, 5), title: p.title.slice(0, 160),
-    type: p.type || 'daily', done: false, source: p.source || 'manual', note: p.note, createdAt: Date.now(),
+    type: p.type || 'daily', done: false, ...(p.repeatYearly ? { repeatYearly: true } : {}),
+    source: p.source || 'manual', note: p.note, createdAt: Date.now(),
   };
   d.memos.push(m);
   write(d);
@@ -122,8 +126,9 @@ export function pushCalendarEvent(p: {
 }
 export function getMemosOfMonth(year: number, month: number): CalMemo[] {
   const pre = `${year}-${pad2(month)}-`;
-  return read().memos.filter(m => m.dateKey.startsWith(pre))
-    .sort((a, b) => (a.dateKey + (a.time || '99:99')).localeCompare(b.dateKey + (b.time || '99:99')));
+  const mPre = `-${pad2(month)}-`;
+  return read().memos.filter(m => m.dateKey.startsWith(pre) || (!!m.repeatYearly && m.dateKey.slice(4, 8) === mPre))
+    .sort((a, b) => (a.dateKey.slice(5) + (a.time || '99:99')).localeCompare(b.dateKey.slice(5) + (b.time || '99:99')));
 }
 export function getUpcomingMemos(fromDateKey: string, limit = 60): CalMemo[] {
   return read().memos.filter(m => m.dateKey >= fromDateKey)

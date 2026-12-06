@@ -58,50 +58,6 @@ export function setInitCards(kind: InitCardKind, map: Record<string, ManagedItem
   writeStore(s);
 }
 
-// 合并写入某 kind：同名覆盖，保留初始层独有的；返回 {added, updated}
-export function mergeInitCards(kind: InitCardKind, map: Record<string, ManagedItemV2>): { added: number; updated: number } {
-  const s = readStore();
-  const cur = s.cards[kind] || {};
-  let added = 0, updated = 0;
-  for (const [name, item] of Object.entries(map)) {
-    if (cur[name]) updated++; else added++;
-    cur[name] = item;
-  }
-  s.cards[kind] = cur;
-  writeStore(s);
-  return { added, updated };
-}
-
-// 增量补入（同名跳过，保护初始层已有）；返回 {added, skipped}
-export function fillInitCards(kind: InitCardKind, map: Record<string, ManagedItemV2>): { added: number; skipped: number } {
-  const s = readStore();
-  const cur = s.cards[kind] || {};
-  let added = 0, skipped = 0;
-  for (const [name, item] of Object.entries(map)) {
-    if (cur[name]) { skipped++; continue; }
-    cur[name] = item; added++;
-  }
-  s.cards[kind] = cur;
-  writeStore(s);
-  return { added, skipped };
-}
-
-export function deleteInitCard(kind: InitCardKind, name: string): void {
-  const s = readStore();
-  if (s.cards[kind]) { delete s.cards[kind][name]; writeStore(s); }
-}
-
-export function upsertInitCard(kind: InitCardKind, name: string, item: ManagedItemV2): void {
-  const s = readStore();
-  if (!s.cards[kind]) s.cards[kind] = {};
-  s.cards[kind][name] = item;
-  writeStore(s);
-}
-
-export function clearInitKind(kind: InitCardKind): void {
-  setInitCards(kind, {});
-}
-
 // ==================== 关联图 ====================
 
 export function getInitLinks(): LinksGraph | null {
@@ -117,17 +73,3 @@ export function setInitLinks(graph: LinksGraph | null): void {
   s.links = graph;
   writeStore(s);
 }
-
-// ==================== 整包 ====================
-
-export function exportInitCardsSnapshot(): InitCardsStore {
-  return readStore();
-}
-export function importInitCardsSnapshot(snap: Partial<InitCardsStore>): void {
-  const base = emptyStore();
-  if (snap && snap.cards) for (const k of INIT_CARD_KINDS) if (snap.cards[k]) base.cards[k] = snap.cards[k];
-  if (snap && snap.links) base.links = snap.links;
-  writeStore(base);
-}
-
-export const INIT_CARDS_LS_KEY = LS_INIT_CARDS;

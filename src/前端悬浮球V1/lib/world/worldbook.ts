@@ -10,7 +10,19 @@ function getFn<T = any>(name: string): T | null {
   return null;
 }
 
-export type WbEntryLite = { uid: number; name: string; content: string; enabled: boolean };
+export type WbEntryLite = { uid: number; name: string; content: string; enabled: boolean; constant?: boolean };
+
+// 当前角色卡主绑定世界书（优先取角色卡 primary → additional[0] → 已加载的「--此间天地」→ 首个可用世界书）。
+export function getCurrentCardPrimaryWorldbook(): string {
+  try {
+    const cw = getFn<(c: string) => { primary: string | null; additional: string[] }>('getCharWorldbookNames')?.('current');
+    if (cw?.primary) return cw.primary;
+    if (cw?.additional && cw.additional.length && cw.additional[0]) return cw.additional[0];
+  } catch (e) { void e; }
+  const all = listWorldbookNames();
+  if (all.includes('--此间天地')) return '--此间天地';
+  return all[0] || '--此间天地';
+}
 
 // 所有世界书名（含全局/角色卡/聊天绑定的并集，去重）。
 export function listWorldbookNames(): string[] {
@@ -31,20 +43,24 @@ export function listWorldbookNames(): string[] {
   return [...names];
 }
 
-// 某本世界书的条目（轻量）。异步：getWorldbook 返回 Promise。
-export async function listWorldbookEntries(book: string): Promise<WbEntryLite[]> {
+// 某本世界书的条目（轻量）。异步：getWorldbook 返回 Promise；失败时区分返回 null 避免缓存脏空数组。
+async function fetchWorldbookEntriesRaw(book: string): Promise<WbEntryLite[] | null> {
   const fn = getFn<(b: string) => Promise<any[]>>('getWorldbook');
-  if (!fn || !book) return [];
+  if (!fn || !book) return null;
   try {
     const entries = await fn(book);
-    if (!Array.isArray(entries)) return [];
+    if (!Array.isArray(entries)) return null;
     return entries.map((e: any) => ({
       uid: Number(e?.uid ?? -1),
       name: String(e?.name ?? '') || `条目#${e?.uid ?? '?'}`,
       content: String(e?.content ?? ''),
       enabled: !!e?.enabled,
+      constant: e?.strategy?.type === 'constant' || e?.constant === true,
     }));
-  } catch (e) { void e; return []; }
+  } catch (e) { void e; return null; }
+}
+export async function listWorldbookEntries(book: string): Promise<WbEntryLite[]> {
+  return (await fetchWorldbookEntriesRaw(book)) || [];
 }
 
 export function isWorldbookAvailable(): boolean {
@@ -68,33 +84,80 @@ export function normalizeEntryKey(key: string): string {
   return entry ? wbEntryKey(book, entry) : key;
 }
 
-// 条目缓存：同一 sheet 内多次展开/勾选不重复请求。
+// 条目缓存：同一 sheet 内多次展开/勾选不重复请求；仅成功结果入缓存，并监听世界书/切聊事件自动失效。
 const _entryCache: Record<string, WbEntryLite[]> = {};
+let _cacheInvalidationBound = false;
+function ensureCacheInvalidation(): void {
+  if (_cacheInvalidationBound) return;
+  _cacheInvalidationBound = true;
+  try {
+    const evOn = getFn<(ev: string, cb: () => void) => unknown>('eventOn');
+    const w = (window as any);
+    const r = getRoot() as any;
+    const te = w?.tavern_events || r?.tavern_events;
+    if (evOn && te) {
+      const handles: unknown[] = [];
+      for (const evName of [te.WORLDINFO_UPDATED, te.CHAT_CHANGED].filter(Boolean)) {
+        handles.push(evOn(evName, () => clearEntryCache()));
+      }
+      if (typeof window !== 'undefined') {
+        const cleanup = () => {
+          for (const h of handles) {
+            try {
+              if (typeof h === 'function') (h as () => void)();
+              else if (h && typeof (h as { stop?: () => void }).stop === 'function') (h as { stop: () => void }).stop();
+            } catch { /* ignore */ }
+          }
+          window.removeEventListener('pagehide', cleanup);
+        };
+        window.addEventListener('pagehide', cleanup);
+      }
+    }
+  } catch { /* ignore */ }
+}
 export async function loadEntriesCached(book: string): Promise<WbEntryLite[]> {
+  ensureCacheInvalidation();
   if (_entryCache[book]) return _entryCache[book];
-  const e = await listWorldbookEntries(book);
-  _entryCache[book] = e;
-  return e;
+  const e = await fetchWorldbookEntriesRaw(book);
+  if (e) { _entryCache[book] = e; return e; }
+  return [];
 }
 export function clearEntryCache(): void { for (const k of Object.keys(_entryCache)) delete _entryCache[k]; }
 
-// 由「条目 key 列表」拼装注入文本（按书分组；只取仍存在且非禁用的条目）。
+// 由「条目 key 列表」拼装注入文本（按书分组；显式绑定条目即使在酒馆主世界书中设为禁用也照常读取，避免逼迫玩家开启海量 DLC/地点污染主聊；若原书改名则自动兜底当前角色卡主世界书）。
 export async function buildInjectFromKeys(keys: string[]): Promise<string> {
   if (!keys.length) return '';
-  // 按书分组
   const byBook: Record<string, Set<string>> = {};
-  for (const k of keys) { const { book, entry } = parseWbEntryKey(k); if (!book) continue; (byBook[book] ||= new Set()).add(entry); }
+  for (const k of keys) { const { book, entry } = parseWbEntryKey(normalizeEntryKey(k)); if (!book || !entry) continue; (byBook[book] ||= new Set()).add(entry); }
+  const primaryBook = getCurrentCardPrimaryWorldbook();
   const chunks: string[] = [];
+  const missedNames = new Set<string>();
   for (const book of Object.keys(byBook)) {
     try {
       const entries = await loadEntriesCached(book);
       const wanted = byBook[book];
-      const body = entries
-        .filter(e => wanted.has(e.name) && e.enabled !== false)
+      const matched = entries.filter(e => wanted.has(e.name));
+      const matchedNames = new Set(matched.map(e => e.name));
+      for (const name of wanted) {
+        if (!matchedNames.has(name) && book !== primaryBook) missedNames.add(name);
+      }
+      const body = matched
         .map(e => String(e.content || '').trim())
         .filter(Boolean)
         .join('\n---\n');
       if (body) chunks.push(`【${book}】\n${body}`);
+    } catch (e) { void e; }
+  }
+  // 兜底：若角色卡世界书被重命名，把未在旧书名命中的条目名自动在当前角色卡主绑定世界书中查找
+  if (missedNames.size && primaryBook) {
+    try {
+      const primaryEntries = await loadEntriesCached(primaryBook);
+      const fallbackBody = primaryEntries
+        .filter(e => missedNames.has(e.name))
+        .map(e => String(e.content || '').trim())
+        .filter(Boolean)
+        .join('\n---\n');
+      if (fallbackBody) chunks.push(`【${primaryBook}】\n${fallbackBody}`);
     } catch (e) { void e; }
   }
   return chunks.join('\n\n');
@@ -109,7 +172,7 @@ export async function resolveWbRefsByName(names: string[], opts?: { contains?: b
   const out: { book: string; uid: number; name: string }[] = [];
   const seen = new Set<string>();
   for (const book of books) {
-    let entries: WbEntryLite[] = [];
+    let entries: WbEntryLite[];
     try { entries = await loadEntriesCached(book); } catch (e) { void e; continue; }
     for (const want of names) {
       for (const e of entries) {
@@ -125,8 +188,75 @@ export async function resolveWbRefsByName(names: string[], opts?: { contains?: b
   return out;
 }
 
+// 识别「面向主聊 AI RP 的技术/格式/MVU 变量更新规则」常开条目：
+// 世界书常开条目常混有状态栏模板、JSONPatch 变量更新规则、破限与正文字数格式要求，
+// 引入世界 App 时默认过滤掉这类纯规则块，只保留世界观/势力/人物/地点/风土设定。
+const RP_SYSTEM_NAME_RE = /(?:变量更新|更新规则|变量结构|MVU|initvar|状态栏|输出格式|格式规范|格式要求|标签规范|正文规范|写作规则|系统指令|破限|思维链|JSONPatch|UpdateVariable|StatusPlaceHolder|提示词规则)/i;
+const RP_SYSTEM_BODY_RE = /<UpdateVariable>|<JSONPatch>|<StatusPlaceHolderImpl>|_\.(?:set|assign|insert|remove)\s*\(\s*['"]|stat_data\s*[[.]/i;
+
+export function isRpSystemRuleEntry(entry: { name: string; content: string }): boolean {
+  const name = String(entry?.name || '');
+  const content = String(entry?.content || '');
+  if (RP_SYSTEM_NAME_RE.test(name)) return true;
+  if (RP_SYSTEM_BODY_RE.test(content)) return true;
+  return false;
+}
+
+// 枚举当前角色卡绑定世界书（primary + additional）中已启用的常开（constant/蓝灯）条目。
+export async function listCurrentCharConstantEntries(excludeSystemRules = true): Promise<Array<WbEntryLite & { book: string; key: string }>> {
+  if (!isWorldbookAvailable()) return [];
+  const books: string[] = [];
+  try {
+    const cw = getFn<(c: string) => { primary: string | null; additional: string[] }>('getCharWorldbookNames')?.('current');
+    if (cw?.primary) books.push(cw.primary);
+    if (Array.isArray(cw?.additional)) for (const b of cw.additional) if (b && !books.includes(b)) books.push(b);
+  } catch (e) { void e; }
+  if (!books.length) return [];
+  const out: Array<WbEntryLite & { book: string; key: string }> = [];
+  for (const book of books) {
+    let entries: WbEntryLite[];
+    try { entries = await loadEntriesCached(book); } catch { continue; }
+    for (const e of entries) {
+      if (!e.enabled || !e.constant) continue;
+      if (!String(e.content || '').trim()) continue;
+      if (excludeSystemRules && isRpSystemRuleEntry(e)) continue;
+      out.push({ ...e, book, key: wbEntryKey(book, e.name) });
+    }
+  }
+  return out;
+}
+
+// 按预算拼装当前角色卡常开设定条目（自动跳过已在 excludeKeys 中手动勾选的条目，避免重复）。
+export async function buildCurrentCharConstantWbText(maxChars = 4000, excludeKeys?: Set<string>): Promise<string> {
+  const limit = Number.isFinite(maxChars) ? Math.max(0, Math.floor(maxChars)) : 4000;
+  if (limit === 0) return '';
+  const items = await listCurrentCharConstantEntries(true);
+  if (!items.length) return '';
+  const normEx = new Set<string>();
+  if (excludeKeys) for (const k of excludeKeys) normEx.add(normalizeEntryKey(k));
+  const chunks: string[] = [];
+  let used = 0;
+  for (const e of items) {
+    if (normEx.has(e.key)) continue;
+    const body = String(e.content || '').trim();
+    if (!body) continue;
+    const block = `【${e.book} · ${e.name}】\n${body}`;
+    if (used + block.length > limit) {
+      const rem = limit - used;
+      if (rem >= 160) chunks.push(block.slice(0, rem - 1) + '…');
+      break;
+    }
+    chunks.push(block);
+    used += block.length + 2;
+  }
+  return chunks.join('\n\n');
+}
+
 // 调试挂载
 try {
   const w = (typeof window !== 'undefined' ? window : globalThis) as any;
-  w.__th_world_worldbook__ = { listWorldbookNames, listWorldbookEntries, isWorldbookAvailable, resolveWbRefsByName };
+  w.__th_world_worldbook__ = {
+    listWorldbookNames, listWorldbookEntries, isWorldbookAvailable, resolveWbRefsByName,
+    listCurrentCharConstantEntries, buildCurrentCharConstantWbText, isRpSystemRuleEntry,
+  };
 } catch (e) { void e; }

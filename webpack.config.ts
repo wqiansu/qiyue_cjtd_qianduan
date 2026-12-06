@@ -88,7 +88,7 @@ function watch_tavern_helper(compiler: webpack.Compiler) {
       console.info(`\x1b[36m[tavern_helper]\x1b[0m 已启动酒馆监听服务`);
       io.on('connect', socket => {
         console.info(`\x1b[36m[tavern_helper]\x1b[0m 成功连接到酒馆网页 '${socket.id}', 初始化推送...`);
-        io.emit('iframe_updated');
+        socket.emit('iframe_updated');
         socket.on('disconnect', reason => {
           console.info(`\x1b[36m[tavern_helper]\x1b[0m 与酒馆网页 '${socket.id}' 断开连接: ${reason}`);
         });
@@ -120,6 +120,7 @@ function schema_dump(compiler: webpack.Compiler) {
   if (!watcher) {
     watcher = watch('src', {
       awaitWriteFinish: true,
+      ignored: ['**/角色图/**', '**/node_modules/**', '**/dist/**'],
     }).on('all', (_event, path) => {
       if (path.endsWith('schema.ts')) {
         dump_debounced();
@@ -384,7 +385,7 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
                     test: /\.vue\.s(a|c)ss$/,
                     use: [
                       { loader: 'vue-style-loader', options: { ssrId: true } },
-                      { loader: 'css-loader', options: { url: false } },
+                      { loader: 'css-loader', options: { url: false, sourceMap: argv.mode !== 'production' } },
                       'postcss-loader',
                       'sass-loader',
                     ],
@@ -394,7 +395,7 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
                     test: /\.vue\.css$/,
                     use: [
                       { loader: 'vue-style-loader', options: { ssrId: true } },
-                      { loader: 'css-loader', options: { url: false } },
+                      { loader: 'css-loader', options: { url: false, sourceMap: argv.mode !== 'production' } },
                       'postcss-loader',
                     ],
                     exclude: /node_modules/,
@@ -403,7 +404,7 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
                     test: /\.s(a|c)ss$/,
                     use: [
                       'style-loader',
-                      { loader: 'css-loader', options: { url: false } },
+                      { loader: 'css-loader', options: { url: false, sourceMap: argv.mode !== 'production' } },
                       'postcss-loader',
                       'sass-loader',
                     ],
@@ -411,7 +412,7 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
                   },
                   {
                     test: /\.css$/,
-                    use: ['style-loader', { loader: 'css-loader', options: { url: false } }, 'postcss-loader'],
+                    use: ['style-loader', { loader: 'css-loader', options: { url: false, sourceMap: argv.mode !== 'production' } }, 'postcss-loader'],
                     exclude: /node_modules/,
                   },
                 ] as any[])
@@ -420,7 +421,7 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
                     test: /\.s(a|c)ss$/,
                     use: [
                       MiniCssExtractPlugin.loader,
-                      { loader: 'css-loader', options: { url: false } },
+                      { loader: 'css-loader', options: { url: false, sourceMap: argv.mode !== 'production' } },
                       'postcss-loader',
                       'sass-loader',
                     ],
@@ -430,7 +431,7 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
                     test: /\.css$/,
                     use: [
                       MiniCssExtractPlugin.loader,
-                      { loader: 'css-loader', options: { url: false } },
+                      { loader: 'css-loader', options: { url: false, sourceMap: argv.mode !== 'production' } },
                       'postcss-loader',
                     ],
                     exclude: /node_modules/,
@@ -574,7 +575,7 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
 
       if (
         ['vue', 'vue-router'].every(key => request !== key) &&
-        ['react', 'vue'].some(key => request.includes(key))
+        ['pixi', 'react', 'vue'].some(key => request.includes(key))
       ) {
         return callback();
       }
@@ -594,9 +595,17 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
       const cdn = {
         sass: 'https://jspm.dev/sass',
       };
+      const package_json = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'package.json'), 'utf-8')) as {
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      };
+      const package_versions = { ...package_json.devDependencies, ...package_json.dependencies };
+      const version = package_versions[request]?.replace(/^[~^]/, '');
+      const versioned_request = version && /^[.\d]+$/.test(version) ? `${request}@${version}` : request;
       return callback(
         null,
-        'module-import ' + (cdn[request as keyof typeof cdn] ?? `https://testingcf.jsdelivr.net/npm/${request}/+esm`),
+        'module-import ' +
+          (cdn[request as keyof typeof cdn] ?? `https://testingcf.jsdelivr.net/npm/${versioned_request}/+esm`),
       );
     },
   });

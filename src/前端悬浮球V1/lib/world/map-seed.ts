@@ -103,12 +103,6 @@ export const MAP_SEED: ReadonlyArray<MapPlaceSeed> = RAW_PLACES.map(p => ({
   py: POS[p.n]?.[1],
 }));
 
-/** MAP_POS 里对不上任何全名的键。审计用:改名会让坐标静默失效。 */
-export function orphanPosKeys(): string[] {
-  const names = new Set(RAW_PLACES.map(p => p.n));
-  return Object.keys(POS).filter(k => !names.has(k));
-}
-
 /**
  * 主角家。**不在种子表之列**，单列在这而不并入 `.data.js` 的 MAP_PLACES。
  * `r:'my'` 是因为它不归任何宫管，且九款顶饰按九个辖区键一对一画，加第十个键会画不出顶饰。

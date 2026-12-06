@@ -1,15 +1,17 @@
-import { WORLD_LS_KEYS, readWorldJson, writeWorldJson, getWorldConfig, type MemoryConfig } from './world-store';
+import { WORLD_LS_KEYS, readWorldJson, readWorldRaw, writeWorldJson, restoreWorldRaw, getWorldConfig, type MemoryConfig } from './world-store';
 import { registerPromptTemplate, getPromptText } from './world-prompts';
+import { worldRuntime } from '../runtime-scope';
+import { getTavernChatId, getRoot } from '../tavern-api';
 
 // ==================== 类型 ====================
 export type MemRole = 'user' | 'assistant';
-export type RawTurn = { id: string; role: MemRole; content: string; ts: number };
+export type RawTurn = { id: string; role: MemRole; content: string; ts: number; floor?: number };
 // 记忆条目统一带 importance（重要性权重 1~3，压缩时高分上浮）+ source（认知边界：亲历/听说/未知）。
 export type MemImportance = 1 | 2 | 3;
 export type MemSource = '亲历' | '听说' | '未知';
-export type ShortSummary = { id: string; text: string; ts: number; sourceCount: number; importance?: MemImportance; source?: MemSource; appId?: string };
-export type LongSummary = { id: string; text: string; ts: number; sourceCount: number; importance?: MemImportance; source?: MemSource; appId?: string };
-export type MidSummary = { id: string; text: string; ts: number; sourceCount: number; importance?: MemImportance; source?: MemSource; appId?: string };
+export type ShortSummary = { id: string; text: string; ts: number; sourceCount: number; importance?: MemImportance; source?: MemSource; appId?: string; floor?: number };
+export type LongSummary = { id: string; text: string; ts: number; sourceCount: number; importance?: MemImportance; source?: MemSource; appId?: string; floor?: number };
+export type MidSummary = { id: string; text: string; ts: number; sourceCount: number; importance?: MemImportance; source?: MemSource; appId?: string; floor?: number };
 export type PinnedNote = { id: string; text: string; ts: number };
 // 未了之事：结构化开放事项，永不压缩，直到标「已了」。
 export type OpenThread = { id: string; text: string; ts: number; done?: boolean };
@@ -62,10 +64,92 @@ export type MemIndexEntry = { id: string; appId: string; appName: string; title:
 // summarize 回调：上层（ai-chat）注入真实 generate 流。入参 system+user，返回纯文本总结。
 export type MemSummarizer = (args: { system: string; user: string }) => Promise<string>;
 
+// 只读诊断：不会改变 resolver、记忆存储或实际注入内容。floor 是可选的兼容元数据，
+// 旧记忆没有楼层索引时会明确显示“未记录”，而不是猜测来源楼层。
+export type MemoryDiagnosticSource = {
+  id: string;
+  kind: 'pinned' | 'long' | 'mid' | 'short' | 'buffer' | 'open';
+  text: string;
+  appId?: string;
+  floor?: number;
+  floors?: number[];
+  included: boolean;
+  tokens: number;
+};
+export type MemoryDiagnostics = {
+  scope: 'session' | 'pool';
+  sessionId?: string;
+  contactId?: string;
+  appId?: string;
+  title?: string;
+  muted: boolean;
+  status: 'ok' | 'empty' | 'read-failed';
+  failure?: 'storage-unavailable' | 'invalid-record';
+  /** Diagnostic-only revision of the raw record and resolver scope. Never injected into model input. */
+  revision: string;
+  /** Freshness of the diagnostic view against the supplied chat-floor index. */
+  freshness: 'fresh' | 'partial' | 'stale';
+  sourceFloors: number[];
+  coveredFloors: number[];
+  missingFloors: number[];
+  coverage: { known: number; covered: number; missing: number; ratio: number | null };
+  recall: MemoryDiagnosticSource[];
+  previewText: string;
+  tokenEstimate: number;
+  inputHash: string;
+  generatedAt: number;
+};
+
 // ==================== 工具 ====================
 function uid(p: string): string { return `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`; }
 function sessionKey(id: string): string { return WORLD_LS_KEYS.memPrefix + id; }
 function now(): number { return Date.now(); }
+
+// 来源属于诊断元数据，不扩展会话或模型注入的数据形状。
+const PROVENANCE_KEY = '_th_world_mem_provenance_v1';
+type Provenance = { chatId: string; floors: number[] };
+function currentChatId(): string {
+  try {
+    const direct = (globalThis as any).SillyTavern?.getCurrentChatId?.();
+    if (direct) return String(direct);
+  } catch { /* ignore */ }
+  return getTavernChatId() || '';
+}
+function currentSourceFloor(): number[] {
+  try {
+    const fn = typeof (globalThis as any).getLastMessageId === 'function'
+      ? (globalThis as any).getLastMessageId
+      : getRoot()?.getLastMessageId;
+    if (typeof fn !== 'function') return [];
+    const n = fn();
+    return Number.isSafeInteger(n) && n >= 0 ? [n] : [];
+  } catch { return []; }
+}
+function provenanceOf(item: { id?: string; floor?: number }): number[] {
+  const record = readWorldJson<Record<string, Provenance>>(PROVENANCE_KEY, {})[item.id || ''];
+  if (record?.chatId === currentChatId() && Array.isArray(record.floors)) return record.floors.filter(n => diagnosticFloor(n) != null);
+  return diagnosticFloor(item.floor) == null ? [] : [item.floor!];
+}
+function rememberSources(itemId: string, sources?: { id?: string; floor?: number }[]): void {
+  const floors = sources ? [...new Set(sources.flatMap(provenanceOf))] : currentSourceFloor();
+  if (!floors.length) return;
+  const map = { ...readWorldJson<Record<string, Provenance>>(PROVENANCE_KEY, {}) };
+  map[itemId] = { chatId: currentChatId(), floors };
+  // Bound diagnostic-only storage; evicted entries remain explicitly unknown.
+  const keys = Object.keys(map);
+  for (const key of keys.slice(0, Math.max(0, keys.length - 2000))) delete map[key];
+  writeWorldJson(PROVENANCE_KEY, map);
+}
+function recentRaw(s: MemorySession, count: number): RawTurn[] {
+  const n = Math.max(0, Math.floor(count) || 0);
+  return n ? s.buffer.slice(-n) : [];
+}
+function memoryWriteGuard(key: string): () => boolean {
+  const chat = currentChatId();
+  const raw = readWorldRaw(key);
+  const view = worldRuntime.captureView();
+  return () => raw !== undefined && currentChatId() === chat && worldRuntime.isViewCurrent(view) && readWorldRaw(key) === raw;
+}
 
 // 触发主尺为「累积字数」（各 app 单条信息量差异极大），条数作保底副尺。
 //   每个 app 一套按文本量定制的默认画像；session overrides 仍优先于画像。
@@ -76,13 +160,11 @@ const APP_MEM_PROFILES: Record<string, MemConfigPartial> = {
   call:     { charThreshold: 6000, shortThreshold: 24, midThreshold: 5, farThreshold: 4, recentRawCount: 6, recentShortCount: 3 },
   // 中长互动：糖心直播
   tangxin:  { charThreshold: 7000, shortThreshold: 12, midThreshold: 5, farThreshold: 4, recentRawCount: 3, recentShortCount: 3 },
-  // 中等内容：B站/小红书/微博/浏览器
+  // 中等内容：B站/小红书/世界论坛/浏览器
   bili:     { charThreshold: 5000, shortThreshold: 12, midThreshold: 5, farThreshold: 4, recentRawCount: 2, recentShortCount: 3 },
   red:      { charThreshold: 5000, shortThreshold: 12, midThreshold: 5, farThreshold: 4, recentRawCount: 2, recentShortCount: 3 },
-  weibo:    { charThreshold: 5000, shortThreshold: 14, midThreshold: 5, farThreshold: 4, recentRawCount: 3, recentShortCount: 3 },
+  forum:    { charThreshold: 5000, shortThreshold: 14, midThreshold: 5, farThreshold: 4, recentRawCount: 3, recentShortCount: 3 },
   browser:  { charThreshold: 5000, shortThreshold: 14, midThreshold: 5, farThreshold: 4, recentRawCount: 2, recentShortCount: 3 },
-  // 短评/沙雕：最右
-  zui:      { charThreshold: 4000, shortThreshold: 16, midThreshold: 5, farThreshold: 4, recentRawCount: 3, recentShortCount: 3 },
   // 中等：日历/日记
   cal:      { charThreshold: 5500, shortThreshold: 16, midThreshold: 5, farThreshold: 4, recentRawCount: 3, recentShortCount: 3 },
   diary:    { charThreshold: 5500, shortThreshold: 16, midThreshold: 5, farThreshold: 4, recentRawCount: 3, recentShortCount: 3 },
@@ -180,6 +262,12 @@ function blankSession(id: string, appId: string, appName: string, title: string)
   const t = now();
   return { id, appId, appName, title, pinned: [], longterm: [], mid: [], shortterm: [], unfinished: [], buffer: [], createdAt: t, updatedAt: t };
 }
+function cloneJsonValue<T>(v: T): T {
+  try {
+    if (typeof structuredClone === 'function') return structuredClone(v);
+  } catch { /* fallback to JSON clone */ }
+  return JSON.parse(JSON.stringify(v));
+}
 // 迁移愈合：旧会话 blob 无 mid/unfinished 等字段时补齐。
 function normalizeSession(s: MemorySession): MemorySession {
   if (!Array.isArray(s.mid)) s.mid = [];
@@ -192,7 +280,7 @@ function normalizeSession(s: MemorySession): MemorySession {
 }
 export function getSession(id: string): MemorySession | null {
   const s = readWorldJson<MemorySession | null>(sessionKey(id), null);
-  return s ? normalizeSession(s) : null;
+  return s && typeof s === 'object' && !Array.isArray(s) && s.id === id ? normalizeSession(cloneJsonValue(s)) : null;
 }
 function saveSession(s: MemorySession): void {
   s.updatedAt = now();
@@ -218,7 +306,7 @@ export function ensureSession(opts: { id?: string; appId: string; appName: strin
   return s;
 }
 export function deleteSession(id: string): void {
-  try { localStorage.removeItem(sessionKey(id)); } catch (e) { void e; }
+  restoreWorldRaw(sessionKey(id), null);
   dropIndex(id);
 }
 export function setSessionOverrides(id: string, overrides: Partial<MemoryConfig> | undefined): void {
@@ -234,9 +322,112 @@ export function setSessionMuted(id: string, muted: boolean): void {
 // 粗略 token 估算（中文≈1字1token，英文按 1/4 词，够用即可，不引真 tokenizer）
 export function estimateTokens(text: string): number {
   if (!text) return 0;
-  const cjk = (text.match(/[一-鿿　-〿＀-￯]/g) || []).length;
+  const cjk = (text.match(/[一-鿿 -〿＀-￯]/g) || []).length;
   const rest = text.length - cjk;
   return Math.ceil(cjk + rest / 4);
+}
+
+// 短、稳定、无需异步 crypto 的输入指纹，仅用于比较“预览”和最近一次解析输入；不用于安全校验。
+export function memoryInputHash(text: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+function diagnosticFloor(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === '') return undefined;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+}
+function diagnosticText(value: unknown): string { return typeof value === 'string' ? value : String(value ?? ''); }
+function makeDiagnostic(
+  scope: 'session' | 'pool',
+  previewText: string,
+  muted: boolean,
+  sources: MemoryDiagnosticSource[],
+  knownFloors: number[] | undefined,
+  meta: Pick<MemoryDiagnostics, 'sessionId' | 'contactId' | 'appId' | 'title' | 'status' | 'failure'> & { revision?: string },
+): MemoryDiagnostics {
+  const known = [...new Set((knownFloors || []).map(diagnosticFloor).filter((n): n is number => n != null))].sort((a, b) => a - b);
+  const sourceFloors = [...new Set(sources.flatMap(x => x.floors || (x.floor == null ? [] : [x.floor])))].sort((a, b) => a - b);
+  const recalledFloors = new Set(sources.filter(x => x.included).flatMap(x => x.floors || []));
+  const coveredFloors = known.filter(n => recalledFloors.has(n));
+  const missingFloors = known.filter(n => !recalledFloors.has(n));
+  const freshness: MemoryDiagnostics['freshness'] = meta.status === 'read-failed'
+    ? 'stale'
+    : known.length && missingFloors.length
+      ? 'partial'
+      : 'fresh';
+  return {
+    scope, ...meta, muted, sourceFloors, coveredFloors, missingFloors,
+    revision: meta.revision || memoryInputHash(JSON.stringify({ scope, sessionId: meta.sessionId, contactId: meta.contactId, preview: previewText })),
+    freshness,
+    coverage: { known: known.length, covered: coveredFloors.length, missing: missingFloors.length, ratio: known.length ? coveredFloors.length / known.length : null },
+    recall: sources,
+    previewText,
+    tokenEstimate: estimateTokens(previewText),
+    inputHash: memoryInputHash(previewText),
+    generatedAt: now(),
+  };
+}
+
+function sourceRecord(kind: MemoryDiagnosticSource['kind'], item: { id?: string; text?: string; content?: string; appId?: string; floor?: number }): MemoryDiagnosticSource {
+  const text = diagnosticText(item.text ?? item.content);
+  const floors = provenanceOf(item);
+  return { id: diagnosticText(item.id), kind, text, appId: item.appId, floor: floors[0], floors, included: false, tokens: estimateTokens(text) };
+}
+
+function recordSources(record: Pick<MemorySession, 'pinned' | 'longterm' | 'mid' | 'shortterm' | 'unfinished'>): MemoryDiagnosticSource[] {
+  return [
+    ...record.pinned.map(x => sourceRecord('pinned', x)), ...record.longterm.map(x => sourceRecord('long', x)),
+    ...record.mid.map(x => sourceRecord('mid', x)), ...record.shortterm.map(x => sourceRecord('short', x)),
+    ...record.unfinished.filter(x => !x.done).map(x => sourceRecord('open', x)),
+  ];
+}
+
+// 诊断会话的实际 resolver：previewMemoryInjection/buildMemoryContext 仍是唯一注入来源。
+export function diagnoseMemoryInjection(id: string, opts?: { knownFloors?: number[] }): MemoryDiagnostics {
+  const raw = readWorldRaw(sessionKey(id));
+  const s = getSession(id);
+  if (!s || raw === undefined) {
+    const failure = raw === undefined ? 'storage-unavailable' : raw == null ? undefined : 'invalid-record';
+    return makeDiagnostic('session', '', false, [], opts?.knownFloors, {
+      sessionId: id, status: raw === null ? 'empty' : 'read-failed', failure,
+      revision: memoryInputHash(`session:${id}:${raw === undefined ? 'unavailable' : raw === null ? 'empty' : 'invalid'}`),
+    });
+  }
+  const preview = previewMemoryInjection(id);
+  const context = buildMemoryContext(id);
+  const selectedRawIds = new Set(context.recentTurns.map(x => x.id));
+  const pool = s.contactId ? getPool(s.contactId) : null;
+  const sources = [...recordSources(s), ...s.buffer.map(x => sourceRecord('buffer', x))];
+  for (const source of sources) source.included = !s.muted && (source.kind === 'buffer' ? selectedRawIds.has(source.id) : !s.contactId);
+  if (pool) sources.push(...recordSources(pool).map(x => ({ ...x, included: !s.muted && !pool.muted })));
+  return makeDiagnostic('session', preview.text, preview.muted, sources, opts?.knownFloors, {
+    sessionId: id, contactId: s.contactId, appId: s.appId, title: s.title,
+    status: preview.text ? 'ok' : 'empty',
+    revision: memoryInputHash(`session:${id}:${raw}`),
+  });
+}
+
+// 诊断角色池的实际 resolver：buildPoolContext/previewPoolInjection 仍是唯一注入来源。
+export function diagnosePoolInjection(cid: string, opts?: { knownFloors?: number[] }): MemoryDiagnostics {
+  const raw = readWorldRaw(poolKey(cid));
+  const p = getPool(cid);
+  if (!p || raw === undefined) {
+    const failure = raw === undefined ? 'storage-unavailable' : raw == null ? undefined : 'invalid-record';
+    return makeDiagnostic('pool', '', false, [], opts?.knownFloors, { contactId: cid, status: raw === null ? 'empty' : 'read-failed', failure });
+  }
+  const preview = previewPoolInjection(cid);
+  const sources = recordSources(p);
+  for (const source of sources) source.included = !p.muted;
+  return makeDiagnostic('pool', preview.text, preview.muted, sources, opts?.knownFloors, {
+    contactId: cid, title: p.name, status: preview.text ? 'ok' : 'empty',
+    revision: memoryInputHash(`pool:${cid}:${raw}`),
+  });
 }
 
 // MEM_OPS_PLACEHOLDER
@@ -262,7 +453,7 @@ function dropPoolIndex(cid: string): void { writePoolIndex(readPoolIndex().filte
 
 export function getPool(cid: string): CharPool | null {
   const p = readWorldJson<CharPool | null>(poolKey(cid), null);
-  return p ? normalizePool(p) : null;
+  return p && typeof p === 'object' && !Array.isArray(p) && p.contactId === cid ? normalizePool(cloneJsonValue(p)) : null;
 }
 // 迁移愈合：旧池 blob 补齐 mid/unfinished 等字段。
 function normalizePool(p: CharPool): CharPool {
@@ -287,7 +478,7 @@ export function ensurePool(cid: string, name?: string): CharPool {
   return p;
 }
 export function deletePool(cid: string): void {
-  try { localStorage.removeItem(poolKey(cid)); } catch (e) { void e; }
+  restoreWorldRaw(poolKey(cid), null);
   dropPoolIndex(cid);
 }
 // 全部角色池（最近更新在前）
@@ -317,11 +508,14 @@ export function setPoolOverrides(cid: string, overrides: Partial<MemoryConfig> |
 //   summarize 可选：给了才在归纳/主线压缩时调 AI，没给则跳过压缩（纯记不压）。
 export async function archiveToPool(
   cid: string, name: string, appId: string, appName: string, text: string, summarize?: MemSummarizer,
+  sourceItems?: { id?: string; floor?: number }[],
 ): Promise<CharPool | null> {
   const t = (text || '').trim(); if (!cid || !t) return getPool(cid);
   const p = ensurePool(cid, name);
   const tagged = appName ? `〔${appName}〕${t}` : t;
-  p.shortterm.push({ id: uid('ps'), text: tagged, ts: now(), sourceCount: 1, importance: 2, source: '亲历', appId });
+  const item = { id: uid('ps'), text: tagged, ts: now(), sourceCount: 1, importance: 2 as MemImportance, source: inferMemSource(t), appId };
+  p.shortterm.push(item);
+  rememberSources(item.id, sourceItems);
   p.sources[appId] = (p.sources[appId] || 0) + 1;
   savePool(p);
   if (summarize) await cascadePoolCompress(cid, summarize);
@@ -332,7 +526,9 @@ export function noteToPool(cid: string, name: string, appId: string, appName: st
   const t = (text || '').trim(); if (!cid || !t) return getPool(cid);
   const p = ensurePool(cid, name);
   const tagged = appName ? `〔${appName}〕${t}` : t;
-  p.shortterm.push({ id: uid('pn'), text: tagged, ts: now(), sourceCount: 1, importance: 2, source: '亲历', appId });
+  const item = { id: uid('pn'), text: tagged, ts: now(), sourceCount: 1, importance: 2 as MemImportance, source: '亲历' as MemSource, appId };
+  p.shortterm.push(item);
+  rememberSources(item.id);
   p.sources[appId] = (p.sources[appId] || 0) + 1;
   savePool(p);
   return getPool(cid);
@@ -344,20 +540,23 @@ export async function cascadePoolCompress(cid: string, summarize: MemSummarizer)
   // 近期 → 中期
   if (p.shortterm.length >= cfg.midThreshold) { p = await runPoolMidCompress(cid, summarize) || p; }
   // 中期 → 远期
-  if (p && (p.mid || []).length >= cfg.farThreshold) { p = await runPoolLongCompress(cid, summarize) || p; }
+  if (p && (p.mid || []).length >= cfg.farThreshold) { await runPoolLongCompress(cid, summarize); }
   return getPool(cid);
 }
 // 池·近期→中期归纳：把 shortterm 归纳成一条 mid，清空 shortterm。达阈值自动 + 面板手动均调这里。
 export async function runPoolMidCompress(cid: string, summarize: MemSummarizer): Promise<CharPool | null> {
   const p = getPool(cid); if (!p || !p.shortterm.length) return p;
+  const isCurrent = memoryWriteGuard(poolKey(cid));
   const cfg = effectivePoolConfig(p);
   const prevMid = p.mid.map(m => m.text).join('\n');
-  const shorts = p.shortterm.map((x, i) => `${i + 1}. ${x.text}`).join('\n');
+  const poolHdr = `【记忆归属角色：${p.name}（说明：方括号〔App名〕仅表示来源应用名，绝非人名；「我」指玩家）】\n`;
+  const shorts = poolHdr + p.shortterm.map((x, i) => `${i + 1}. ${x.text}`).join('\n');
   const sys = renderTierPrompt(MID_PROMPT_ID, prevMid, shorts, cfg.midCap);
-  const user = `${prevMid ? `已有中期记忆：\n${prevMid}\n\n` : ''}待归纳的近期记忆：\n${shorts}`;
-  let text = ''; try { text = (await summarize({ system: sys, user })).trim(); } catch (e) { void e; return p; }
-  if (!text) return p;
-  p.mid.push({ id: uid('pm'), text, ts: now(), sourceCount: p.shortterm.length, importance: 2, source: '亲历' });
+  const user = summaryUserPayload(MID_PROMPT_ID, `${prevMid ? `已有中期记忆（仅供承接与去重；原条目保留，不要复述）：\n${prevMid}\n\n` : ''}本批待归纳的近期记忆：\n${shorts}`, !!prevMid);
+  const text = requireCurrentSummary(await summarize({ system: sys, user }), isCurrent);
+  const item = { id: uid('pm'), text, ts: now(), sourceCount: p.shortterm.length, importance: 2 as MemImportance, source: inferMemSource(text, p.shortterm.map(x => x.source)) };
+  rememberSources(item.id, [...p.mid, ...p.shortterm]);
+  p.mid.push(item);
   p.shortterm = [];
   savePool(p);
   return getPool(cid);
@@ -367,14 +566,17 @@ export async function runPoolLongCompress(cid: string, summarize: MemSummarizer)
   const p = getPool(cid); if (!p) return p;
   if (!p.mid.length && p.shortterm.length) { await runPoolMidCompress(cid, summarize); }
   const p2 = getPool(cid); if (!p2 || !p2.mid.length) return p2;
+  const isCurrent = memoryWriteGuard(poolKey(cid));
   const cfg = effectivePoolConfig(p2);
   const prevLong = p2.longterm.map(l => l.text).join('\n');
-  const mids = p2.mid.map((x, i) => `${i + 1}. ${x.text}`).join('\n');
+  const poolHdr = `【记忆归属角色：${p2.name}（说明：方括号〔App名〕仅表示来源应用名，绝非人名；「我」指玩家）】\n`;
+  const mids = poolHdr + p2.mid.map((x, i) => `${i + 1}. ${x.text}`).join('\n');
   const sys = renderTierPrompt(LONG_PROMPT_ID, prevLong, mids, cfg.farCap);
-  const user = `${prevLong ? `已有远期主线：\n${prevLong}\n\n` : ''}待并入主线的中期记忆：\n${mids}`;
-  let text = ''; try { text = (await summarize({ system: sys, user })).trim(); } catch (e) { void e; return p2; }
-  if (!text) return p2;
-  p2.longterm.push({ id: uid('pl'), text, ts: now(), sourceCount: p2.mid.length, importance: 3, source: '亲历' });
+  const user = summaryUserPayload(LONG_PROMPT_ID, `${prevLong ? `已有远期主线（仅供承接与去重；原条目保留，不要复述）：\n${prevLong}\n\n` : ''}本批待归档的中期记忆：\n${mids}`, !!prevLong);
+  const text = requireCurrentSummary(await summarize({ system: sys, user }), isCurrent);
+  const item = { id: uid('pl'), text, ts: now(), sourceCount: p2.mid.length, importance: 3 as MemImportance, source: inferMemSource(text, p2.mid.map(x => x.source)) };
+  rememberSources(item.id, [...p2.longterm, ...p2.mid]);
+  p2.longterm.push(item);
   p2.mid = [];
   savePool(p2);
   return getPool(cid);
@@ -460,15 +662,17 @@ export async function selectiveSummarize(
   const p = getPool(cid); if (!p || !itemIds.length) return p;
   const arr = poolArr(p, tier);
   const picked = arr.filter(x => itemIds.includes(x.id)); if (!picked.length) return p;
+  const isCurrent = memoryWriteGuard(poolKey(cid));
   const cfg = effectivePoolConfig(p);
   const cap = tier === 'short' ? (dest === 'up' ? cfg.midCap : cfg.recentCap) : tier === 'mid' ? (dest === 'up' ? cfg.farCap : cfg.midCap) : cfg.farCap;
-  const body = picked.map((x, i) => `${i + 1}. ${x.text}`).join('\n');
+  const poolHdr = `【记忆归属角色：${p.name}（说明：方括号〔App名〕仅表示来源应用名，绝非人名；「我」指玩家）】\n`;
+  const body = poolHdr + picked.map((x, i) => `${i + 1}. ${x.text}`).join('\n');
   const sys = renderMergePrompt(body, cap);
-  let text = ''; try { text = (await summarize({ system: sys, user: body })).trim(); } catch (e) { void e; return p; }
-  if (!text) return p;
+  const text = requireCurrentSummary(await summarize({ system: sys, user: summaryUserPayload(MERGE_PROMPT_ID, body) }), isCurrent);
   // 从原层移除被选中的
   const rest = arr.filter(x => !itemIds.includes(x.id));
   const merged = { id: uid('pms'), text, ts: now(), sourceCount: picked.length, importance: 2 as MemImportance, source: '亲历' as MemSource };
+  rememberSources(merged.id, picked);
   const destTier: PoolTier = dest === 'up' ? (tier === 'short' ? 'mid' : 'long') : tier;
   if (tier === 'short') p.shortterm = rest as ShortSummary[];
   else if (tier === 'mid') p.mid = rest as MidSummary[];
@@ -487,24 +691,28 @@ export async function mergePoolItems(
   const rank = { short: 1, mid: 2, long: 3 } as const;
   let topTier: 'short' | 'mid' | 'long' = 'short';
   const texts: string[] = [];
+  const sources: { id?: string; floor?: number }[] = [];
   for (const pk of picks) {
     const it = poolArr(p, pk.tier).find(x => x.id === pk.id); if (!it) continue;
     texts.push(it.text);
+    sources.push(it);
     if (rank[pk.tier] > rank[topTier]) topTier = pk.tier;
   }
   if (!texts.length) return p;
+  const isCurrent = memoryWriteGuard(poolKey(cid));
   const cfg = effectivePoolConfig(p);
   const cap = topTier === 'long' ? cfg.farCap : topTier === 'mid' ? cfg.midCap : cfg.recentCap;
-  const body = texts.map((t, i) => `${i + 1}. ${t}`).join('\n');
+  const poolHdr = `【记忆归属角色：${p.name}（说明：方括号〔App名〕仅表示来源应用名，绝非人名；「我」指玩家）】\n`;
+  const body = poolHdr + texts.map((t, i) => `${i + 1}. ${t}`).join('\n');
   const sys = renderMergePrompt(body, cap);
-  let text = ''; try { text = (await summarize({ system: sys, user: body })).trim(); } catch (e) { void e; return p; }
-  if (!text) return p;
+  const text = requireCurrentSummary(await summarize({ system: sys, user: summaryUserPayload(MERGE_PROMPT_ID, body) }), isCurrent);
   // 移除全部被选中的条目
   const pickSet = new Set(picks.map(x => x.tier + ':' + x.id));
   p.shortterm = p.shortterm.filter(x => !pickSet.has('short:' + x.id));
   p.mid = p.mid.filter(x => !pickSet.has('mid:' + x.id));
   p.longterm = p.longterm.filter(x => !pickSet.has('long:' + x.id));
   const merged = { id: uid('pmg'), text, ts: now(), sourceCount: texts.length, importance: 3 as MemImportance, source: '亲历' as MemSource };
+  rememberSources(merged.id, sources);
   if (topTier === 'short') p.shortterm.push(merged); else if (topTier === 'mid') p.mid.push(merged); else p.longterm.push(merged);
   savePool(p);
   return getPool(cid);
@@ -518,12 +726,12 @@ export function buildPoolContext(cid: string): string {
   if (!p || p.muted) return '';
   const parts: string[] = [];
   if (p.pinned.length) parts.push('【关键设定】\n' + p.pinned.map(x => `· ${x.text}`).join('\n'));
-  if (p.longterm.length) parts.push('【她记得的过往主线】\n' + p.longterm.map(x => x.text).join('\n'));
+  if (p.longterm.length) parts.push('【记得的过往主线】\n' + p.longterm.map(x => x.text).join('\n'));
   if (p.mid.length) parts.push('【近来这段】\n' + p.mid.map(x => x.text).join('\n'));
   if (p.shortterm.length) parts.push('【最近发生】\n' + p.shortterm.map(x => `· ${x.text}`).join('\n'));
   const open = (p.unfinished || []).filter(x => !x.done);
   if (open.length) parts.push('【还没了结的事】\n' + open.map(x => `· ${x.text}`).join('\n'));
-  if (parts.length) parts.push('（以上是她所知的全部；未记录的事，她并不知情。）');
+  if (parts.length) parts.push('（以上是其所知的全部；未记录的事，并不知情。）');
   return parts.join('\n\n');
 }
 // 池注入预览（全文 + token 估算 + 静音态），供记忆池面板与各 app 设置预览。
@@ -541,7 +749,9 @@ export function previewPoolInjection(cid: string): { text: string; tokens: numbe
 // 追加一条对话到缓冲。返回是否「已达小结触发量」——字数为主尺 + 条数保底，先到为准。
 export function appendTurn(id: string, role: MemRole, content: string): { session: MemorySession; reachedThreshold: boolean } {
   const s = getSession(id) || blankSession(id, 'unknown', '未知', id);
-  s.buffer.push({ id: uid('t'), role, content, ts: now() });
+  const turn = { id: uid('t'), role, content, ts: now() };
+  s.buffer.push(turn);
+  rememberSources(turn.id);
   saveSession(s);
   const cfg = effectiveMemConfig(s);
   const chars = s.buffer.reduce((n, t) => n + (t.content ? t.content.length : 0), 0);
@@ -626,31 +836,28 @@ const MID_PROMPT_ID = 'memory.summarize.mid';
 const LONG_PROMPT_ID = 'memory.summarize.long';
 const MERGE_PROMPT_ID = 'memory.summarize.merge';
 const SHORT_SYS_DEFAULT =
-  '你是一名专业的「角色记忆官」，为长程角色扮演维护一条连贯、可被后续生成直接复用的近期记忆。\n'
-  + '下面是一段最近发生的记录（可能是对话，也可能是动态、互动、行为或事件流）。请把它提炼成一条紧凑而细节丰富的【近期记忆】。\n'
-  + '优先保留（按重要性）：①真正发生的关键事件、行为与转折；②任何承诺、约定、计划、约定时间地点、未兑现的伏笔；③人物关系/态度/情感/亲密度的变化（谁对谁，怎么变的）；④暴露出来的新设定、新身份、新秘密、新偏好；⑤强烈或反常的情绪与态度。\n'
-  + '丢弃：寒暄、重复、语气词、纯氛围铺陈、无信息量的闲聊与套话。\n'
-  + '写法：第三人称客观陈述，点名具体的人与事（不要用「对方」「ta」这类模糊指代），按发生顺序串成连贯记忆，不超过 {{cap}} 字。只输出这段记忆文本本身，不要标题、不要列表符号、不要任何解释。\n'
-  + '【待提炼的记录】\n{{content}}';
+  '将下列近期记录提炼为一条脱离上下文也能独立读懂的近期记忆。\n'
+  + '优先保留：实际发生的关键事件、动作与可验证结果；承诺、约定、计划、时间地点与未了伏笔；人物关系、态度与亲密度的具体变化及缘由；新确立的身份、秘密、物品或偏好；反常或强烈情绪。\n'
+  + '纪律：人物与地点一律使用全名或稳定称呼，严禁「他」「她」「对方」「那个人」等裸代词；明确区分亲历与听说传闻，绝不把转述写成亲眼所见；提议、试探、打算与等待回应保持未完成态，不替角色脑补未证实内心定论；重复日常合并成一句，丢弃纯寒暄与无信息铺陈。\n'
+  + '第三人称客观陈述，按时间顺序连贯成段，不超过 {{cap}} 字。直接输出纯文本，无标题、无列表、无 JSON、无解释。\n'
+  + '待提炼记录：\n{{content}}';
 const MID_SYS_DEFAULT =
-  '你是一名专业的「角色记忆官」，负责把多条【近期记忆】归纳为一条中等粒度的【中期记忆】，承接近期与远期主线。\n'
-  + '请把下面多条近期记忆合并、去重、归纳成一条中期记忆（若已有中期记忆，则在其基础上更新脉络，而非另起）。\n'
-  + '着重提炼：①这段时间的整体脉络与阶段性进展（发生了哪些相互关联的事，走到了哪一步）；②反复出现或有后续影响的事件、关系变化；③仍悬而未决的线索、约定、目标与伏笔；④这段时间新确立的设定或事实。\n'
-  + '舍弃：仅出现一次、对后续无影响的琐碎细节；但不要过度压缩以致丢失脉络。\n'
-  + '写法：第三人称客观陈述，点名具体的人与事，按时间或因果脉络组织成连贯段落，不超过 {{cap}} 字。只输出这段记忆文本本身，不要标题、不要列表符号、不要任何解释。\n'
-  + '{{prev}}【待归纳的近期记忆】\n{{content}}';
+  '将本批近期记忆合并、去重、归纳为一条新增的中期记忆。\n'
+  + '已有中期记忆仅用于理解承接与去重，原条目仍会保留；本次只写本批新增进展、变化与必要承接，不复述已经覆盖的事实。\n'
+  + '着重提炼：分散事件的完整因果链；反复出现或影响后续的关系转折，冷暖突变时注明对旧事态度的变化；悬而未决的线索、约定、目标与未验证传闻；新确立的事实或设定。\n'
+  + '全名指认人物地点，保留亲历与传闻区分，未落地事项继续标记未完成，剔除无后果过渡。第三人称连贯成段，不超过 {{cap}} 字，直接输出纯文本。\n'
+  + '{{prev}}待归纳的近期记忆：\n{{content}}';
 const LONG_SYS_DEFAULT =
-  '你是一名专业的「角色记忆官」，负责把多条【中期记忆】并入一条贯穿全局的【远期主线】记忆。\n'
-  + '请把下面多条中期记忆合并、去重、高度压缩进主线（若已有远期主线，则在其基础上更新，而非另起）。\n'
-  + '着重提炼：①关系/剧情的整体走向与当前所处阶段（从哪里来、到了哪一步）；②影响深远的重大事件与转折；③至今仍未了结的核心线索、约定、目标；④已被确立为既定事实的关键设定与人物底色。\n'
-  + '舍弃：阶段性的、已被后续覆盖或已了结的细节——远期主线只留经久的事实与走向。\n'
-  + '写法：第三人称客观陈述，点名具体的人与事，按时间或因果脉络组织成连贯段落，不超过 {{cap}} 字。只输出这段记忆文本本身，不要标题、不要列表符号、不要任何解释。\n'
-  + '{{prev}}【待并入主线的中期记忆】\n{{content}}';
+  '从本批中期记忆提炼并入远期主线的新增长期脉络。\n'
+  + '已有远期主线仅用于承接与去重，原条目仍会保留；本次只记录经得起长程保留的新增主线进展，不复述已经覆盖的事实。\n'
+  + '修史原则：每条必有出处绝不杜撰；用具体事象专名概括阶段转折，如「港口封锁风波」「城南账册失窃」，舍弃无后果日常；保留入局缘由、转折点、结局与未了伏笔。全名指认关键人物与势力，未证实猜测注明来源不升格为铁案。\n'
+  + '第三人称凝练史笔，连贯成段，不超过 {{cap}} 字，直接输出纯文本。\n'
+  + '{{prev}}待并入主线的中期记忆：\n{{content}}';
 const MERGE_SYS_DEFAULT =
-  '你是一名专业的「角色记忆官」。玩家手动挑选了下面这几条记忆，希望你把它们合并成一条更凝练的记忆。\n'
-  + '请把它们合并、去重、压缩成一条连贯的记忆，保留其中真正重要的事件、关系变化、承诺与设定，剔除重复与冗余。\n'
-  + '写法：第三人称客观陈述，点名具体的人与事，组织成连贯段落，不超过 {{cap}} 字。只输出这段记忆文本本身，不要标题、不要列表符号、不要任何解释。\n'
-  + '【待合并的记忆】\n{{content}}';
+  '将下列多条记忆合并、去重、压缩为一条更凝练且因果完整的连贯记忆。\n'
+  + '保留关键事件、全名指认、关系变化、未兑现承诺、亲历与听说来源区分以及未完成事项；同类重复日常合并成一句，剔除冗余修饰与重复表述。\n'
+  + '第三人称客观陈述，连贯成段，不超过 {{cap}} 字，直接输出纯文本。\n'
+  + '待合并记忆：\n{{content}}';
 let _memPromptsRegistered = false;
 function ensureMemPrompts(): void {
   if (_memPromptsRegistered) return;
@@ -685,8 +892,8 @@ ensureMemPrompts();
 // 渲染分层压缩提示词：{{prev}} 已有上层记忆（可空）、{{content}} 待压缩、{{cap}} 字数上限。
 function renderTierPrompt(promptId: string, prev: string, content: string, cap: number): string {
   return getPromptText(promptId)
-    .replace(/\{\{\s*prev\s*\}\}/g, prev ? `【已有记忆】\n${prev}\n\n` : '')
-    .replace(/\{\{\s*prevLong\s*\}\}/g, prev ? `【已有记忆】\n${prev}\n\n` : '')  // 兼容旧模板占位
+    .replace(/\{\{\s*prev\s*\}\}/g, prev ? `【已有记忆（仅供承接与去重；原条目保留，不要复述）】\n${prev}\n\n` : '')
+    .replace(/\{\{\s*prevLong\s*\}\}/g, prev ? `【已有记忆（仅供承接与去重；原条目保留，不要复述）】\n${prev}\n\n` : '')  // 兼容旧模板占位
     .replace(/\{\{\s*content\s*\}\}/g, content)
     .replace(/\{\{\s*cap\s*\}\}/g, String(cap));
 }
@@ -695,9 +902,41 @@ function renderMergePrompt(content: string, cap: number): string {
     .replace(/\{\{\s*content\s*\}\}/g, content)
     .replace(/\{\{\s*cap\s*\}\}/g, String(cap));
 }
+// 当 system 模板已内嵌 {{content}} 时避免在 user 再重复发一遍全文（省一半输入 token）；
+// 若玩家自定义模板去掉了 {{content}} 占位符，则退回把正文放在 user。
+function summaryUserPayload(promptId: string, fallbackUser: string, hasPrev = false): string {
+  if (!/\{\{\s*content\s*\}\}/.test(getPromptText(promptId))) return fallbackUser;
+  return hasPrev
+    ? '请基于系统提示中的已有记忆（仅供承接与去重；原条目保留，不要复述）与本批新增材料，仅输出本批增量记忆文本。'
+    : '请严格按照系统指令提炼上述材料，仅输出最终记忆文本。';
+}
 
-function turnsToText(turns: RawTurn[]): string {
-  return turns.map(t => `${t.role === 'user' ? '我' : '对方'}：${t.content}`).join('\n');
+function turnsToText(turns: RawTurn[], title?: string): string {
+  const peerLabel = title && title.trim() && !/群|通用|默认/.test(title) ? title.trim() : '对方';
+  return turns.map(t => {
+    const raw = String(t.content || '').trim();
+    // 保留已有发言人前缀（如 "[张三]: ..." / "张三：..."），避免群聊与多角色记录丢失说话人
+    if (/^(\[[^\]\n]{1,20}\][:：]|[^\s:：\n]{1,12}[:：])/.test(raw)) return raw;
+    return `${t.role === 'user' ? '我' : peerLabel}：${raw}`;
+  }).join('\n');
+}
+
+function inferMemSource(text: string, prevSources?: (MemSource | undefined)[]): MemSource {
+  const knownPrev = (prevSources || []).filter((s): s is MemSource => !!s);
+  if (knownPrev.length && knownPrev.every(s => s === '听说')) return '听说';
+  const s = String(text || '');
+  const hasHearsay = /(听说|传闻|据传|道听途说|听.{0,6}转述|网上看到|刷到)/.test(s);
+  const hasFirsthand = /(亲历|亲眼|当面|亲自|对话|一起|约定)/.test(s);
+  if (hasHearsay && !hasFirsthand) return '听说';
+  return '亲历';
+}
+
+/** Fail visibly when a model returns nothing or the source became stale. */
+function requireCurrentSummary(text: unknown, isCurrent: () => boolean): string {
+  const value = String(text || '').trim();
+  if (!value) throw new Error('模型返回空记忆，原始记录已保留，可重试或忽略');
+  if (!isCurrent()) throw new Error('记忆操作已过期，当前聊天或角色池已变化，未写入旧结果');
+  return value;
 }
 
 // 触发近期小结：把 buffer 压成一条近期记忆，清空 buffer。达阈值则级联向上归纳（近期→中期→远期）。
@@ -711,20 +950,25 @@ export async function manualSummarize(id: string, summarize: MemSummarizer): Pro
 
 export async function runShortSummary(id: string, summarize: MemSummarizer): Promise<MemorySession | null> {
   const s = getSession(id); if (!s || !s.buffer.length) return s;
+  const isCurrent = memoryWriteGuard(sessionKey(id));
+  const sourceTurns = s.buffer.slice();
   const cfg = effectiveMemConfig(s);
-  const content = turnsToText(s.buffer);
+  const content = turnsToText(s.buffer, s.title);
   const sys = renderTierPrompt(SHORT_PROMPT_ID, '', content, cfg.recentCap);
-  let text = '';
-  try { text = (await summarize({ system: sys, user: content })).trim(); } catch (e) { void e; return s; }
-  if (!text) return s;
-  s.buffer = [];
-  saveSession(s);
+  const text = requireCurrentSummary(await summarize({ system: sys, user: summaryUserPayload(SHORT_PROMPT_ID, content) }), isCurrent);
+  const consumedIds = new Set(sourceTurns.map(t => t.id));
   if (s.contactId) {
-    // 归档进角色池（含级联向上压缩），本会话只清 buffer。
-    await archiveToPool(s.contactId, s.title, s.appId, s.appName, text, summarize);
+    // 先成功归档进角色池，再清本会话对应 buffer，防止归档失败丢失原始对话
+    await archiveToPool(s.contactId, s.title, s.appId, s.appName, text, summarize, sourceTurns);
+    const latest = getSession(id) || s;
+    latest.buffer = latest.buffer.filter(t => !consumedIds.has(t.id));
+    saveSession(latest);
     return getSession(id);
   }
-  s.shortterm.push({ id: uid('ss'), text, ts: now(), sourceCount: 0, importance: 2, source: '亲历', appId: s.appId });
+  const item = { id: uid('ss'), text, ts: now(), sourceCount: sourceTurns.length, importance: 2 as MemImportance, source: inferMemSource(text), appId: s.appId };
+  rememberSources(item.id, sourceTurns);
+  s.shortterm.push(item);
+  s.buffer = s.buffer.filter(t => !consumedIds.has(t.id));
   saveSession(s);
   // 级联：近期→中期→远期
   if (s.shortterm.length >= cfg.midThreshold) { await runMidCompress(id, summarize); }
@@ -736,14 +980,16 @@ export async function runShortSummary(id: string, summarize: MemSummarizer): Pro
 // 会话·近期→中期归纳：把 short 归纳成一条 mid，清空 short。手动按钮也调这里。
 export async function runMidCompress(id: string, summarize: MemSummarizer): Promise<MemorySession | null> {
   const s = getSession(id); if (!s || !s.shortterm.length) return s;
+  const isCurrent = memoryWriteGuard(sessionKey(id));
   const cfg = effectiveMemConfig(s);
   const prevMid = s.mid.map(m => m.text).join('\n');
   const shorts = s.shortterm.map((x, i) => `${i + 1}. ${x.text}`).join('\n');
   const sys = renderTierPrompt(MID_PROMPT_ID, prevMid, shorts, cfg.midCap);
-  const user = `${prevMid ? `已有中期记忆：\n${prevMid}\n\n` : ''}待归纳的近期记忆：\n${shorts}`;
-  let text = ''; try { text = (await summarize({ system: sys, user })).trim(); } catch (e) { void e; return s; }
-  if (!text) return s;
-  s.mid.push({ id: uid('ms'), text, ts: now(), sourceCount: s.shortterm.length, importance: 2, source: '亲历' });
+  const user = summaryUserPayload(MID_PROMPT_ID, `${prevMid ? `已有中期记忆（仅供承接与去重；原条目保留，不要复述）：\n${prevMid}\n\n` : ''}本批待归纳的近期记忆：\n${shorts}`, !!prevMid);
+  const text = requireCurrentSummary(await summarize({ system: sys, user }), isCurrent);
+  const item = { id: uid('ms'), text, ts: now(), sourceCount: s.shortterm.length, importance: 2 as MemImportance, source: inferMemSource(text, s.shortterm.map(x => x.source)) };
+  rememberSources(item.id, [...s.mid, ...s.shortterm]);
+  s.mid.push(item);
   s.shortterm = [];
   saveSession(s);
   return getSession(id);
@@ -754,14 +1000,16 @@ export async function runLongCompress(id: string, summarize: MemSummarizer): Pro
   let s = getSession(id); if (!s) return s;
   if (!s.mid.length && s.shortterm.length) { await runMidCompress(id, summarize); s = getSession(id); }
   if (!s || !s.mid.length) return s;
+  const isCurrent = memoryWriteGuard(sessionKey(id));
   const cfg = effectiveMemConfig(s);
   const prevLong = s.longterm.map(l => l.text).join('\n');
   const mids = s.mid.map((x, i) => `${i + 1}. ${x.text}`).join('\n');
   const sys = renderTierPrompt(LONG_PROMPT_ID, prevLong, mids, cfg.farCap);
-  const user = `${prevLong ? `已有远期主线：\n${prevLong}\n\n` : ''}待并入主线的中期记忆：\n${mids}`;
-  let text = ''; try { text = (await summarize({ system: sys, user })).trim(); } catch (e) { void e; return s; }
-  if (!text) return s;
-  s.longterm.push({ id: uid('ls'), text, ts: now(), sourceCount: s.mid.length, importance: 3, source: '亲历' });
+  const user = summaryUserPayload(LONG_PROMPT_ID, `${prevLong ? `已有远期主线（仅供承接与去重；原条目保留，不要复述）：\n${prevLong}\n\n` : ''}本批待归档的中期记忆：\n${mids}`, !!prevLong);
+  const text = requireCurrentSummary(await summarize({ system: sys, user }), isCurrent);
+  const item = { id: uid('ls'), text, ts: now(), sourceCount: s.mid.length, importance: 3 as MemImportance, source: inferMemSource(text, s.mid.map(x => x.source)) };
+  rememberSources(item.id, [...s.longterm, ...s.mid]);
+  s.longterm.push(item);
   s.mid = [];
   saveSession(s);
   return getSession(id);
@@ -780,18 +1028,18 @@ export function buildMemoryContext(id: string): { memoryText: string; recentTurn
   // 分流：绑定角色的会话——记忆块 = 该角色池（全局共享）+ 本会话最近原话（即时语境，不串味）。
   if (s.contactId) {
     const poolText = buildPoolContext(s.contactId);
-    const recentTurns = s.buffer.slice(-Math.max(0, cfg.recentRawCount));
+    const recentTurns = recentRaw(s, cfg.recentRawCount);
     return { memoryText: poolText, recentTurns };
   }
   const parts: string[] = [];
   if (s.pinned.length) parts.push('【关键设定】\n' + s.pinned.map(p => `· ${p.text}`).join('\n'));
-  if (s.longterm.length) parts.push('【她记得的过往主线】\n' + s.longterm.map(l => l.text).join('\n'));
+  if (s.longterm.length) parts.push('【记得的过往主线】\n' + s.longterm.map(l => l.text).join('\n'));
   if (s.mid.length) parts.push('【近来这段】\n' + s.mid.map(m => m.text).join('\n'));
   if (s.shortterm.length) parts.push('【最近发生】\n' + s.shortterm.map(x => `· ${x.text}`).join('\n'));
   const open = (s.unfinished || []).filter(x => !x.done);
   if (open.length) parts.push('【还没了结的事】\n' + open.map(x => `· ${x.text}`).join('\n'));
   if (parts.length) parts.push('（以上是所知的全部；未记录的事，并不知情。）');
-  const recentTurns = s.buffer.slice(-Math.max(0, cfg.recentRawCount));
+  const recentTurns = recentRaw(s, cfg.recentRawCount);
   return { memoryText: parts.join('\n\n'), recentTurns };
 }
 
@@ -811,7 +1059,8 @@ export function previewMemoryInjection(id: string): { text: string; tokens: numb
 // 迁移后清空会话的 pinned/long/mid/short（避免双份注入），buffer 保留继续就近提供最近原话。
 export function migrateSessionToPool(id: string, contactId: string): void {
   const s = getSession(id); if (!s || !contactId) return;
-  const hasOld = s.pinned.length || s.longterm.length || s.mid.length || s.shortterm.length;
+  const unfinished = s.unfinished || [];
+  const hasOld = s.pinned.length || s.longterm.length || s.mid.length || s.shortterm.length || unfinished.length;
   if (!hasOld) return;
   const p = ensurePool(contactId, s.title);
   for (const x of s.pinned) p.pinned.push({ id: uid('pp'), text: x.text, ts: x.ts });
@@ -821,10 +1070,13 @@ export function migrateSessionToPool(id: string, contactId: string): void {
     const tagged = s.appName ? `〔${s.appName}〕${x.text}` : x.text;
     p.shortterm.push({ id: uid('ps'), text: tagged, ts: x.ts, sourceCount: x.sourceCount });
   }
+  for (const x of unfinished) {
+    p.unfinished.push({ id: uid('pu'), text: x.text, ts: x.ts, done: x.done });
+  }
   const moved = s.shortterm.length + s.mid.length;
   if (moved) p.sources[s.appId] = (p.sources[s.appId] || 0) + moved;
   savePool(p);
-  s.pinned = []; s.longterm = []; s.mid = []; s.shortterm = [];
+  s.pinned = []; s.longterm = []; s.mid = []; s.shortterm = []; s.unfinished = [];
   saveSession(s);
 }
 
@@ -833,9 +1085,9 @@ try {
   const w = (typeof window !== 'undefined' ? window : globalThis) as any;
   w.__th_world_memory__ = {
     listSessions, listSessionsByApp, getSession, ensureSession, deleteSession,
-    appendTurn, buildMemoryContext, effectiveMemConfig,
+    appendTurn, buildMemoryContext, effectiveMemConfig, diagnoseMemoryInjection, memoryInputHash,
     // 角色记忆池
     listPools, getPool, ensurePool, deletePool, archiveToPool, noteToPool,
-    buildPoolContext, previewPoolInjection, migrateSessionToPool,
+    buildPoolContext, previewPoolInjection, diagnosePoolInjection, migrateSessionToPool,
   };
 } catch (e) { void e; }

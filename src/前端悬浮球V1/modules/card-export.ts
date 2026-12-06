@@ -1,9 +1,10 @@
 // 反向导出：把 managed 卡片写成世界书条目（玩家可见常亮条目，区别于 [初始·xxx]）。
 // 选目标世界书 + 条目名前缀 → createWorldbookEntries 写入。走二次确认。
 import { esc, escAttr, qs } from '../lib/dom-utils';
-import { openModal2, closeModal2 } from '../status-bar-init';
+import { openModal2, closeModal2 } from '../lib/status-bar-bridge';
 import { getRoot, safeGetCharWorldbookNames } from '../lib/tavern-api';
 import { getManagedItems } from '../lib/managed-store';
+import { refreshManagedStatesAfterWorldbookEdit } from './managed-modal-helpers';
 import { MANAGED_CFG, type ManagedKind } from '../lib/config';
 
 function getFn(name: string): any {
@@ -75,10 +76,9 @@ async function doExport(kind: ManagedKind, names: string[]): Promise<void> {
   const createFn = getFn('createWorldbookEntries');
   if (!createFn) { toastr?.error?.('当前环境无 createWorldbookEntries 接口'); return; }
   const items = getManagedItems(kind);
-  const isStash = kind.startsWith('stash-');
   const newEntries = names.map(name => {
     const it = items[name];
-    const content = it ? (isStash ? it.desc : it.desc) : '';
+    const content = it ? it.desc : '';
     return {
       name: `${prefix}${name}`,
       enabled: true,
@@ -90,6 +90,7 @@ async function doExport(kind: ManagedKind, names: string[]): Promise<void> {
   if (goBtn) { goBtn.disabled = true; goBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 导出中…'; }
   try {
     await createFn(book, newEntries);
+    await refreshManagedStatesAfterWorldbookEdit();
     toastr?.success?.(`已导出 ${newEntries.length} 个条目到「${book}」`);
     closeModal2();
   } catch (e) {

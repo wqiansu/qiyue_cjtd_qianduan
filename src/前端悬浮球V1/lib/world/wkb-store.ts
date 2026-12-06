@@ -15,6 +15,7 @@ export type WkbTemplate = {
   builtin: boolean;
   fields: WkbField[];
   guideId?: string;           // 造物引导提示词 id（内置模板才有）
+  guidePrompt?: string;       // 自定义模板专属引导词（可选）
   desc?: string;
 };
 // 产物：一次造物结果。fields 为 {label:value} 有序对，body 为 AI 兜底散文（无字段时）。
@@ -182,12 +183,12 @@ export function setBuiltinEnabled(id: string, on: boolean): void {
   d.settings.disabledBuiltins = [...set]; writeData(d);
 }
 // 自定义模板 CRUD
-export function addCustomTemplate(name: string, icon = 'fa-cube', fields: WkbField[] = []): WkbTemplate {
+export function addCustomTemplate(name: string, icon = 'fa-cube', fields: WkbField[] = [], guidePrompt = ''): WkbTemplate {
   const d = readData();
-  const t: WkbTemplate = { id: uid('wkbc_'), name: name || '自定义模板', icon, builtin: false, fields };
+  const t: WkbTemplate = { id: uid('wkbc_'), name: name || '自定义模板', icon, builtin: false, fields, guidePrompt: guidePrompt.trim() || undefined };
   d.customTemplates.push(t); writeData(d); return t;
 }
-export function updateCustomTemplate(id: string, patch: Partial<Pick<WkbTemplate, 'name' | 'icon' | 'fields' | 'desc'>>): void {
+export function updateCustomTemplate(id: string, patch: Partial<Pick<WkbTemplate, 'name' | 'icon' | 'fields' | 'desc' | 'guidePrompt'>>): void {
   const d = readData(); const t = d.customTemplates.find(x => x.id === id); if (!t) return;
   Object.assign(t, patch); writeData(d);
 }
@@ -269,7 +270,7 @@ export function renderDelivery(p: WkbProduct, s: WkbSettings, over?: { person?: 
   }
   // narrate / action 吃人称
   const body = detail ? `${title}——${detail}` : title;
-  let sent = '';
+  let sent: string;
   if (person === 'first') {
     sent = present === 'action'
       ? `${self}取出了${title}。${detail ? detail + '。' : ''}`
@@ -316,6 +317,11 @@ export function deliverToInputBox(text: string, sep: 'blank' | 'single' | 'space
   if (ta) {
     try {
       const cur = (ta.value || '').replace(/\s+$/, '');
+      // Repeated clicks on the same result must not duplicate the trailing
+      // delivery block. Keep the existing append available for one undo.
+      if (cur === t || cur.endsWith(joiner + t)) {
+        return { ok: true, chars: 0, appended: '' };
+      }
       const appended = cur ? joiner + t : t;
       ta.value = cur + appended;
       ta.dispatchEvent(new Event('input', { bubbles: true }));

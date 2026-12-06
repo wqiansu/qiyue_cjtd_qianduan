@@ -1,42 +1,51 @@
-import { readWorldJson, writeWorldJson, WORLD_LS_KEYS } from './world-store';
+import { readWorldJson, readWorldRaw, writeWorldJson, hasPendingWorldWrite, WORLD_LS_KEYS } from './world-store';
 
-// ---- 枚举（全部喜剧日常基调，无严肃终局）----
-export const THREAD_STAGES = ['苗头', '发酵', '高潮', '圆满收尾'] as const; // 单元剧节奏，最终都甜蜜收场
+// ---- 枚举（兼容轻松日常、正剧博弈与危机暗涌）----
+export const THREAD_STAGES = ['苗头', '发酵', '僵持', '高潮', '收尾'] as const;
 export type ThreadStage = (typeof THREAD_STAGES)[number];
 
 export const PALACES = ['谪仙宫', '听风宫', '邀月宫', '飞雪宫', '葬花宫', '凝霜宫'] as const;
-export type PalaceName = (typeof PALACES)[number];
+export type PalaceName = string;
 
-export const RIVALRY_STAGES = ['暗自较劲', '明面过招', '结盟瓜分', '一笑泯恩仇'] as const;
+export const RIVALRY_STAGES = ['暗自较劲', '明面过招', '僵持博弈', '结盟瓜分', '暂告段落', '决裂'] as const;
 export type RivalryStage = (typeof RIVALRY_STAGES)[number];
 
-export const VIBE_MOODS = ['热闹', '慵懒', '甜腻', '鸡飞狗跳', '备战中', '微醺'] as const;
+export const VIBE_MOODS = ['热闹', '慵懒', '甜腻', '鸡飞狗跳', '备战中', '微醺', '紧绷', '暗涌', '萧索', '肃杀'] as const;
 export type VibeMood = (typeof VIBE_MOODS)[number];
 
 export const BUZZ_KINDS = ['官宣', '小道消息', '匿名爆料', '吃瓜围观'] as const;
 export type BuzzKind = (typeof BUZZ_KINDS)[number];
 
+export type WorldVisibility = 'hidden' | 'trace' | 'known' | 'direct';
+
 // ---- 各实体 ----
-export type WThread = {        // 日常单元剧线索
+export type WThread = {        // 后台线索
   name: string;
   stage: ThreadStage;
-  heat: 1 | 2 | 3;             // 话题热度（1=小打小闹 3=全宫围观），不带失控含义
+  heat: 1 | 2 | 3;
   desc: string;
-  stall?: boolean;            // 暂时搁置（仍可恢复）
+  stall?: boolean;
+  stallReason?: string;
+  agency?: 'player' | 'world';
+  visibility?: WorldVisibility;
+  publicTrace?: string;
 };
-export type WPalace = {        // 六大宫殿动态
+export type WPalace = {        // 主要势力/机构动态
   name: PalaceName;
-  busy: string;               // 最近在忙什么（企划/八卦/后勤/研发/风纪/教务）
-  mood: string;               // 氛围标签
-  toward: string;             // 该宫对 {{user}} 的态度（友好打趣/暗中关照/想拉去帮忙…）
+  busy: string;
+  mood: string;
+  toward: string;
 };
-export type WBuzz = {          // 仙宫八卦/小道消息
+export type WBuzz = {          // 坊间传闻/八卦（支持真相与流言失真分离）
   topic: string;
   kind: BuzzKind;
-  spread: 1 | 2 | 3 | 4;      // 传到哪了：1=小圈子 2=一个宫 3=半个仙宫 4=全宫+学园
+  spread: 1 | 2 | 3 | 4;      // 1=小圈子 2=局部 3=半域 4=全域
   content: string;
-  source: string;             // 传播链（谁说的→传到谁）
-  quiet?: number;             // 内部：连续未更新轮数（用于自然消散），禁输出
+  source: string;
+  truth?: string;             // 实际发生的事（内部参考，未揭晓前不外传）
+  told?: string;              // 坊间流传的说法
+  drift?: string;             // 传偏了什么（夸张/误解/嫁祸）
+  quiet?: number;
 };
 export type WCharm = {         // 万花镜人气
   beauty: string;             // 形体之美评价（五档：路人/小有名气/受瞩目/人气担当/顶流仙子）
@@ -56,11 +65,13 @@ export type WRivalry = {       // 争宠修罗场（绝不真敌对）
   stage: RivalryStage;
   desc: string;
 };
-export type WSeason = {        // 当季大事件（节日历/总选举/学园祭）
+export type WSeason = {        // 当季大事件（节庆/赛事/大典/危机窗口）
   name: string;
   scope: string;
   status: '筹备中' | '进行中' | '已落幕';
   desc: string;
+  visibility?: WorldVisibility;
+  publicTrace?: string;
 };
 export type WSecret = {        // 私房悄悄话（保留"无目击→不外传"机制）
   what: string;               // 悄悄发生的事（独处/私密互动/还没被发现的黑历史）
@@ -87,12 +98,12 @@ export type WRanking = {       // 本周万花镜打榜快照
   entries: WRankEntry[];      // 前若干名
   note: string;               // 打榜大环境一句话（拉票白热化/黑马杀出/官方限流…）
 };
-export type WVariety = {       // 偶像企划 / 自制综艺动态
-  name: string;               // 节目/企划名
-  kind: '综艺' | '打歌舞台' | '总选举' | '对抗赛' | 'MV拍摄' | '直播' | '握手会';
-  stage: '企划中' | '录制中' | '后期剪辑' | '待播' | '播出中' | '已收官';
-  hook: string;               // 本期最大看点/名场面/名梗
-  host: string;               // 主办/出镜的宫或社团
+export type WVariety = {       // 企划 / 公共活动 / 赛事 / 节目动态
+  name: string;
+  kind: string;               // 自由短标签：综艺/打歌/赛事/拍卖会/讨伐企划/展演/直播…
+  stage: string;              // 筹备中/进行中/高潮期/待播/播出中/已落幕/已收官…
+  hook: string;
+  host: string;
 };
 export type WClub = {          // 星见丘学园社团动态（电竞社/天文社/调酒社/躺平部/放送部…）
   name: string;               // 社团名
@@ -141,7 +152,7 @@ export type WorldState = {
   ambience3?: WAmbience3 | null;      // 氛围 3 维（仙宫内/学院/对外）
   subRankings?: WRanking[];           // 万花镜多子榜（10 子榜，每榜 entries）
   identities?: WIdentity[];           // 身份双轨花名册
-  palaceEntities?: WPalaceEntity[];   // 六大宫殿实体（左栏·固定6）
+  palaceEntities: WPalaceEntity[];    // 六大宫殿实体（左栏·固定6）
   incidents?: WIncident[];            // 突发事件
   lastResult: any;
   updatedAt: number;
@@ -169,14 +180,16 @@ export type WStateConfig = {
   autoInterval: number;     // 每 N 楼自动推演（0=关）
   lastFloor: number;
   hiddenDims?: string[];    // 隐藏的维度 id（仪表盘不显示、也不注入），如 ['clubs','buzz']
+  spoilerFree?: boolean;    // 默认 true：防剧透模式（隐藏 hidden 暗线与黑箱，顶栏可一键切上帝视角）
 };
-export const DEFAULT_WSTATE_CONFIG: WStateConfig = { aiPresetName: '', readFloors: 4, injectOn: false, tonePrompt: '', globalWbKeys: [], autoInterval: 0, lastFloor: 0, hiddenDims: [] };
+export const DEFAULT_WSTATE_CONFIG: WStateConfig = { aiPresetName: '', readFloors: 4, injectOn: false, tonePrompt: '', globalWbKeys: [], autoInterval: 0, lastFloor: 0, hiddenDims: [], spoilerFree: true };
 const WCFG_KEY = '_th_world_wstate_config_v1';
 let _wcfg: WStateConfig | null = null;
-let _wcfgRaw: string | null = null;
+let _wcfgRaw: string | null | undefined = null;
 export function getWStateConfig(): WStateConfig {
-  const raw = localStorage.getItem(WCFG_KEY);
-  if (_wcfg && raw === _wcfgRaw) return _wcfg;
+  const raw = readWorldRaw(WCFG_KEY);
+  if (raw === undefined && _wcfg) return _wcfg;
+  if (_wcfg && !hasPendingWorldWrite(WCFG_KEY) && raw === _wcfgRaw) return _wcfg;
   _wcfgRaw = raw;
   const parsed = readWorldJson<Partial<WStateConfig>>(WCFG_KEY, {});
   _wcfg = { ...DEFAULT_WSTATE_CONFIG, ...(parsed || {}) };
@@ -186,9 +199,21 @@ export function getWStateConfig(): WStateConfig {
 }
 export function saveWStateConfig(patch: Partial<WStateConfig>): WStateConfig {
   const next = { ...getWStateConfig(), ...patch };
-  _wcfg = next; writeWorldJson(WCFG_KEY, next);
-  _wcfgRaw = localStorage.getItem(WCFG_KEY);
+  _wcfg = next;
+  _wcfgRaw = writeWorldJson(WCFG_KEY, next) ? readWorldRaw(WCFG_KEY) : undefined;
   return next;
+}
+
+/** 唯一共享全局世界书锚点真源：合并世界态 globalWbKeys 与旧演化 globalWbRefs，供演化/世界态/地点/脉搏共同读取 */
+export function getSharedGlobalWbKeys(): string[] {
+  const keys = new Set<string>(getWStateConfig().globalWbKeys || []);
+  try {
+    const evoCfg = readWorldJson<{ globalWbRefs?: { book?: string; name?: string }[] }>('_th_world_evo_config_v1', {});
+    for (const r of evoCfg?.globalWbRefs || []) {
+      if (r?.book && r?.name) keys.add(`${r.book}\u241f${r.name}`);
+    }
+  } catch { /* ignore */ }
+  return [...keys];
 }
 
 // PLACEHOLDER_STATE_IO
@@ -196,32 +221,57 @@ export function saveWStateConfig(patch: Partial<WStateConfig>): WStateConfig {
 function clampEnum<T>(v: any, allowed: readonly T[], def: T): T {
   return (allowed as readonly any[]).includes(v) ? v : def;
 }
+function normVisibility(v: unknown): WorldVisibility | undefined {
+  return (['hidden', 'trace', 'known', 'direct'].includes(String(v || '')) ? String(v) : undefined) as WorldVisibility | undefined;
+}
+function normThreadStage(v: unknown): ThreadStage {
+  const s = String(v || '').trim();
+  if (s === '圆满收尾' || s === '已落幕' || s === '落幕' || s === '完结') return '收尾';
+  if (s === '受阻' || s === '胶着') return '僵持';
+  return clampEnum(s, THREAD_STAGES, '苗头');
+}
+function normRivalryStage(v: unknown): RivalryStage {
+  const s = String(v || '').trim();
+  if (s === '一笑泯恩仇' || s === '休战') return '暂告段落';
+  return clampEnum(s, RIVALRY_STAGES, '暗自较劲');
+}
 function normalize(s: any): WorldState {
   const b = blank();
   if (!s || typeof s !== 'object') return b;
   b.round = typeof s.round === 'number' ? s.round : 0;
   b.digest = typeof s.digest === 'string' ? s.digest : '';
   b.threads = (Array.isArray(s.threads) ? s.threads : []).slice(0, CAP.threads).map((t: any) => ({
-    name: String(t?.name || ''), stage: clampEnum(t?.stage, THREAD_STAGES, '苗头'),
+    name: String(t?.name || ''), stage: normThreadStage(t?.stage),
     heat: clampEnum(t?.heat, [1, 2, 3] as const, 1), desc: String(t?.desc || ''), stall: !!t?.stall,
+    stallReason: t?.stallReason ? String(t.stallReason).trim() : undefined,
+    agency: t?.agency === 'player' || t?.agency === 'world' ? t.agency : undefined,
+    visibility: normVisibility(t?.visibility),
+    publicTrace: t?.publicTrace ? String(t.publicTrace).trim() : undefined,
   })).filter((t: WThread) => t.name);
   b.palaces = (Array.isArray(s.palaces) ? s.palaces : []).slice(0, CAP.palaces).map((p: any) => ({
-    name: clampEnum(p?.name, PALACES, '谪仙宫'), busy: String(p?.busy || ''), mood: String(p?.mood || ''), toward: String(p?.toward || ''),
+    name: String(p?.name || '').trim(), busy: String(p?.busy || ''), mood: String(p?.mood || ''), toward: String(p?.toward || ''),
   })).filter((p: WPalace) => p.name);
   b.buzz = (Array.isArray(s.buzz) ? s.buzz : []).slice(0, CAP.buzz).map((w: any) => ({
     topic: String(w?.topic || ''), kind: clampEnum(w?.kind, BUZZ_KINDS, '小道消息'),
-    spread: clampEnum(w?.spread, [1, 2, 3, 4] as const, 1), content: String(w?.content || ''),
-    source: String(w?.source || ''), quiet: typeof w?.quiet === 'number' ? w.quiet : 0,
+    spread: clampEnum(w?.spread, [1, 2, 3, 4] as const, 1),
+    content: String(w?.content || w?.told || ''),
+    source: String(w?.source || ''),
+    truth: w?.truth ? String(w.truth).trim() : undefined,
+    told: w?.told ? String(w.told).trim() : undefined,
+    drift: w?.drift ? String(w.drift).trim() : undefined,
+    quiet: typeof w?.quiet === 'number' ? w.quiet : 0,
   })).filter((w: WBuzz) => w.topic);
   const c = s.charm || {};
   b.charm = { beauty: String(c.beauty || DEFAULT_CHARM.beauty), soul: String(c.soul || DEFAULT_CHARM.soul), rank: String(c.rank || DEFAULT_CHARM.rank), topic: String(c.topic || DEFAULT_CHARM.topic), lastChange: String(c.lastChange || '无变化') };
   const v = s.vibe || {};
   b.vibe = { mood: clampEnum(v.mood, VIBE_MOODS, '热闹'), signals: (Array.isArray(v.signals) ? v.signals : []).slice(0, CAP.signals).map((x: any) => ({ summary: String(x?.summary || ''), scope: String(x?.scope || '') })).filter((x: WSignal) => x.summary) };
   b.rivalries = (Array.isArray(s.rivalries) ? s.rivalries : []).slice(0, CAP.rivalries).map((r: any) => ({
-    who: String(r?.who || ''), over: String(r?.over || ''), stage: clampEnum(r?.stage, RIVALRY_STAGES, '暗自较劲'), desc: String(r?.desc || ''),
+    who: String(r?.who || ''), over: String(r?.over || ''), stage: normRivalryStage(r?.stage), desc: String(r?.desc || ''),
   })).filter((r: WRivalry) => r.who);
   b.season = (Array.isArray(s.season) ? s.season : []).slice(0, CAP.season).map((x: any) => ({
-    name: String(x?.name || ''), scope: String(x?.scope || '仙宫'), status: clampEnum(x?.status, ['筹备中', '进行中', '已落幕'] as const, '进行中'), desc: String(x?.desc || ''),
+    name: String(x?.name || ''), scope: String(x?.scope || '全局'), status: clampEnum(x?.status, ['筹备中', '进行中', '已落幕'] as const, '进行中'), desc: String(x?.desc || ''),
+    visibility: normVisibility(x?.visibility),
+    publicTrace: x?.publicTrace ? String(x.publicTrace).trim() : undefined,
   })).filter((x: WSeason) => x.name);
   b.secrets = (Array.isArray(s.secrets) ? s.secrets : []).slice(0, CAP.secrets).map((x: any) => ({
     what: String(x?.what || ''), witnesses: String(x?.witnesses || '无'), exposure: Math.max(0, Math.min(100, Number(x?.exposure) || 0)),
@@ -234,11 +284,12 @@ function normalize(s: any): WorldState {
       name: String(e?.name || ''), rank: Number(e?.rank) > 0 ? Math.floor(Number(e.rank)) : i + 1,
       trend: clampEnum(e?.trend, ['↑', '↓', '→', 'NEW'] as const, '→'), reason: String(e?.reason || ''),
     })).filter((e: WRankEntry) => e.name).sort((a: WRankEntry, b2: WRankEntry) => a.rank - b2.rank);
-    b.ranking = entries.length ? { title: String(s.ranking.title || '本周万花镜周榜'), entries, note: String(s.ranking.note || '') } : null;
+    b.ranking = entries.length ? { title: String(s.ranking.title || '本周人气榜'), entries, note: String(s.ranking.note || '') } : null;
   } else b.ranking = null;
   b.variety = (Array.isArray(s.variety) ? s.variety : []).slice(0, CAP.variety).map((x: any) => ({
-    name: String(x?.name || ''), kind: clampEnum(x?.kind, ['综艺', '打歌舞台', '总选举', '对抗赛', 'MV拍摄', '直播', '握手会'] as const, '综艺'),
-    stage: clampEnum(x?.stage, ['企划中', '录制中', '后期剪辑', '待播', '播出中', '已收官'] as const, '录制中'),
+    name: String(x?.name || ''),
+    kind: String(x?.kind || '企划').trim() || '企划',
+    stage: String(x?.stage || '进行中').trim() || '进行中',
     hook: String(x?.hook || ''), host: String(x?.host || ''),
   })).filter((x: WVariety) => x.name);
   b.clubs = (Array.isArray(s.clubs) ? s.clubs : []).slice(0, CAP.clubs).map((x: any) => ({
@@ -269,8 +320,13 @@ function normalize(s: any): WorldState {
     name: String(x?.name || ''), academy: String(x?.academy || ''), palace: String(x?.palace || ''),
   })).filter((x: WIdentity) => x.name);
   b.palaceEntities = (Array.isArray(s.palaceEntities) ? s.palaceEntities : []).slice(0, CAP.palaceEntities).map((x: any) => ({
-    name: clampEnum(x?.name, PALACES, '谪仙宫'), duty: String(x?.duty || ''), recent: String(x?.recent || ''), mood: String(x?.mood || ''), wbKey: x?.wbKey ? String(x.wbKey) : undefined,
+    name: String(x?.name || '').trim(), duty: String(x?.duty || ''), recent: String(x?.recent || ''), mood: String(x?.mood || ''), wbKey: x?.wbKey ? String(x.wbKey) : undefined,
   })).filter((x: WPalaceEntity) => x.name);
+  if (!b.palaceEntities.length && b.palaces.length) {
+    b.palaceEntities = b.palaces.slice(0, CAP.palaceEntities).map(p => ({
+      name: p.name, duty: p.toward || '', recent: p.busy || '', mood: p.mood || '',
+    }));
+  }
   b.incidents = (Array.isArray(s.incidents) ? s.incidents : []).slice(0, CAP.incidents).map((x: any) => ({
     text: String(x?.text || ''), from: String(x?.from || ''), cooldown: Math.max(0, Number(x?.cooldown) || 0),
   })).filter((x: WIncident) => x.text);
@@ -280,34 +336,43 @@ function normalize(s: any): WorldState {
 }
 
 let _wsCache: WorldState | null = null;
-let _wsRaw: string | null = null;
+let _wsRaw: string | null | undefined = null;
 export function getWorldState(): WorldState {
-  const raw = localStorage.getItem(WORLD_LS_KEYS.wstate);
-  if (_wsCache && raw === _wsRaw) return _wsCache;
-  _wsRaw = raw;
+  const raw = readWorldRaw(WORLD_LS_KEYS.wstate);
+  if (raw === undefined && _wsCache) return _wsCache;
+  const pending = hasPendingWorldWrite(WORLD_LS_KEYS.wstate);
+  if (_wsCache && !pending && raw === _wsRaw) return _wsCache;
+  _wsRaw = pending ? undefined : raw;
   _wsCache = normalize(readWorldJson<any>(WORLD_LS_KEYS.wstate, null));
   return _wsCache;
 }
-export function saveWorldState(s: WorldState): void {
+export function saveWorldState(s: WorldState): boolean {
   s.updatedAt = Date.now();
   const n = normalize(s);
-  writeWorldJson(WORLD_LS_KEYS.wstate, n);
-  _wsCache = n; _wsRaw = localStorage.getItem(WORLD_LS_KEYS.wstate);
+  const saved = writeWorldJson(WORLD_LS_KEYS.wstate, n);
+  _wsCache = n;
+  _wsRaw = saved ? readWorldRaw(WORLD_LS_KEYS.wstate) : undefined;
+  return saved;
 }
-export function resetWorldState(): void {
+export function resetWorldState(): boolean {
   const b = blank();
-  writeWorldJson(WORLD_LS_KEYS.wstate, b);
-  _wsCache = b; _wsRaw = localStorage.getItem(WORLD_LS_KEYS.wstate);
+  const saved = writeWorldJson(WORLD_LS_KEYS.wstate, b);
+  _wsCache = b;
+  _wsRaw = saved ? readWorldRaw(WORLD_LS_KEYS.wstate) : undefined;
+  return saved;
 }
 export function hasWorldState(): boolean {
   const s = getWorldState();
   return !!(s.digest || s.threads.length || s.palaces.length || s.buzz.length || s.rivalries.length || s.season.length || s.places.length || s.ranking || s.variety.length || s.clubs.length || s.calendar);
 }
 
-// 一键铺入六大宫殿骨架（据设定固定 6 宫）
-export function seedPalaceEntities(): void {
+// 一键铺入势力/宫殿骨架（默认兼容旧六宫，可传入当前世界观包的势力名列表）
+export function seedPalaceEntities(names: readonly string[] = PALACES): void {
   const s = getWorldState(); s.palaceEntities ||= [];
-  for (const name of PALACES) { if (!s.palaceEntities.find(p => p.name === name)) s.palaceEntities.push({ name, duty: '', recent: '', mood: '' }); }
+  for (const raw of names) {
+    const name = String(raw || '').trim();
+    if (name && !s.palaceEntities.find(p => p.name === name)) s.palaceEntities.push({ name, duty: '', recent: '', mood: '' });
+  }
   saveWorldState(s);
 }
 
@@ -326,7 +391,23 @@ export function mergeWorldUpdate(prev: WorldState, update: any): WorldState {
   const u = normalize({ ...update, round: cur.round, charm: update.charm, vibe: update.vibe, lastResult: null });
 
   if (Array.isArray(update.threads)) cur.threads = upsertBy(cur.threads, u.threads, t => t.name, CAP.threads);
-  if (Array.isArray(update.palaces)) cur.palaces = upsertBy(cur.palaces, u.palaces, p => p.name, CAP.palaces);
+  if (Array.isArray(update.palaces)) {
+    cur.palaces = upsertBy(cur.palaces, u.palaces, p => p.name, CAP.palaces);
+    // 单真源同步：若本轮只返回旧字段 palaces 而未传 palaceEntities，自动同步进仪表盘消费的 palaceEntities（保留既有 duty/wbKey）
+    if (!Array.isArray(update.palaceEntities) && u.palaces.length) {
+      const mapped = u.palaces.map(p => {
+        const prevP = (cur.palaceEntities || []).find(x => x.name === p.name);
+        return {
+          name: p.name,
+          duty: prevP?.duty || p.toward || '',
+          recent: p.busy || prevP?.recent || '',
+          mood: p.mood || prevP?.mood || '',
+          wbKey: prevP?.wbKey,
+        };
+      });
+      cur.palaceEntities = upsertBy(cur.palaceEntities || [], mapped, p => p.name, CAP.palaceEntities);
+    }
+  }
   if (Array.isArray(update.season)) cur.season = upsertBy(cur.season, u.season, x => x.name, CAP.season);
   if (Array.isArray(update.rivalries)) cur.rivalries = upsertBy(cur.rivalries, u.rivalries, r => r.who, CAP.rivalries);
 
@@ -423,4 +504,3 @@ export function editWsScalar(patch: Partial<WorldState>): void {
   Object.assign(s, patch);
   saveWorldState(s);
 }
-

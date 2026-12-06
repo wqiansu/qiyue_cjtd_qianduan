@@ -28,12 +28,28 @@ import {
   getCurrentFilterTag,
   showRecentOnly,
   showFavOnly,
-} from '../status-bar-init';
+} from '../lib/status-bar-bridge';
 import {
   getDisplayDesc,
-  toggleManagedWorldbookEntry,
+  setManagedWorldbookEntryEnabled,
   loadSortMode,
-} from './managed-modal';
+} from './managed-modal-helpers';
+import {
+  openLocationsModal,
+  openEventsModal,
+  openDlcsModal,
+} from '../lib/managed-modal-bridge';
+
+function refreshUnderlyingAssetModal(kind: ManagedKind) {
+  const o1 = qs('.th-modal-overlay');
+  if (!o1 || o1.style.display === 'none') return;
+  if (kind === 'location') { openLocationsModal(); return; }
+  if (kind === 'event') { openEventsModal(); return; }
+  if (kind === 'dlc') { openDlcsModal(); return; }
+  // 储藏间：点击当前激活的分页按钮原地重绘，避免循环依赖 stash-modal
+  const activeTab = o1.querySelector<HTMLElement>('.th-stash-kind-tab.active');
+  if (activeTab) activeTab.click();
+}
 
 // 本模块私有 whole-reassigned 状态。
 let currentSelectedTag: string | null = null;
@@ -86,7 +102,7 @@ export function openTagManagerModal(kind: ManagedKind, idPrefix: string) {
 
   h += `</div>`; // th-tag-manager 结束
 
-  openModal2(`<i class="fa-solid fa-tags"></i> 标签管理 · ${cfg.label}`, h, { replace: true });
+  openModal2(`<i class="fa-solid fa-tags"></i> 标签管理 · ${esc(cfg.label)}`, h, { replace: true });
 
   setTimeout(() => bindTagManagerEvents(kind, idPrefix), 60);
 }
@@ -148,6 +164,7 @@ function bindTagManagerEvents(kind: ManagedKind, idPrefix: string) {
           }
         }
         toastr?.success?.(`已删除标签：${tagName}`);
+        refreshUnderlyingAssetModal(kind);
         openTagManagerModal(kind, idPrefix); // 刷新
       }
     });
@@ -186,9 +203,9 @@ async function disableManagedByTag(kind: ManagedKind, tagName: string) {
 
   let success = 0;
   let failed = 0;
-  for (const [itemName, item] of taggedItems) {
+  for (const [itemName] of taggedItems) {
     try {
-      const result = await toggleManagedWorldbookEntry(kind, itemName, item.desc);
+      const result = await setManagedWorldbookEntryEnabled(kind, itemName, false);
       if (result !== null) success++;
       else failed++;
     } catch { failed++; }
@@ -206,9 +223,9 @@ async function enableManagedByTag(kind: ManagedKind, tagName: string) {
 
   let success = 0;
   let failed = 0;
-  for (const [itemName, item] of taggedItems) {
+  for (const [itemName] of taggedItems) {
     try {
-      const result = await toggleManagedWorldbookEntry(kind, itemName, item.desc);
+      const result = await setManagedWorldbookEntryEnabled(kind, itemName, true);
       if (result !== null) success++;
       else failed++;
     } catch { failed++; }
@@ -268,13 +285,9 @@ function selectTagForItemCheck(kind: ManagedKind, tagName: string, _idPrefix: st
   </div>`;
 
   h += `<div class="th-tag-check-list" id="th-tag-check-list">`;
-  let hiddenByOther = 0;
   for (const [itemName, item] of itemList) {
     const itemTags = item.tags || [];
     const hasTag = itemTags.includes(tagName);
-    // 屏蔽已归属其他标签的卡片：一张卡片只归一个标签。
-    // 仅展示「未打标」或「已属于当前标签（便于取消）」的卡片。
-    if (!hasTag && itemTags.length > 0) { hiddenByOther++; continue; }
     const tagsHtml = itemTags.map(t => {
       const tColor = allTags[kind]?.[t]?.color || 'tx3';
       return `<span class="th-tag-mini-swatch" style="background:var(--${tColor})" title="${escAttr(t)}"></span>`;
@@ -289,11 +302,6 @@ function selectTagForItemCheck(kind: ManagedKind, tagName: string, _idPrefix: st
     </label>`;
   }
   h += `</div>`;
-  if (hiddenByOther > 0) {
-    h += `<div class="th-tag-check-hint" style="padding:8px 12px;font-size:12px;color:var(--tx3);text-align:center">
-      已隐藏 ${hiddenByOther} 张归属其他标签的卡片（每张卡片只能归属一个标签）
-    </div>`;
-  }
 
   // 渲染到右半（缺这一步则右侧空白：之前只 build 了 h 却没写入 DOM）
   right.innerHTML = h;
@@ -546,7 +554,8 @@ function bindTagFormEvents(kind: ManagedKind, originalName: string, idPrefix: st
       toastr?.success?.(`已创建标签：${newName}`);
     }
 
-    // 刷新标签管理 modal
+    // 刷新标签管理 modal，并同步刷新底层已打开的资产弹窗筛选栏
+    refreshUnderlyingAssetModal(kind);
     openTagManagerModal(kind, idPrefix);
   });
 }

@@ -2,8 +2,9 @@ import { esc, escAttr, qs, clamp, editableInput, editableTextarea, __doc, __body
 import { type ManagedKind, NPC_METRICS } from '../lib/config';
 import { parsePart, partGroup } from '../lib/body-parts';
 import { getStashKindCfg, managedEntryStates } from '../lib/managed-store';
-import { getDisplayDesc } from './managed-modal';
-import { openModal, openModal2, getStatusEditMode, toggleClothingField, getCurrentStatusData } from '../status-bar-init';
+import { getDisplayDesc } from './managed-modal-helpers';
+import { openModal, openModal2, closeModal, closeModal2, getStatusEditMode, toggleClothingField, getCurrentStatusData, deleteStatEntry } from '../lib/status-bar-bridge';
+// eslint-disable-next-line import-x/no-unresolved -- webpack externals resolved via CDN
 import { computePosition, flip, shift, offset, autoUpdate, type Placement } from '@floating-ui/dom';
 
 let hoverTimeout: ReturnType<typeof setTimeout>|null = null;
@@ -68,9 +69,22 @@ function positionTipWithFloatingUi(
     tip.style.display = 'block';
   }
   let stopped = false;
+  let locateVersion = 0;
+  let dispose = () => {};
+  let scrollRaf = 0;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    tip.style.display = 'none';
+    if (pool === 'hover') { if (activeHoverCleanup === stop) activeHoverCleanup = null; }
+    else if (activeLocCleanup === stop) activeLocCleanup = null;
+    dispose();
+  };
 
   const runLocate = async () => {
+    if (stopped) return;
     if (!anchor.isConnected) { stop(); return; }
+    const version = ++locateVersion;
     const anchorRect = anchor.getBoundingClientRect();
     if (anchorRect.width === 0 && anchorRect.height === 0) { return; }
     const { x, y } = await computePosition(anchor, tip, {
@@ -78,52 +92,35 @@ function positionTipWithFloatingUi(
       strategy: 'fixed',
       middleware: [offset(off), flip({ padding: 8 }), shift({ padding: 8 })],
     });
+    if (stopped || version !== locateVersion) return;
     if (!anchor.isConnected) { stop(); return; }
     Object.assign(tip.style, { left: `${x}px`, top: `${y}px` });
     if (show) tip.style.visibility = 'visible';
   };
 
-  let cleanup: () => void;
-  let scrollRaf = 0;
   if (pool === 'hover') {
     const onScrollResize = () => {
-      if (scrollRaf) cancelAnimationFrame(scrollRaf);
-      scrollRaf = __win.requestAnimationFrame(runLocate);
+      if (stopped) return;
+      if (scrollRaf) __win.cancelAnimationFrame(scrollRaf);
+      scrollRaf = __win.requestAnimationFrame(() => { scrollRaf = 0; void runLocate(); });
     };
     // 状态栏 DOM 在 parent.document，scroll/resize 挂 parent window（capture:true 捕获各滚动容器）
     __win.addEventListener('scroll', onScrollResize, true);
     __win.addEventListener('resize', onScrollResize);
-    requestAnimationFrame(runLocate);
-    cleanup = () => {
+    onScrollResize();
+    dispose = () => {
       __win.removeEventListener('scroll', onScrollResize, true);
       __win.removeEventListener('resize', onScrollResize);
-      if (scrollRaf) cancelAnimationFrame(scrollRaf);
+      if (scrollRaf) __win.cancelAnimationFrame(scrollRaf);
     };
   } else {
-    cleanup = autoUpdate(anchor, tip, async () => {
-      if (!anchor.isConnected) { stop(); return; }
-      const anchorRect = anchor.getBoundingClientRect();
-      if (anchorRect.width === 0 && anchorRect.height === 0) { return; }
-      const { x, y } = await computePosition(anchor, tip, {
-        placement,
-        strategy: 'fixed',
-        middleware: [offset(off), flip({ padding: 8 }), shift({ padding: 8 })],
-      });
-      if (!anchor.isConnected) { stop(); return; }
-      Object.assign(tip.style, { left: `${x}px`, top: `${y}px` });
-      if (show) tip.style.visibility = 'visible';
-    });
+    dispose = autoUpdate(anchor, tip, runLocate);
+    if (stopped) dispose();
   }
-  const stop = () => {
-    if (stopped) return;
-    stopped = true;
-    tip.style.display = 'none';
-    if (pool === 'hover') { if (activeHoverCleanup === cleanup) activeHoverCleanup = null; }
-    else { if (activeLocCleanup === cleanup) activeLocCleanup = null; }
-    cleanup();
-  };
-  if (pool === 'hover') activeHoverCleanup = cleanup;
-  else activeLocCleanup = cleanup;
+  if (!stopped) {
+    if (pool === 'hover') activeHoverCleanup = stop;
+    else activeLocCleanup = stop;
+  }
 }
 
 export function showHoverTip(anchor:HTMLElement, type:string, data:Record<string,string>) {
@@ -195,7 +192,7 @@ export function showItemsHoverTip(anchor:HTMLElement, items:Record<string,any>, 
   if(hoverTimeout) clearTimeout(hoverTimeout);
   const tip=ensureHoverTip(); if(!tip) return;
   const entries=Object.entries(items);
-  let html=`<div class="th-hover-tip-title"><i class="fa-solid fa-box-open"></i> ${label} (${entries.length})</div>`;
+  let html=`<div class="th-hover-tip-title"><i class="fa-solid fa-box-open"></i> ${esc(label)} (${entries.length})</div>`;
   if(!entries.length){ html+='<div style="font-size:12px;color:var(--tx3)">空空如也~</div>'; }
   else {
     for(const[n,it] of entries){
@@ -203,21 +200,23 @@ export function showItemsHoverTip(anchor:HTMLElement, items:Record<string,any>, 
       const desc=it?.['简介']||'';
       const eff=it?.['效果']||'';
       const ev=it?.['评价']||'';
-      html+=`<div class="th-hover-item-entry"><div class="th-hover-item-name">${esc(n)} <span style="font-size:11px;color:var(--pink)">x${cnt}</span></div>`;
+      html+=`<div class="th-hover-item-entry"><div class="th-hover-item-name">${esc(n)} <span style="font-size:11px;color:var(--pink)">x${esc(cnt)}</span></div>`;
       if(desc) html+=`<div class="th-hover-item-desc">${esc(desc)}</div>`;
       if(eff) html+=`<div class="th-hover-item-meta"><i class="fa-solid fa-wand-magic-sparkles"></i> ${esc(eff)}</div>`;
       if(ev) html+=`<div class="th-hover-item-meta"><i class="fa-solid fa-comment"></i> ${esc(ev)}</div>`;
       html+=`</div>`;
     }
   }
-  tip.innerHTML=html; tip.classList.add('th-hover-tip-full');
+  __activeClothingListHover = null;
+  tip.className = 'th-hover-tip th-hover-tip-full';
+  tip.innerHTML=html;
   positionTipWithFloatingUi(tip, anchor, 'hover', { maxW: 400 });
 }
 export function showSkillsHoverTip(anchor:HTMLElement, skills:Record<string,any>, label:string) {
   if(hoverTimeout) clearTimeout(hoverTimeout);
   const tip=ensureHoverTip(); if(!tip) return;
   const entries=Object.entries(skills);
-  let html=`<div class="th-hover-tip-title"><i class="fa-solid fa-scroll"></i> ${label} (${entries.length})</div>`;
+  let html=`<div class="th-hover-tip-title"><i class="fa-solid fa-scroll"></i> ${esc(label)} (${entries.length})</div>`;
   if(!entries.length){ html+='<div style="font-size:12px;color:var(--tx3)">尚未习得~</div>'; }
   else {
     for(const[n,sk] of entries){
@@ -225,14 +224,16 @@ export function showSkillsHoverTip(anchor:HTMLElement, skills:Record<string,any>
       const desc=sk?.['简介']||'';
       const eff=sk?.['效果']||'';
       const ev=sk?.['评价']||'';
-      html+=`<div class="th-hover-item-entry"><div class="th-hover-item-name">${esc(n)} <span style="font-size:11px;color:var(--lav)">Lv${lv}</span></div>`;
+      html+=`<div class="th-hover-item-entry"><div class="th-hover-item-name">${esc(n)} <span style="font-size:11px;color:var(--lav)">Lv${esc(lv)}</span></div>`;
       if(desc) html+=`<div class="th-hover-item-desc">${esc(desc)}</div>`;
       if(eff) html+=`<div class="th-hover-item-meta"><i class="fa-solid fa-wand-magic-sparkles"></i> ${esc(eff)}</div>`;
       if(ev) html+=`<div class="th-hover-item-meta"><i class="fa-solid fa-comment"></i> ${esc(ev)}</div>`;
       html+=`</div>`;
     }
   }
-  tip.innerHTML=html; tip.classList.add('th-hover-tip-full');
+  __activeClothingListHover = null;
+  tip.className = 'th-hover-tip th-hover-tip-full';
+  tip.innerHTML=html;
   positionTipWithFloatingUi(tip, anchor, 'hover', { maxW: 400 });
 }
 const _clothingHoverCache = new Map<string,string>();
@@ -402,12 +403,24 @@ export function openStatusDetail(name:string, effect:string, source:string, dura
     if(source) h+=`<div class="th-modal-section"><div class="th-modal-label">来源</div><div class="th-modal-text">${esc(source)}</div></div>`;
     if(duration) h+=`<div class="th-modal-section"><div class="th-modal-label">持续时间</div><div class="th-modal-text">${esc(duration)}</div></div>`;
   }
+  if(editPath){
+    h+=`<div class="th-item-actions" style="margin-top:12px"><button class="th-btn-sm th-btn-discard th-btn-del-stat-entry" type="button"><i class="fa-solid fa-trash"></i> 删除状态</button></div>`;
+  }
   // 堆叠弹窗逻辑
   const o1=qs('.th-modal-overlay');const isModal1Open=o1&&o1.style.display!=='none';
   if(isModal1Open){
     openModal2(`<i class="fa-solid fa-wand-magic-sparkles"></i> ${esc(name)} · 状态详情`,h);
   } else {
     openModal(`<i class="fa-solid fa-wand-magic-sparkles"></i> ${esc(name)} · 状态详情`,h);
+  }
+  if(editPath){
+    setTimeout(()=>{
+      qs('.th-btn-del-stat-entry')?.addEventListener('click',async()=>{
+        if(await deleteStatEntry(editPath, name, '状态')){
+          if(isModal1Open) closeModal2(); else closeModal();
+        }
+      });
+    },40);
   }
 }
 
@@ -434,12 +447,24 @@ export function openClothingDetailModal(name:string, part:string, state:string, 
     if(evalTxt) h+=`<div class="th-modal-section"><div class="th-modal-label"><i class="fa-solid fa-comment"></i> 评价</div><div class="th-modal-text">${esc(evalTxt)}</div></div>`;
     h+=`</div>`;
   }
+  if(editPath){
+    h+=`<div class="th-item-actions" style="margin-top:12px"><button class="th-btn-sm th-btn-discard th-btn-del-stat-entry" type="button"><i class="fa-solid fa-trash"></i> 删除衣物</button></div>`;
+  }
   // 当已有弹窗打开时使用二级弹窗堆叠，否则用一级弹窗
   const o1=qs('.th-modal-overlay');const isModal1Open=o1&&o1.style.display!=='none';
   if(isModal1Open){
     openModal2(`<i class="fa-solid fa-vest"></i> ${esc(name)} · 穿着详情`,h);
   } else {
     openModal(`<i class="fa-solid fa-vest"></i> ${esc(name)} · 穿着详情`,h);
+  }
+  if(editPath){
+    setTimeout(()=>{
+      qs('.th-btn-del-stat-entry')?.addEventListener('click',async()=>{
+        if(await deleteStatEntry(editPath, name, '衣物')){
+          if(isModal1Open) closeModal2(); else closeModal();
+        }
+      });
+    },40);
   }
 }
 

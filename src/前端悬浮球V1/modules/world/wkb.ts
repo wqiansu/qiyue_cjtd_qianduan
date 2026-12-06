@@ -1,19 +1,23 @@
-import { esc, escAttr, qs } from '../../lib/dom-utils';
-import { openModal2 } from '../../status-bar-init';
+import { esc, escAttr, qs, __doc } from '../../lib/dom-utils';
+import { openModal2 } from '../../lib/status-bar-bridge';
 import { phoneShellHtml, startPhoneClock } from '../../lib/world/phone-shell';
 import { iconHtml } from '../../lib/icons';
-import { registerWorldApp } from '../../lib/world/world-store';
+import { renderEcoScopeNotice } from '../../lib/world/eco-kit';
+import { registerWorldApp, syncWorldAppView } from '../../lib/world/world-store';
 import { listContactsForApp } from '../../lib/world/contacts';
 import { chatGenerate, readTavernFloors } from '../../lib/world/ai-chat';
 import { thToast, thConfirm, thPrompt } from '../../lib/world/ui-kit';
 import { getPromptText, renderPrompt, listPromptTemplates, setPromptOverride, resetPrompt } from '../../lib/world/world-prompts';
-import { addToStash, getStash, removeStashItem, clearStash } from '../../lib/world/inject-plan';
-import { registerApiPlan } from '../../lib/world/api-plan';
+import { QUALITY_PROSE } from '../../lib/world/prompt-kit';
+import { registerInjectPlan, addToStash, getStash, removeStashItem, clearStash } from '../../lib/world/inject-plan';
+import { registerApiPlan, isFeatureOn, planCount, setPlanCount } from '../../lib/world/api-plan';
 import {
   apiPlanPanelHtml, bindApiPlanPanel, bindApiPlanPanelChange,
   aiPromptEditorHtml, bindAiPromptEditor,
+  confirmPromptDraftDiscard,
   patchSettingsDetail,
 } from './world-app-settings';
+import { normalizeScaffoldCats, scaffoldViewHtml, scaffoldHandleNav, type ScaffoldCatDef } from './settings-scaffold';
 import { isWorldbookAvailable, buildInjectFromKeys } from '../../lib/world/worldbook';
 import { wbPickerHtml, bindWbPicker } from '../../lib/world/wb-picker';
 import '../../lib/world/wkb-prompts';   // 注册 wkb.* 提示词
@@ -29,7 +33,7 @@ import {
 } from '../../lib/world/wkb-store';
 
 const RID = 'th-wkb-root';
-const WKB_MODAL_MAXW = 'min(1200px,97vw)';
+const WKB_MODAL_MAXW = 'min(1120px,96vw)';
 function rootEl(): HTMLElement | null { return qs<HTMLElement>('#' + RID); }
 // PLACEHOLDER_WKB_STATE
 // ==================== 视图状态 ====================
@@ -49,7 +53,6 @@ let _deliverPerson: WkbPerson | null = null; // 投递人称临时覆盖（null=
 let _deliverPresent: WkbPresent | null = null;
 let _lastAppended = '';            // 上次投递追加的文本（供撤销）
 let _lockedFields: Set<string> = new Set(); // 锁定字段（重roll保留）
-let _wkbDebounce: ReturnType<typeof setTimeout> | null = null;
 let _busy = false;
 let _promptEditId: string | null = null;
 let _setCat: SetCat = 'gen';
@@ -73,18 +76,38 @@ const FONTS: { id: string; name: string }[] = [
 ];
 const TONES = ['正经', '沙雕', '香艳', '中二', '古风', '温柔', '冷峻', '俏皮'];
 // PLACEHOLDER_WKB_HELPERS
+function effectiveBatchCount(): number {
+  const fromPlan = planCount('wkb', 'batch');
+  const fromSet = getWkbSettings().batchCount;
+  return Math.max(1, Math.min(5, fromPlan || fromSet || 1));
+}
+function syncBatchCount(n: number): void {
+  const clamped = Math.max(1, Math.min(5, Math.floor(Number(n) || 1)));
+  updateWkbSettings({ batchCount: clamped });
+  try { setPlanCount('wkb', 'batch', clamped); } catch { /* ignore */ }
+}
+function syncRefModeFromSettings(): void {
+  const s = getWkbSettings();
+  _refMode = s.readStory ? ((s.worldbookEntryKeys || []).length ? 'full' : 'story') : 'off';
+}
 function curTpl(): WkbTemplate { return getTemplate(_tplId) || listTemplates()[0]; }
 function WKB_BUILTIN_LIST(): WkbTemplate[] { return WKB_BUILTIN_TEMPLATES; }
 
 // ==================== 左栏：模板库 ====================
+let _tplQuery = '';
 function sidebarHtml(): string {
   const tpls = listTemplates();
   const builtins = tpls.filter(t => t.builtin);
   const customs = tpls.filter(t => !t.builtin);
-  const tplBtn = (t: WkbTemplate) => `<button class="thw-wkb-tpl${_tplId === t.id && _view.name === 'forge' ? ' on' : ''}" data-wkb-tpl="${escAttr(t.id)}" type="button" title="${escAttr(t.name)}">
+  const q = _tplQuery.trim().toLowerCase();
+  const tplBtn = (t: WkbTemplate) => {
+    const hide = q && !t.name.toLowerCase().includes(q) && !(t.id || '').toLowerCase().includes(q);
+    return `<button class="thw-wkb-tpl${_tplId === t.id && _view.name === 'forge' ? ' on' : ''}" data-wkb-tpl="${escAttr(t.id)}" data-wkb-tpl-name="${escAttr(t.name.toLowerCase())}" type="button" title="${escAttr(t.name)}"${hide ? ' hidden' : ''}>
     <span class="thw-wkb-tpl-ico">${iconHtml(t.icon)}</span><span class="thw-wkb-tpl-name">${esc(t.name)}</span></button>`;
+  };
   return `<div class="thw-sidebar thw-wkb-side">
     <div class="thw-wkb-brand">${iconHtml('fa-hammer')} 工作台</div>
+    <div class="thw-wkb-tplsearch"><input type="search" class="thw-input thw-wkb-tplsearch-in" data-wkb-tpl-search placeholder="筛模板…" value="${escAttr(_tplQuery)}" aria-label="筛选造物模板"></div>
     <div class="thw-wkb-navsec">造物模板</div>
     <div class="thw-wkb-tpls">${builtins.map(tplBtn).join('')}</div>
     ${customs.length ? `<div class="thw-wkb-navsec">我的模板</div><div class="thw-wkb-tpls">${customs.map(tplBtn).join('')}</div>` : ''}
@@ -118,7 +141,7 @@ function forgeHtml(): string {
       <div class="thw-wkb-toolrow">
         <label class="thw-wkb-tool"><span>语气</span><select class="thw-input thw-wkb-tone" data-wkb-tone>${toneOpts}</select></label>
         <label class="thw-wkb-tool"><span>数量</span><select class="thw-input thw-wkb-count" data-wkb-count>
-          ${[1, 2, 3, 4, 5].map(n => `<option value="${n}"${s.batchCount === n ? ' selected' : ''}>x${n}</option>`).join('')}</select></label>
+          ${[1, 2, 3, 4, 5].map(n => `<option value="${n}"${effectiveBatchCount() === n ? ' selected' : ''}>x${n}</option>`).join('')}</select></label>
         <button class="thw-btn thw-btn-mini" data-wkb-fieldedit type="button">${iconHtml('fa-sliders')} 字段${_fieldEditOpen ? '（收起）' : ''}</button>
         <span class="thw-wkb-tool-grow"></span>
         <button class="thw-btn thw-btn-mini" data-wkb-lucky type="button" title="不填描述，按当下随机蹦一个应景的">${iconHtml('fa-dice')} 手气不错</button>
@@ -197,10 +220,13 @@ function outHtml(): string {
         <div class="thw-wkb-prod-tpl">${iconHtml(curTpl().icon)} ${esc(p.templateName)}</div>
         <div class="thw-wkb-fieldlist">${fieldRows || `<div class="thw-wkb-prod-body">${esc(p.extra || '（散文产物，见下方投递预览）')}</div>`}</div>
         ${p.extra && p.fields.length ? `<div class="thw-wkb-prod-extra">${esc(p.extra)}</div>` : ''}
+        ${(p.tags && p.tags.length) ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${p.tags.map(tg => `<span class="thw-tag">#${esc(tg)}</span>`).join('')}</div>` : ''}
+        ${p.note && p.note.trim() ? `<div class="thw-wkb-prod-note" style="margin-top:8px;padding:6px 10px;border-radius:8px;background:rgba(244,114,182,.08);border:1px dashed rgba(180,66,109,.28);font-size:12px"><b>${iconHtml('fa-note-sticky')} 私记：</b>${esc(p.note).replace(/\n/g, '<br>')}</div>` : ''}
       </div>
       ${deliverHtml(p)}
       <div class="thw-wkb-prod-ops">
         ${inLib ? '' : `<button class="thw-btn thw-btn-mini" data-wkb-save type="button">${iconHtml('fa-box-archive')} 存入产物库</button>`}
+        <button class="thw-btn thw-btn-mini" data-wkb-tags type="button">${iconHtml('fa-tags')} 标签</button>
         <button class="thw-btn thw-btn-mini" data-wkb-note type="button">${iconHtml('fa-pen')} 私记</button>
         <button class="thw-btn thw-btn-mini thw-btn-danger" data-wkb-discard type="button">${iconHtml('fa-trash')} 丢弃</button>
       </div>
@@ -256,16 +282,19 @@ function libHtml(): string {
   if (_libTag) list = list.filter(p => (p.tags || []).includes(_libTag));
   if (_libQuery.trim()) {
     const q = _libQuery.trim().toLowerCase();
-    list = list.filter(p => (p.title + ' ' + p.fields.map(f => f.value).join(' ')).toLowerCase().includes(q));
+    list = list.filter(p => (p.title + ' ' + p.fields.map(f => f.value).join(' ') + ' ' + (p.note || '') + ' ' + (p.tags || []).join(' ')).toLowerCase().includes(q));
   }
   const tags = allProductTags();
   const cards = list.map(p => {
     const sel = _selProd === p.id;
     const prev = p.fields.slice(0, 2).map(f => f.value ? esc(f.value.slice(0, 30)) : '').filter(Boolean).join(' · ');
+    const tagRow = (p.tags && p.tags.length) ? `<span class="thw-wkb-libcard-meta">${p.tags.slice(0, 4).map(tg => `#${esc(tg)}`).join(' ')}</span>` : '';
+    const noteRow = p.note && p.note.trim() ? `<span class="thw-wkb-libcard-meta" style="color:var(--pw-accent-strong,#b4426d)">${iconHtml('fa-note-sticky')} ${esc(p.note.slice(0, 28))}${p.note.length > 28 ? '…' : ''}</span>` : '';
     return `<button class="thw-wkb-libcard${sel ? ' on' : ''}" data-wkb-cand="${escAttr(p.id)}" type="button">
       <span class="thw-wkb-libcard-top"><span class="thw-wkb-libcard-ico">${iconHtml((getTemplate(p.templateId) || { icon: 'fa-cube' }).icon)}</span>
         <span class="thw-wkb-libcard-name">${esc(p.title || p.templateName)}</span>${p.fav ? iconHtml('fa-star') : ''}</span>
       <span class="thw-wkb-libcard-prev">${prev || '（散文）'}</span>
+      ${tagRow}${noteRow}
       <span class="thw-wkb-libcard-meta">${esc(p.templateName)} · ${new Date(p.ts).toLocaleDateString()}</span></button>`;
   }).join('');
   return `<div class="thw-content thw-wkb-lib">
@@ -282,27 +311,30 @@ function libHtml(): string {
 }
 // PLACEHOLDER_WKB_LIB
 // ==================== 设置（master-detail）====================
-const WKB_SET_CATS: { id: SetCat; icon: string; label: string }[] = [
+const WKB_SET_CATS = normalizeScaffoldCats([
+  { id: 'ref', canon: 'read', label: '参考上下文' },
   { id: 'gen', icon: 'fa-wand-magic-sparkles', label: '生成风格' },
   { id: 'deliver', icon: 'fa-paper-plane', label: '投递口吻' },
   { id: 'pkg', icon: 'fa-box-open', label: '投递封装' },
-  { id: 'ref', icon: 'fa-book-open', label: '参考上下文' },
   { id: 'tpl', icon: 'fa-shapes', label: '模板管理' },
-  { id: 'api', icon: 'fa-plug', label: 'API 利用' },
-  { id: 'prompt', icon: 'fa-scroll', label: '功能提示词' },
-  { id: 'theme', icon: 'fa-palette', label: '外观' },
-  { id: 'data', icon: 'fa-database', label: '数据' },
-];
+  { id: 'prompt', canon: 'prompts' },
+  { id: 'api', canon: 'api', label: 'API 利用' },
+  { id: 'theme', canon: 'appearance' },
+  { id: 'data', canon: 'data', label: '数据' },
+] as ScaffoldCatDef[]);
 function swRow(label: string, hint: string, cls: string, on: boolean): string {
   return `<label class="thw-switchrow"><span class="thw-switchrow-main"><b>${label}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</span>
     <span class="thw-switch"><input type="checkbox" class="${cls}" ${on ? 'checked' : ''}><span class="thw-switch-track"></span></span></label>`;
 }
 function settingsHtml(): string {
-  const navs = WKB_SET_CATS.map(c => `<button class="thw-nav${_setCat === c.id ? ' thw-nav-on' : ''}" data-wkb-setcat="${c.id}" type="button"><span class="thw-nav-ico">${iconHtml(c.icon)}</span><span class="thw-nav-lbl">${c.label}</span></button>`).join('');
-  return `<div class="thw-content thw-wkb-forge thw-wkb-settings">
-    <div class="thw-topbar"><span class="thw-topbar-title">${iconHtml('fa-gear')} 工作台设置</span></div>
-    <div class="thw-wkb-set-body"><nav class="thw-wkb-set-nav">${navs}</nav><div class="thw-wkb-set-detail thw-content-pad thw-view-in">${settingsDetailHtml()}</div></div>
-  </div>`;
+  return scaffoldViewHtml({
+    attrPrefix: 'wkb',
+    title: '工作台设置',
+    cats: WKB_SET_CATS,
+    active: _setCat,
+    detailHtml: settingsDetailHtml(),
+    rootClass: 'thw-wkb-forge thw-wkb-settings',
+  });
 }
 // PLACEHOLDER_WKB_SETTINGS
 function settingsDetailHtml(): string {
@@ -311,6 +343,7 @@ function settingsDetailHtml(): string {
     const detailOpts = [['brief', '一句话'], ['card', '精简卡'], ['rich', '详尽卡']].map(([v, l]) => `<option value="${v}"${s.detail === v ? ' selected' : ''}>${l}</option>`).join('');
     return `<div class="thw-sec"><div class="thw-sec-head"><span class="thw-sec-title">生成风格</span></div>
       <div class="thw-set-hint">造物的默认腔调与详略。生成台顶部也能临时改语气/数量。</div>
+      ${renderEcoScopeNotice('工作台', '造物输出严格按模板表单、语气与人称呈现体生成')}
       <div class="thw-field"><div class="thw-flabel">默认语气</div><select class="thw-input thw-wkb-s-tone">${TONES.map(x => `<option value="${escAttr(x)}"${s.tone === x ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
       <div class="thw-field"><div class="thw-flabel">产物详略</div><select class="thw-input thw-wkb-s-detail">${detailOpts}</select></div>
       ${swRow('附一句点评/吐槽', '产物末尾带一句打破第四面墙的俏皮吐槽', 'thw-wkb-s-quip', s.withQuip)}
@@ -318,7 +351,7 @@ function settingsDetailHtml(): string {
         <option value="replace"${s.genMode === 'replace' ? ' selected' : ''}>覆盖——用新结果替换本次候选</option>
         <option value="append"${s.genMode === 'append' ? ' selected' : ''}>增量——新结果追加到候选区，旧的保留</option>
       </select></div>
-      <div class="thw-field"><div class="thw-flabel">默认候选数量</div><input type="number" min="1" max="5" class="thw-input thw-wkb-s-batch" value="${s.batchCount}"></div>
+      <div class="thw-field"><div class="thw-flabel">默认候选数量</div><input type="number" min="1" max="5" class="thw-input thw-wkb-s-batch" value="${effectiveBatchCount()}"></div>
       <button class="thw-btn-primary thw-btn-mini" data-wkb-s-save type="button">${iconHtml('fa-check')} 保存</button>
     </div>`;
   }
@@ -326,13 +359,12 @@ function settingsDetailHtml(): string {
     const personOpts = PERSONS.map(x => `<option value="${x.id}"${s.person === x.id ? ' selected' : ''}>${esc(x.label)}（${x.id === 'first' ? '第一人称' : x.id === 'second' ? '第二人称' : '第三人称'}）</option>`).join('');
     const presentOpts = PRESENTS.map(x => `<option value="${x.id}"${s.present === x.id ? ' selected' : ''}>${esc(x.label)}</option>`).join('');
     return `<div class="thw-sec"><div class="thw-sec-head"><span class="thw-sec-title">投递默认口吻</span></div>
-      <div class="thw-set-hint">产物拼进输入框时用的默认人称与呈现体。投递时右栏还能临时切换、所见即所得。</div>
+      <div class="thw-set-hint">工作台始终保持纯粹定位：唯一出口是拼进玩家聊天输入框，绝不越界写存档或变量。投递时右栏可临时切换口吻、所见即所得。</div>
       <div class="thw-field"><div class="thw-flabel">默认人称</div><select class="thw-input thw-wkb-s-person">${personOpts}</select></div>
       <div class="thw-field"><div class="thw-flabel">默认呈现体</div><select class="thw-input thw-wkb-s-present">${presentOpts}</select></div>
       <div class="thw-field"><div class="thw-flabel">自称（我/吾/本座…）</div><input type="text" class="thw-input thw-wkb-s-self" value="${escAttr(s.selfName)}" placeholder="留空＝「我」"></div>
       <div class="thw-field"><div class="thw-flabel">对方称谓（你/她/昵称）</div><input type="text" class="thw-input thw-wkb-s-other" value="${escAttr(s.otherName)}" placeholder="留空＝「你」"></div>
       ${swRow('投递前总弹预览', '关＝直接塞进输入框；开＝先看最终文本再确认', 'thw-wkb-s-preview', s.alwaysPreview)}
-      ${swRow('允许投递到输入框以外', '默认关——保持「和玩家的话一起发」的纯粹形态', 'thw-wkb-s-beyond', s.allowBeyondInput)}
       <button class="thw-btn-primary thw-btn-mini" data-wkb-s-save type="button">${iconHtml('fa-check')} 保存</button>
     </div>`;
   }
@@ -373,7 +405,8 @@ function settingsDetailHtml2(): string {
     const rows = WKB_BUILTIN_LIST().map(t => `<label class="thw-switchrow"><span class="thw-switchrow-main"><b>${iconHtml(t.icon)} ${esc(t.name)}</b></span>
       <span class="thw-switch"><input type="checkbox" class="thw-wkb-s-builtin" data-wkb-builtin="${escAttr(t.id)}" ${isBuiltinDisabled(t.id) ? '' : 'checked'}><span class="thw-switch-track"></span></span></label>`).join('');
     const customs = listTemplates().filter(t => !t.builtin);
-    const cusRows = customs.map(t => `<div class="thw-wkb-cusrow"><span>${iconHtml(t.icon)} ${esc(t.name)}</span>
+    const cusRows = customs.map(t => `<div class="thw-wkb-cusrow"><span>${iconHtml(t.icon)} ${esc(t.name)}${t.guidePrompt ? ' <small style="opacity:.65">· 已设专属引导</small>' : ''}</span>
+      <button class="thw-iconbtn" data-wkb-cus-guide="${escAttr(t.id)}" type="button" title="编辑专属引导词">${iconHtml('fa-scroll')}</button>
       <button class="thw-iconbtn" data-wkb-cus-ren="${escAttr(t.id)}" type="button" title="改名">${iconHtml('fa-pen')}</button>
       <button class="thw-iconbtn thw-btn-danger" data-wkb-cus-del="${escAttr(t.id)}" type="button" title="删除">${iconHtml('fa-trash')}</button></div>`).join('');
     return `<div class="thw-sec"><div class="thw-sec-head"><span class="thw-sec-title">内置模板开关</span></div>
@@ -432,8 +465,9 @@ function promptEditViewHtml(id: string): string {
 // ==================== 渲染 ====================
 function render(): void {
   const root = rootEl(); if (!root) return;
+  syncWorldAppView('wkb', { view: _view, product: _selProd, prompt: _promptEditId });
   const s = getWkbSettings();
-  let content = '';
+  let content: string;
   if (_promptEditId) content = promptEditViewHtml(_promptEditId);
   else if (_view.name === 'settings') content = settingsHtml();
   else if (_view.name === 'lib') content = libHtml();
@@ -499,15 +533,24 @@ async function buildRefBlock(): Promise<string> {
 }
 async function doGenerate(opts: { count?: number; lucky?: boolean; reroll?: boolean } = {}): Promise<void> {
   if (_busy) return;
+  if (!isFeatureOn('wkb', 'craft')) {
+    thToast('「造物生成」已在设置·API利用里关闭', 'warn');
+    return;
+  }
   const t = curTpl();
   const s = getWkbSettings();
   const desc = opts.lucky ? '（不限定，按当下情境或凭空蹦一个应景、有意思的即可）' : _desc.trim();
   if (!desc && !opts.lucky) { thToast('先写一句「要造什么」', 'warn'); return; }
-  const count = Math.max(1, Math.min(5, opts.count ?? s.batchCount));
+  const count = Math.max(1, Math.min(5, opts.count ?? effectiveBatchCount()));
   _busy = true; render();
   try {
-    const tpl = getTemplate(_tplId) || t;
-    const outline = tpl.fields.length ? tpl.fields.map(f => `· ${f.label}${f.desc ? `（${f.desc}）` : ''}`).join('\n') : '（无字段，自由写一段凝练散文）';
+    const rerollCur = opts.reroll ? curProduct() : null;
+    const tpl = (rerollCur && getTemplate(rerollCur.templateId)) || getTemplate(_tplId) || t;
+    // 「附一句点评/吐槽」关闭时，不把模板里的点评字段再次作为必填提纲发送；
+    // 否则 UI 开关与实际结果冲突，模型仍会稳定生成点评。解析层仍保留该字段，
+    // 以兼容已有模板和用户手动字段编辑。
+    const outlineFields = s.withQuip ? tpl.fields : tpl.fields.filter(f => f.key !== 'quip' && f.label !== '一句点评');
+    const outline = outlineFields.length ? outlineFields.map(f => `· ${f.label}${f.desc ? `（${f.desc}）` : ''}`).join('\n') : '（无字段，自由写一段凝练散文）';
     const detailLabel = s.detail === 'brief' ? '一句话带过' : s.detail === 'rich' ? '详尽丰满' : '精简成卡';
     const refBlock = await buildRefBlock();
     // reroll：锁定字段的值作为「保留」提示
@@ -518,7 +561,7 @@ async function doGenerate(opts: { count?: number; lucky?: boolean; reroll?: bool
     }
     const user = renderPrompt('wkb.craft', {
       tplName: tpl.name, fieldOutline: outline,
-      tplGuide: tpl.guideId ? getPromptText(tpl.guideId) : '',
+      tplGuide: tpl.guideId ? getPromptText(tpl.guideId) : (tpl.guidePrompt || ''),
       desc, tone: s.tone, detail: detailLabel,
       withQuip: s.withQuip ? '产物末尾额外附一句打破第四面墙的俏皮吐槽点评。' : '不用额外加吐槽点评。',
       count: String(count), refBlock,
@@ -528,15 +571,19 @@ async function doGenerate(opts: { count?: number; lucky?: boolean; reroll?: bool
       system: user, user: desc || '（随机造一个）',
       jailbreak: getPromptText('wkb.jailbreak'),
       aiPresetName: s.aiPresetName || undefined,
+      promptId: 'wkb.craft', actionId: 'wkb.craft',
+      qualityBlocks: QUALITY_PROSE,
     });
     const cands = splitCandidates(out).slice(0, count).map(c => parseProduct(c, tpl));
     if (opts.reroll) {
-      // 重roll：替换当前候选（保留锁定字段值）
-      const cur = curProduct();
+      // 重roll：替换当前候选（保留锁定字段值）；若来自已存产物库，则作为新候选置顶选中，避免丢失结果
+      const cur = rerollCur || curProduct();
       if (cur && cands[0]) {
         cands[0].fields.forEach(f => { if (_lockedFields.has(f.label)) { const old = cur.fields.find(x => x.label === f.label); if (old) f.value = old.value; } });
-        // 用重roll结果替换列表中的那一项，保留其余候选
-        _candidates = _candidates.map(x => x.id === cur.id ? cands[0] : x);
+        const inCands = _candidates.some(x => x.id === cur.id);
+        _candidates = inCands
+          ? _candidates.map(x => x.id === cur.id ? cands[0] : x)
+          : [cands[0], ..._candidates];
         _selProd = cands[0].id;
       }
     } else if (s.genMode === 'append') {
@@ -556,14 +603,35 @@ async function doGenerate(opts: { count?: number; lucky?: boolean; reroll?: bool
 }
 // PLACEHOLDER_WKB_GEN2
 // ==================== 导航 helper ====================
-function goForge(): void { _view = { name: 'forge' }; _promptEditId = null; render(); }
+function goForge(): void {
+  if (_promptEditId && !confirmPromptDraftDiscard(rootEl(), _promptEditId, '.thw-wkb-pe-text')) return;
+  _view = { name: 'forge' }; _promptEditId = null; render();
+}
 function patchSetCat(cat: SetCat): void {
   _setCat = cat;
   patchSettingsDetail({
-    root: rootEl(), detailSel: '.thw-wkb-set-detail', navSel: '.thw-wkb-set-nav .thw-nav',
+    root: rootEl(), detailSel: '.thw-set2-detail[data-set2-detail="wkb"]', navSel: '[data-wkb-setcat]',
     navAttr: 'data-wkb-setcat', navOnClass: 'thw-nav-on', cat, html: settingsDetailHtml(),
     rebind: (detail) => {
-      if (cat === 'ref' && isWorldbookAvailable()) { const h = detail.querySelector('[data-wkb-wbpick-host]') as HTMLElement | null; if (h) bindWbPicker(h, () => getWkbSettings().worldbookEntryKeys || [], (keys) => updateWkbSettings({ worldbookEntryKeys: keys })); }
+      if (cat === 'ref' && isWorldbookAvailable()) {
+        const h = detail.querySelector('[data-wkb-wbpick-host]') as HTMLElement | null;
+        if (h) bindWbPicker(h, () => getWkbSettings().worldbookEntryKeys || [], (keys) => updateWkbSettings({ worldbookEntryKeys: keys }));
+      }
+    },
+  });
+}
+function handleWkbSetNav(t: HTMLElement): boolean {
+  return scaffoldHandleNav(t, {
+    attrPrefix: 'wkb',
+    root: rootEl(),
+    getActive: () => _setCat,
+    setActive: (id) => { _setCat = id as SetCat; },
+    renderDetail: () => settingsDetailHtml(),
+    rebind: (detail) => {
+      if (_setCat === 'ref' && isWorldbookAvailable()) {
+        const h = detail.querySelector('[data-wkb-wbpick-host]') as HTMLElement | null;
+        if (h) bindWbPicker(h, () => getWkbSettings().worldbookEntryKeys || [], (keys) => updateWkbSettings({ worldbookEntryKeys: keys }));
+      }
     },
   });
 }
@@ -581,13 +649,12 @@ async function onClick(e: Event): Promise<void> {
   const t = e.target as HTMLElement; if (!t) return;
   // —— 左栏导航 ——
   const tplBtn = t.closest('[data-wkb-tpl]') as HTMLElement | null;
-  if (tplBtn) { _tplId = tplBtn.getAttribute('data-wkb-tpl') || _tplId; _view = { name: 'forge' }; _promptEditId = null; render(); return; }
+  if (tplBtn) { if (_promptEditId && !confirmPromptDraftDiscard(rootEl(), _promptEditId, '.thw-wkb-pe-text')) return; _tplId = tplBtn.getAttribute('data-wkb-tpl') || _tplId; _view = { name: 'forge' }; _promptEditId = null; render(); return; }
   if (t.closest('[data-wkb-tpl-new]')) { await newTemplate(); return; }
-  if (t.closest('[data-wkb-lib]')) { _view = { name: 'lib' }; _promptEditId = null; render(); return; }
-  if (t.closest('[data-wkb-settings]')) { _view = { name: 'settings' }; _setCat = 'gen'; _promptEditId = null; render(); return; }
-  // —— 设置分类切换（局部刷新）——
-  const setcat = t.closest('[data-wkb-setcat]') as HTMLElement | null;
-  if (setcat) { patchSetCat(setcat.getAttribute('data-wkb-setcat') as SetCat); return; }
+  if (t.closest('[data-wkb-lib]')) { if (_promptEditId && !confirmPromptDraftDiscard(rootEl(), _promptEditId, '.thw-wkb-pe-text')) return; _view = { name: 'lib' }; _promptEditId = null; render(); return; }
+  if (t.closest('[data-wkb-settings]')) { if (_promptEditId && !confirmPromptDraftDiscard(rootEl(), _promptEditId, '.thw-wkb-pe-text')) return; _view = { name: 'settings' }; _setCat = 'gen'; _promptEditId = null; render(); return; }
+  // —— 设置分类切换（统一 settings-scaffold 局部刷新）——
+  if (handleWkbSetNav(t)) return;
   // —— 生成台 ——
   if (t.closest('[data-wkb-fieldedit]')) { _fieldEditOpen = !_fieldEditOpen; render(); return; }
   if (t.closest('[data-wkb-gen]')) { void doGenerate(); return; }
@@ -610,7 +677,8 @@ async function onClick(e: Event): Promise<void> {
 async function newTemplate(): Promise<void> {
   const name = await thPrompt({ title: '新建模板', message: '模板名称：', value: '' });
   if (name == null || !String(name).trim()) return;
-  const t = addCustomTemplate(String(name).trim());
+  const guide = await thPrompt({ title: '专属引导词（可选）', message: `为「${String(name).trim()}」写一句给 AI 的造物引导（可留空）：`, value: '', multiline: true });
+  const t = addCustomTemplate(String(name).trim(), 'fa-cube', [], guide == null ? '' : String(guide));
   _tplId = t.id; _view = { name: 'forge' }; _fieldEditOpen = true; render();
   thToast('已创建，去下方字段编辑器加字段', 'success');
 }
@@ -631,6 +699,11 @@ async function onFieldEditClick(t: HTMLElement): Promise<boolean> {
 async function onOutClick(t: HTMLElement): Promise<boolean> {
   // 返回：取消选中 → 回到三栏列表视图（在取 curProduct 之前处理）
   if (t.closest('[data-wkb-detback]')) { _selProd = null; persistCands(); render(); return true; }
+  // 暂存篮也显示在未选中产物的列表页，不能受 curProduct 的详情守卫限制。
+  if (t.closest('[data-wkb-stash-deliver]')) { const items = getStash('wkb'); if (items.length) { doDeliver(items.map(i => i.body).join('\n\n')); } return true; }
+  if (t.closest('[data-wkb-stash-clear]')) { clearStash('wkb'); render(); return true; }
+  const sd = t.closest('[data-wkb-stash-del]') as HTMLElement | null;
+  if (sd) { removeStashItem('wkb', sd.getAttribute('data-wkb-stash-del') || ''); render(); return true; }
   const p = curProduct(); if (!p) return false;
   // 人称 / 呈现体切换
   const pb = t.closest('[data-wkb-person]') as HTMLElement | null;
@@ -645,20 +718,55 @@ async function onOutClick(t: HTMLElement): Promise<boolean> {
   if (fav) { const id = fav.getAttribute('data-wkb-fav') || ''; if (getProduct(id)) toggleProductFav(id); else { doSave(p); toggleProductFav(_selProd || ''); } render(); return true; }
   // reroll
   if (t.closest('[data-wkb-reroll]')) { void doGenerate({ reroll: true, count: 1 }); return true; }
-  // 投递
-  if (t.closest('[data-wkb-deliver]')) { doDeliver(deliverText(p)); return true; }
-  if (t.closest('[data-wkb-copy]')) { try { await navigator.clipboard.writeText(deliverText(p)); thToast('已复制', 'success'); } catch (e) { void e; thToast('复制失败', 'error'); } return true; }
+  // 投递（若开启「投递前总弹预览」，先弹窗确认再塞进聊天输入框）
+  if (t.closest('[data-wkb-deliver]')) {
+    const text = deliverText(p);
+    if (getWkbSettings().alwaysPreview) {
+      const ok = await thConfirm({ title: '投递预览（将塞进聊天输入框）', message: text, confirmText: '确认塞进输入框' });
+      if (!ok) return true;
+    }
+    doDeliver(text);
+    return true;
+  }
+  if (t.closest('[data-wkb-copy]')) {
+    const text = deliverText(p);
+    const doc = rootEl()?.ownerDocument || __doc;
+    const win = doc.defaultView || window;
+    try {
+      if (win.navigator?.clipboard?.writeText) await win.navigator.clipboard.writeText(text);
+      else throw new Error('clipboard unavailable');
+      thToast('已复制', 'success');
+    } catch {
+      try {
+        const ta = doc.createElement('textarea');
+        ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        doc.body.appendChild(ta); ta.select();
+        const ok = doc.execCommand('copy');
+        ta.remove();
+        thToast(ok ? '已复制' : '复制失败', ok ? 'success' : 'error');
+      } catch { thToast('复制失败', 'error'); }
+    }
+    return true;
+  }
   if (t.closest('[data-wkb-stash]')) { addToStash('wkb', p.title || p.templateName, deliverText(p)); thToast('已加入暂存篮', 'success'); render(); return true; }
   if (t.closest('[data-wkb-undo]')) { if (undoDelivery(_lastAppended)) { _lastAppended = ''; thToast('已撤销上次追加', 'info'); } else thToast('输入框已改动，无法撤销', 'warn'); render(); return true; }
-  // 存库 / 私记 / 丢弃
+  // 存库 / 标签 / 私记 / 丢弃
   if (t.closest('[data-wkb-save]')) { doSave(p); thToast('已存入产物库', 'success'); render(); return true; }
-  if (t.closest('[data-wkb-note]')) { const note = await thPrompt({ title: '私记', message: '只自己看的备注（不进投递）：', value: p.note || '', multiline: true }); if (note != null) { const id = getProduct(p.id) ? p.id : doSave(p); updateProduct(id, { note: String(note) }); render(); } return true; }
+  if (t.closest('[data-wkb-tags]')) {
+    const cur = (p.tags || []).join('、');
+    const raw = await thPrompt({ title: '编辑产物标签', message: '用「、」或逗号分隔标签（用于产物库快速筛选）：', value: cur });
+    if (raw != null) {
+      const nextTags = String(raw).split(/[、,，\s]+/).map(x => x.trim()).filter(Boolean).slice(0, 10);
+      const id = getProduct(p.id) ? p.id : doSave(p);
+      updateProduct(id, { tags: nextTags });
+      _candidates = _candidates.map(x => x.id === id ? { ...x, tags: nextTags } : x);
+      persistCands();
+      render();
+    }
+    return true;
+  }
+  if (t.closest('[data-wkb-note]')) { const note = await thPrompt({ title: '私记', message: '只自己看的备注（不进投递）：', value: p.note || '', multiline: true }); if (note != null) { const id = getProduct(p.id) ? p.id : doSave(p); updateProduct(id, { note: String(note) }); _candidates = _candidates.map(x => x.id === id ? { ...x, note: String(note) } : x); persistCands(); render(); } return true; }
   if (t.closest('[data-wkb-discard]')) { _candidates = _candidates.filter(x => x.id !== p.id); if (getProduct(p.id)) deleteProduct(p.id); _selProd = null; persistCands(); render(); return true; }
-  // 暂存篮
-  if (t.closest('[data-wkb-stash-deliver]')) { const items = getStash('wkb'); if (items.length) { doDeliver(items.map(i => i.body).join('\n\n')); } return true; }
-  if (t.closest('[data-wkb-stash-clear]')) { clearStash('wkb'); render(); return true; }
-  const sd = t.closest('[data-wkb-stash-del]') as HTMLElement | null;
-  if (sd) { removeStashItem('wkb', sd.getAttribute('data-wkb-stash-del') || ''); render(); return true; }
   return false;
 }
 // 存库：把临时候选写入产物库，返回正式 id 并更新选中
@@ -672,7 +780,11 @@ function doSave(p: WkbProduct): string {
 }
 function doDeliver(text: string): void {
   const r = deliverToInputBox(text, getWkbSettings().pkgSep);
-  if (r.ok) { _lastAppended = r.appended; thToast(`已塞进输入框（${r.chars} 字）`, 'success'); render(); }
+  if (r.ok) {
+    if (r.appended) _lastAppended = r.appended;
+    thToast(r.appended ? `已塞进输入框（${r.chars} 字）` : '内容已在输入框中，未重复追加', 'success');
+    render();
+  }
   else thToast('未找到输入框，已尝试复制', 'warn');
 }
 // PLACEHOLDER_WKB_OUT_CLICK
@@ -690,21 +802,29 @@ async function onSettingsClick(t: HTMLElement): Promise<boolean> {
   // 提示词编辑
   const pe = t.closest('[data-wkb-pe]') as HTMLElement | null;
   if (pe) { _promptEditId = pe.getAttribute('data-wkb-pe'); render(); return true; }
-  if (t.closest('[data-wkb-pe-close]')) { _promptEditId = null; _view = { name: 'settings' }; _setCat = 'prompt'; render(); return true; }
+  if (t.closest('[data-wkb-pe-close]')) { if (!confirmPromptDraftDiscard(rootEl(), _promptEditId || '', '.thw-wkb-pe-text')) return true; _promptEditId = null; _view = { name: 'settings' }; _setCat = 'prompt'; render(); return true; }
   if (t.closest('[data-wkb-pe-save]')) {
     const root = rootEl(); const ta = root?.querySelector('.thw-wkb-pe-text') as HTMLTextAreaElement | null;
-    if (_promptEditId && ta) { setPromptOverride(_promptEditId, ta.value); thToast('已保存', 'success'); }
+    if (_promptEditId && ta) { if (!ta.value.trim()) { thToast('提示词不能为空；需要默认内容时请点恢复默认', 'warn'); return true; } setPromptOverride(_promptEditId, ta.value); thToast('已保存', 'success'); }
     return true;
   }
   if (t.closest('[data-wkb-pe-reset]')) {
-    if (_promptEditId) { resetPrompt(_promptEditId); render(); thToast('已恢复默认', 'info'); }
+    if (_promptEditId) { if (!confirmPromptDraftDiscard(rootEl(), _promptEditId, '.thw-wkb-pe-text')) return true; resetPrompt(_promptEditId); render(); thToast('已恢复默认', 'info'); }
     return true;
   }
   // 主题 / 字体
   const th = t.closest('[data-wkb-theme]') as HTMLElement | null;
   if (th) { updateWkbSettings({ theme: th.getAttribute('data-wkb-theme') || 'pink' }); render(); return true; }
   // 内置模板开关走 onChange，click 里不再处理（同一 root 上两个处理器会写两遍 localStorage）
-  // 自定义模板改名/删
+  // 自定义模板改名/专属引导/删
+  const cguide = t.closest('[data-wkb-cus-guide]') as HTMLElement | null;
+  if (cguide) {
+    const id = cguide.getAttribute('data-wkb-cus-guide') || '';
+    const cur = getTemplate(id);
+    const guide = await thPrompt({ title: `专属引导 · ${cur?.name || '模板'}`, message: '给 AI 的补充造物要求（留空则仅按字段提纲发挥）：', value: cur?.guidePrompt || '', multiline: true });
+    if (guide != null) { updateCustomTemplate(id, { guidePrompt: String(guide).trim() || undefined }); patchSetCat('tpl'); thToast('已更新专属引导', 'success'); }
+    return true;
+  }
   const ren = t.closest('[data-wkb-cus-ren]') as HTMLElement | null;
   if (ren) { const id = ren.getAttribute('data-wkb-cus-ren') || ''; const cur = getTemplate(id); const name = await thPrompt({ title: '模板改名', message: '新名称：', value: cur?.name || '' }); if (name != null && String(name).trim()) { updateCustomTemplate(id, { name: String(name).trim() }); patchSetCat('tpl'); } return true; }
   const cdel = t.closest('[data-wkb-cus-del]') as HTMLElement | null;
@@ -729,13 +849,12 @@ function saveGenDeliverSettings(): void {
   const detail = val('.thw-wkb-s-detail'); if (detail != null) patch.detail = detail as WkbSettings['detail'];
   const quip = chk('.thw-wkb-s-quip'); if (quip != null) patch.withQuip = quip;
   const genmode = val('.thw-wkb-s-genmode'); if (genmode != null) patch.genMode = genmode as WkbSettings['genMode'];
-  const batch = val('.thw-wkb-s-batch'); if (batch != null) { const n = Number(batch); if (Number.isFinite(n)) patch.batchCount = Math.min(5, Math.max(1, Math.floor(n))); }
+  const batch = val('.thw-wkb-s-batch'); if (batch != null) { const n = Number(batch); if (Number.isFinite(n)) { const clamped = Math.min(5, Math.max(1, Math.floor(n))); patch.batchCount = clamped; try { setPlanCount('wkb', 'batch', clamped); } catch { /* ignore */ } } }
   const person = val('.thw-wkb-s-person'); if (person != null) patch.person = person as WkbPerson;
   const present = val('.thw-wkb-s-present'); if (present != null) patch.present = present as WkbPresent;
   const self = val('.thw-wkb-s-self'); if (self != null) patch.selfName = self.trim();
   const other = val('.thw-wkb-s-other'); if (other != null) patch.otherName = other.trim();
   const prev = chk('.thw-wkb-s-preview'); if (prev != null) patch.alwaysPreview = prev;
-  const beyond = chk('.thw-wkb-s-beyond'); if (beyond != null) patch.allowBeyondInput = beyond;
   const pkgLabel = val('.thw-wkb-s-pkglabel'); if (pkgLabel != null) patch.pkgLabel = pkgLabel;
   const pkgPrefix = val('.thw-wkb-s-pkgprefix'); if (pkgPrefix != null) patch.pkgPrefix = pkgPrefix;
   const pkgSuffix = val('.thw-wkb-s-pkgsuffix'); if (pkgSuffix != null) patch.pkgSuffix = pkgSuffix;
@@ -744,16 +863,36 @@ function saveGenDeliverSettings(): void {
 }
 function exportLib(): void {
   try {
+    const doc = rootEl()?.ownerDocument || __doc;
     const blob = new Blob([JSON.stringify(listProducts(), null, 2)], { type: 'application/json;charset=utf-8' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(blob);
+    const a = doc.createElement('a'); a.href = url;
     a.download = `工作台产物库_${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(a.href);
+    doc.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 30000);
     thToast('已导出产物库', 'success');
   } catch (e) { void e; thToast('导出失败', 'error'); }
+}
+// 按 key 隔离防抖，避免快速切字段/搜索互相 clearTimeout 丢失待写数据
+const _wkbTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function wkbDebounce(key: string, fn: () => void, ms = 220): void {
+  const prev = _wkbTimers.get(key);
+  if (prev) clearTimeout(prev);
+  _wkbTimers.set(key, setTimeout(() => { _wkbTimers.delete(key); fn(); }, ms));
 }
 // PLACEHOLDER_WKB_SAVE
 function onInput(e: Event): void {
   const t = e.target as HTMLElement; if (!t) return;
+  if (t.matches('[data-wkb-tpl-search]')) {
+    _tplQuery = (t as HTMLInputElement).value;
+    const q = _tplQuery.trim().toLowerCase();
+    rootEl()?.querySelectorAll<HTMLElement>('[data-wkb-tpl]').forEach(btn => {
+      const nm = btn.getAttribute('data-wkb-tpl-name') || '';
+      const id = (btn.getAttribute('data-wkb-tpl') || '').toLowerCase();
+      btn.hidden = !!q && !nm.includes(q) && !id.includes(q);
+    });
+    return;
+  }
   // 生成台草稿（不 render，避免失焦）
   if (t.classList.contains('thw-wkb-desc')) { _desc = (t as HTMLTextAreaElement).value; return; }
   if (t.classList.contains('thw-wkb-scene')) { _sceneNote = (t as HTMLInputElement).value; return; }
@@ -763,8 +902,7 @@ function onInput(e: Event): void {
     const i = Number(fv.getAttribute('data-wkb-fval')); const p = curProduct();
     if (p && p.fields[i]) {
       p.fields[i].value = fv.value;
-      if (_wkbDebounce) clearTimeout(_wkbDebounce);
-      _wkbDebounce = setTimeout(() => {
+      wkbDebounce(`prod:${p.id}`, () => {
         if (getProduct(p.id)) updateProduct(p.id, { fields: p.fields });
         else persistCands();
       }, 220);
@@ -778,18 +916,38 @@ function onInput(e: Event): void {
   const feLabel = t.closest('[data-wkb-fe-label]') as HTMLInputElement | null;
   const feDesc = t.closest('[data-wkb-fe-desc]') as HTMLInputElement | null;
   if (feLabel || feDesc) {
-    const tpl = curTpl(); const fs = tpl.fields.slice();
-    if (feLabel) { const i = Number(feLabel.getAttribute('data-wkb-fe-label')); if (fs[i]) fs[i] = { ...fs[i], label: feLabel.value }; }
-    if (feDesc) { const i = Number(feDesc.getAttribute('data-wkb-fe-desc')); if (fs[i]) fs[i] = { ...fs[i], desc: feDesc.value }; }
-    if (_wkbDebounce) clearTimeout(_wkbDebounce);
-    _wkbDebounce = setTimeout(() => setTemplateFields(tpl.id, fs), 220);
+    const tpl = curTpl();
+    const fieldIdx = Number((feLabel || feDesc)!.getAttribute(feLabel ? 'data-wkb-fe-label' : 'data-wkb-fe-desc'));
+    const prop = feLabel ? 'label' : 'desc';
+    const nextVal = (feLabel || feDesc)!.value;
+    wkbDebounce(`tpl:${tpl.id}:${fieldIdx}:${prop}`, () => {
+      const latest = getTemplate(tpl.id) || curTpl();
+      const fs = latest.fields.slice();
+      if (fs[fieldIdx]) {
+        fs[fieldIdx] = { ...fs[fieldIdx], [prop]: nextVal };
+        setTemplateFields(tpl.id, fs);
+      }
+    }, 220);
     return;
   }
-  // 产物库搜索
+  // 产物库搜索（保留焦点与光标，防止打字失焦）
   if (t.classList.contains('thw-wkb-lib-search')) {
-    _libQuery = (t as HTMLInputElement).value;
-    if (_wkbDebounce) clearTimeout(_wkbDebounce);
-    _wkbDebounce = setTimeout(() => { const grid = rootEl()?.querySelector('.thw-wkb-libgrid'); if (grid) render(); }, 220);
+    const inp = t as HTMLInputElement;
+    _libQuery = inp.value;
+    const selStart = inp.selectionStart;
+    const selEnd = inp.selectionEnd;
+    wkbDebounce('lib-search', () => {
+      const grid = rootEl()?.querySelector('.thw-wkb-libgrid');
+      if (!grid) return;
+      render();
+      const nextInp = rootEl()?.querySelector('.thw-wkb-lib-search') as HTMLInputElement | null;
+      if (nextInp) {
+        nextInp.focus();
+        if (selStart != null && selEnd != null) {
+          try { nextInp.setSelectionRange(selStart, selEnd); } catch { /* ignore */ }
+        }
+      }
+    }, 220);
     return;
   }
 }
@@ -797,10 +955,21 @@ function onChange(e: Event): void {
   const t = e.target as HTMLElement; if (!t) return;
   if (t.getAttribute('data-wkb-ref') != null) { _refMode = (t as HTMLSelectElement).value as typeof _refMode; return; }
   if (t.classList.contains('thw-wkb-tone')) { updateWkbSettings({ tone: (t as HTMLSelectElement).value }); return; }
-  if (t.classList.contains('thw-wkb-count')) { updateWkbSettings({ batchCount: Number((t as HTMLSelectElement).value) || 1 }); return; }
+  if (t.classList.contains('thw-wkb-count')) { syncBatchCount(Number((t as HTMLSelectElement).value) || 1); return; }
   if (t.classList.contains('thw-wkb-s-font')) { updateWkbSettings({ font: (t as HTMLSelectElement).value }); render(); return; }
+  if (t.classList.contains('thw-wkb-s-readstory')) { updateWkbSettings({ readStory: (t as HTMLInputElement).checked }); syncRefModeFromSettings(); return; }
+  if (t.classList.contains('thw-wkb-s-floors')) {
+    const raw = (t as HTMLInputElement).value.trim();
+    const n = raw === '' ? 6 : Number(raw);
+    updateWkbSettings({ storyFloors: Number.isFinite(n) ? Math.max(0, Math.min(30, Math.floor(n))) : 6 });
+    return;
+  }
   if (t.classList.contains('thw-wkb-s-builtin')) { const id = t.getAttribute('data-wkb-builtin') || ''; setBuiltinEnabled(id, (t as HTMLInputElement).checked); return; }
-  if (_view.name === 'settings' && _setCat === 'api') { bindApiPlanPanelChange(e); return; }
+  if (_view.name === 'settings' && _setCat === 'api') {
+    bindApiPlanPanelChange(e);
+    updateWkbSettings({ batchCount: planCount('wkb', 'batch') });
+    return;
+  }
 }
 // PLACEHOLDER_WKB_INPUT
 // ==================== API 利用登记 ====================
@@ -817,6 +986,15 @@ registerApiPlan({
   ],
 });
 
+// 工作台产物也进入统一注入面板。注入计划本身只声明工作台的 app 边界，
+// 暂存篮由 inject-plan 的通用合成片段（__stash__）承接，避免同一批内容
+// 同时出现两份选择状态。工作台自己的 deliverToInputBox 仍保留为快捷投递路径。
+registerInjectPlan({
+  appId: 'wkb',
+  appName: '工作台',
+  segments: [],
+});
+
 // ==================== 入口 ====================
 function openApp(): void {
   openModal2(`${iconHtml('fa-hammer')} 工作台`, phoneShellHtml({ rid: RID, appClass: 'th-wkb' }), {
@@ -831,7 +1009,7 @@ export function openWorkbench(): void {
   const restored = readCandidates();
   _candidates = restored.candidates || [];
   _selProd = restored.selProd || null;
-  _desc = ''; _sceneNote = ''; _refMode = 'off'; _fieldEditOpen = false; _promptEditId = null;
+  _desc = ''; _sceneNote = ''; syncRefModeFromSettings(); _fieldEditOpen = false; _promptEditId = null;
   _deliverPerson = null; _deliverPresent = null; _lockedFields.clear();
   openApp();
 }

@@ -10,6 +10,7 @@ import {
   type ManagedItemV2,
   getManagedItems,
   addManagedItem,
+  resetManagedMemoryCache,
   loadStashKinds,
   loadLinksGraph,
   mergeLinksGraphIntoLocal,
@@ -18,9 +19,11 @@ import {
   addTag,
 } from '../lib/managed-store';
 import { qs, qsa, esc } from '../lib/dom-utils';
+import { restoreWorldRaw } from '../lib/world/world-store';
 import { thChoose } from '../lib/world/ui-kit';
 import { safeGetWorldbook, safeUpdateWorldbookWith } from '../lib/tavern-api';
-import { openModal2, closeModal2, closeAllModal2 } from '../status-bar-init';
+import { openModal2, closeModal2, closeAllModal2 } from '../lib/status-bar-bridge';
+import { centerNav, registerCenterPage } from '../lib/settings-center';
 import { getCharWorldbookList } from './managed-modal';
 import { getWorldStorageKeys } from '../lib/world/world-store';
 import {
@@ -40,6 +43,8 @@ import {
   writeLinksGraphToInitial,
   readLinksGraphFromWorldbook,
   parseLinksGraph,
+  openOrphanLinksModal,
+  type OrphanLink,
 } from './links-init';
 import {
   type InitCardKind,
@@ -109,7 +114,7 @@ export async function openInitManager(): Promise<void> {
   const entries = await gatherInitState();
   st = { entries, rows: buildRows(entries), vText: st.vText, vType: st.vType };
   const html = renderInitPanel(st);
-  openModal2(`<i class="fa-solid fa-database"></i>初始化管理`, html, { maxWidth: 'min(900px,95vw)', reset: true, revive: () => { void openInitManager(); } });
+  openModal2(`<i class="fa-solid fa-database"></i>初始化`, html, { maxWidth: 'min(900px,95vw)', reset: true, revive: () => { void openInitManager(); }, nav: centerNav('init') });
   setTimeout(() => bindInitEvents(), 50);
 }
 
@@ -181,7 +186,7 @@ function countStashWbByKind(stashEntry: EntryState): Record<string, { count: num
   const out: Record<string, { count: number; err: boolean }> = {};
   for (const ins of stashEntry.instances) {
     if (!(ins.content || '').trim()) continue;
-    let groups: Record<string, any[]> = {};
+    let groups: Record<string, any[]>;
     try { const parsed = JSON.parse(ins.content); groups = (parsed && parsed.groups) || {}; }
     catch { for (const k of ['stash-item', 'stash-skill', 'stash-status', 'stash-clothing']) { out[k] = out[k] || { count: 0, err: false }; out[k].err = true; } continue; }
     for (const k of ['stash-item', 'stash-skill', 'stash-status', 'stash-clothing']) {
@@ -202,7 +207,7 @@ async function gatherInitState(): Promise<EntryState[]> {
   for (const name of Object.values(INITIAL_ENTRY_NAMES)) instances[name] = [];
   if (books.length) {
     for (const book of books) {
-      let entries: any[] = [];
+      let entries: any[];
       try { entries = await safeGetWorldbook(book); } catch (e) { console.warn('[init-manager] 读取世界书失败', book, e); continue; }
       for (const e of entries) {
         const name = e && e.name;
@@ -257,14 +262,6 @@ function buildEntryState(key: EntryKey, instances: EntryInstance[]): EntryState 
   const healthMsg = anyErr ? `解析失败：${errMsg}` : `${cardCount} 项${multiBook}`;
   return { key, name: INITIAL_ENTRY_NAMES[key], label, instances, cardCount, health, healthMsg };
 }
-
-//健康徽章
-function renderHealthRow(state: EntryState): string {
-  const cls = { missing: 'th-init-h-missing', empty: 'th-init-h-empty', 'parse-error': 'th-init-h-error', ok: 'th-init-h-ok' }[state.health];
-  const ico = { missing: 'fa-circle-minus', empty: 'fa-circle', 'parse-error': 'fa-circle-exclamation', ok: 'fa-circle-check' }[state.health];
-  return `<span class="th-init-health ${cls}"><i class="fa-solid ${ico}"></i> ${esc(state.healthMsg)}</span>`;
-}
-void renderHealthRow; // 三层看板已不直接调用，保留供未来行内徽章复用
 
 // 三层 8 行看板。每行：实时卡片 ⟷ 初始卡片 ⟷ 世界书[初始]，各层独立读写。
 function renderTriLayerDashboard(rows: RowState[]): string {
@@ -357,10 +354,38 @@ function runValidator(): void {
 
 function renderDiagnosticSection(): string {
   return `<div class="th-init-sec">
-    <div class="th-init-sec-title"><i class="fa-solid fa-stethoscope"></i>健康自检<span class="th-init-sec-sub">全面扫描解析失败条目 /孤儿关联 /损坏 localStorage</span></div>
-    <div class="th-init-diag-actions"><button class="th-btn-sm" id="th-init-diag-run" type="button"><i class="fa-solid fa-play"></i>运行全面自检</button></div>
+    <div class="th-init-sec-title"><i class="fa-solid fa-stethoscope"></i>健康自检<span class="th-init-sec-sub">全面扫描解析失败条目 / 孤儿关联 / 损坏 localStorage</span></div>
+    <div class="th-init-diag-actions" style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="th-btn-sm" id="th-init-diag-run" type="button"><i class="fa-solid fa-play"></i>运行全面自检</button>
+      <button class="th-btn-sm" id="th-init-orphan-fix" type="button"><i class="fa-solid fa-link"></i>扫描并修复孤儿关联</button>
+    </div>
     <div id="th-init-diag-report" class="th-init-diag-report"><span class="th-init-v-idle">点击「运行全面自检」生成报告</span></div>
   </div>`;
+}
+async function runOrphanLinkRepair(): Promise<void> {
+  try {
+    const graph = await readLinksGraphFromWorldbook();
+    const raw = collectOrphanRefs(graph);
+    if (!raw.length) {
+      toastr?.success?.('未发现孤儿关联，全部卡片引用完整');
+      return;
+    }
+    const grouped = new Map<string, OrphanLink>();
+    for (const o of raw) {
+      const key = `${o.kind}|${o.field}|${o.name}`;
+      const hit = grouped.get(key);
+      if (hit) { if (!hit.refs.includes(o.target)) hit.refs.push(o.target); }
+      else grouped.set(key, { kind: o.kind as OrphanLink['kind'], field: o.field as OrphanLink['field'], name: o.name, refs: [o.target] });
+    }
+    openOrphanLinksModal(Array.from(grouped.values()), (built) => {
+      if (built.length) {
+        toastr?.success?.(`已新建 ${built.length} 张占位卡片，孤儿关联已修复`);
+        void runFullDiagnostic();
+      }
+    });
+  } catch (e) {
+    toastr?.error?.('扫描孤儿关联失败：' + (e as Error).message);
+  }
 }
 
 //孤儿关联：[初始·关联] 引用了本地不存在的卡片名（按 kind×field，不影响本地）
@@ -432,6 +457,34 @@ function renderBackupSection(): string {
   </div>`;
 }
 
+function mergeInitEntryParts(parts: string[]): string {
+  const valid = parts.filter(p => (p || '').trim());
+  if (valid.length <= 1) return valid[0] || '';
+  try {
+    const parsed = valid.map(p => JSON.parse(p));
+    if (parsed.every(x => Array.isArray(x))) {
+      return JSON.stringify((parsed as unknown[][]).flat(), null, 2);
+    }
+    if (parsed.every(x => x && typeof x === 'object' && !Array.isArray(x))) {
+      const mergeObj = (acc: Record<string, unknown>, cur: Record<string, unknown>): Record<string, unknown> => {
+        for (const [k, v] of Object.entries(cur)) {
+          const prev = acc[k];
+          if (Array.isArray(prev) && Array.isArray(v)) acc[k] = [...prev, ...v];
+          else if (prev && typeof prev === 'object' && !Array.isArray(prev) && v && typeof v === 'object' && !Array.isArray(v)) {
+            acc[k] = mergeObj({ ...(prev as Record<string, unknown>) }, v as Record<string, unknown>);
+          } else {
+            acc[k] = v;
+          }
+        }
+        return acc;
+      };
+      const merged = (parsed as Record<string, unknown>[]).reduce((acc, cur) => mergeObj(acc, cur), {} as Record<string, unknown>);
+      return JSON.stringify(merged, null, 2);
+    }
+  } catch { /* 非纯 JSON 条目（如 TSV）按原样换行合并 */ }
+  return valid.join('\n');
+}
+
 // 一键导出：5 个初始条目 content（多本合并）+ 全部 managed localStorage +标签 + 关联图
 async function exportInitBackup(): Promise<void> {
   try {
@@ -442,7 +495,7 @@ async function exportInitBackup(): Promise<void> {
       for (const book of books) {
         try { const es = await safeGetWorldbook(book); for (const e of es) if (e && e.name === name && (e.content || '').trim()) contents.push(e.content); } catch (e) { console.warn('[init-manager]备份读条目', book, name, e); }
       }
-      initEntries[name] = contents.join('\n');
+      initEntries[name] = mergeInitEntryParts(contents);
     }
     const managed: Record<string, unknown> = {};
     for (const k of INIT_LS_KEYS.managed) {
@@ -506,13 +559,18 @@ async function restoreInitBackup(backup: any, mode: 'init' | 'local' | 'all'): P
       initCount = Object.keys(backup.initEntries).filter((n: string) => (backup.initEntries[n] || '').trim()).length;
     }
     if (mode === 'local' || mode === 'all') {
-      if (backup.managed) for (const [k, data] of Object.entries(backup.managed)) {
+      if (backup.managed && typeof backup.managed === 'object') for (const [k, data] of Object.entries(backup.managed)) {
+        if (!k.startsWith('_th_')) continue;
         localStorage.setItem(k, typeof data === 'string' ? data : JSON.stringify(data));
         localCount++;
       }
       if (backup.tags != null) { localStorage.setItem(INIT_LS_KEYS.tags, typeof backup.tags === 'string' ? backup.tags : JSON.stringify(backup.tags)); localCount++; }
       if (backup.stashKinds != null) { localStorage.setItem(INIT_LS_KEYS.stashKinds, typeof backup.stashKinds === 'string' ? backup.stashKinds : JSON.stringify(backup.stashKinds)); localCount++; }
       if (backup.initCards != null) { localStorage.setItem(INIT_LS_KEYS.initCards, typeof backup.initCards === 'string' ? backup.initCards : JSON.stringify(backup.initCards)); localCount++; }
+      resetManagedMemoryCache();
+      if (backup.linksGraph && typeof backup.linksGraph === 'object' && backup.linksGraph.links) {
+        mergeLinksGraphIntoLocal(backup.linksGraph);
+      }
     }
   } catch (e) { return { init: initCount, local: localCount, err: (e as Error).message }; }
   return { init: initCount, local: localCount };
@@ -553,6 +611,7 @@ function openRestoreModal(backup: any): void {
 async function factoryResetManaged(): Promise<void> {
   for (const k of INIT_LS_KEYS.managed) { try { localStorage.removeItem(k); } catch (e) { console.warn(e); } }
   for (const name of Object.keys(loadStashKinds())) { try { localStorage.removeItem(getStashKindStorageKey(name)); } catch (e) { console.warn(e); } }
+  resetManagedMemoryCache();
   const parsed = await readInitialDataFromWorldbook();
   const r = await mergeInitialDataIntoLocal(parsed);
   toastr?.success?.(`已恢复出厂：重新构建 ${r.added} 张卡片${r.skipped ? `，跳过 ${r.skipped}` : ''}`);
@@ -805,10 +864,13 @@ const FULL_PACK_FORMAT = 'th-full-pack-v1';
 // 整包导出涉及的 AI/配置 key（除 managed/tags 外，全部 _th_ai_* / presetenv / init-cards）。
 const PACK_EXTRA_KEYS = [
   INIT_LS_KEYS.aiPrompts, INIT_LS_KEYS.aiBuiltinOverrides, INIT_LS_KEYS.aiPlans, INIT_LS_KEYS.aiStyle,
-  INIT_LS_KEYS.aiStylesCustom, INIT_LS_KEYS.aiStyleOverrides, INIT_LS_KEYS.aiPersonas,
-  INIT_LS_KEYS.aiPersonaOverrides, INIT_LS_KEYS.aiPersonaActive, INIT_LS_KEYS.presetenvActive,
+  INIT_LS_KEYS.aiStylesCustom, INIT_LS_KEYS.aiStyleOverrides, INIT_LS_KEYS.presetenvActive,
   INIT_LS_KEYS.aiTaskpool, INIT_LS_KEYS.aiSnapshots, INIT_LS_KEYS.aiLastPrompt, INIT_LS_KEYS.aiLastDrill,
+  '_th_nsfw_toggle_scope_v1',
   INIT_LS_KEYS.aiIncrMap, INIT_LS_KEYS.aiIncrEnabled, INIT_LS_KEYS.aiJailbreaks, INIT_LS_KEYS.aiJbOverrides, INIT_LS_KEYS.aiJbActive,
+  '_th_prompt_composer_v2_summary',
+  '_th_prompt_composer_v2_world',
+  '_th_prompt_composer_v2_shared',
   '_th_init_cards_v1',
   '_th_custom_tokens',
   ...INIT_LS_KEYS.mapKeys,
@@ -823,20 +885,34 @@ async function exportFullPack(): Promise<void> {
       for (const book of books) {
         try { const es = await safeGetWorldbook(book); for (const e of es) if (e && e.name === name && (e.content || '').trim()) parts.push(e.content); } catch (e) { void e; }
       }
-      if (parts.length) initEntries[name] = parts.join('\n');
+      if (parts.length) initEntries[name] = mergeInitEntryParts(parts);
     }
     const ls: Record<string, unknown> = {};
     const allKeys = [...INIT_LS_KEYS.managed, INIT_LS_KEYS.tags, INIT_LS_KEYS.stashKinds, INIT_LS_KEYS.groupCollapsed, ...PACK_EXTRA_KEYS];
     for (const name of Object.keys(loadStashKinds())) allKeys.push(getStashKindStorageKey(name));
     // 纳入所有 _th_world_* key（去重，避免与上面重复）
     for (const k of getWorldStorageKeys()) if (!allKeys.includes(k)) allKeys.push(k);
+    const API_SECRET_KEYS = new Set(['_th_world_api_v1', '_th_api_presets_v1']);
     for (const k of allKeys) {
       const raw = localStorage.getItem(k);
-      if (raw != null) { try { ls[k] = JSON.parse(raw); } catch { ls[k] = raw; } }
+      if (raw == null) continue;
+      try {
+        const parsed = JSON.parse(raw);
+        if (API_SECRET_KEYS.has(k)) {
+          if (Array.isArray(parsed)) {
+            ls[k] = parsed.map((item: unknown) => (item && typeof item === 'object' ? { ...(item as Record<string, unknown>), key: '' } : item));
+          }
+          // 非数组或未知结构的密钥键默认 fail-closed 不导出
+        } else {
+          ls[k] = parsed;
+        }
+      } catch {
+        if (!API_SECRET_KEYS.has(k)) ls[k] = raw;
+      }
     }
     const pack = { format: FULL_PACK_FORMAT, version: 1, exportedAt: new Date().toISOString(), initEntries, ls };
     downloadText('整包分享_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(pack, null, 2));
-    toastr?.success?.('已导出整包（含三层数据 + AI 配置）');
+    toastr?.success?.('已导出整包（含三层数据 + AI 配置，已自动隐藏 API Key）');
   } catch (e) { console.warn('[init-manager] exportFullPack', e); toastr?.error?.('导出整包失败：' + (e as Error).message); }
 }
 
@@ -847,8 +923,43 @@ function importFullPack(pack: any): Promise<void> {
     const initN = pack.initEntries ? Object.keys(pack.initEntries).length : 0;
     openReadInitialConfirmModal(`导入整包将覆盖当前的本地存储（${lsN} 块）与世界书 ${initN} 个 [初始] 条目。建议先「导出整包」备份当前数据`, async () => {
       try {
-        if (pack.ls) for (const [k, data] of Object.entries(pack.ls)) {
-          localStorage.setItem(k, typeof data === 'string' ? data : JSON.stringify(data));
+        if (pack.ls) {
+          const API_SECRET_KEYS = new Set(['_th_world_api_v1', '_th_api_presets_v1']);
+          for (const [k, data] of Object.entries(pack.ls)) {
+            if (!k.startsWith('_th_')) continue;
+            if (API_SECRET_KEYS.has(k) && Array.isArray(data)) {
+              // 脱敏导出会把 key 置空；导入时若新预设 key 为空则保留本地同名预设已有 API Key
+              const prevKeys = new Map<string, string>();
+              try {
+                const prevArr = JSON.parse(localStorage.getItem(k) || '[]');
+                if (Array.isArray(prevArr)) {
+                  for (const item of prevArr) {
+                    if (item && typeof item === 'object' && typeof item.name === 'string' && typeof item.key === 'string' && item.key.trim()) {
+                      prevKeys.set(item.name, item.key);
+                    }
+                  }
+                }
+              } catch { /* ignore */ }
+              const merged = data.map((item: unknown) => {
+                if (!item || typeof item !== 'object') return item;
+                const rec = item as Record<string, unknown>;
+                const name = typeof rec.name === 'string' ? rec.name : '';
+                const curKey = typeof rec.key === 'string' ? rec.key.trim() : '';
+                if (!curKey && name && prevKeys.has(name)) {
+                  return { ...rec, key: prevKeys.get(name)! };
+                }
+                return rec;
+              });
+              const mergedStr = JSON.stringify(merged);
+              if (k.startsWith('_th_world_')) restoreWorldRaw(k, mergedStr);
+              else localStorage.setItem(k, mergedStr);
+              continue;
+            }
+            const rawVal = typeof data === 'string' ? data : JSON.stringify(data);
+            if (k.startsWith('_th_world_')) restoreWorldRaw(k, rawVal);
+            else localStorage.setItem(k, rawVal);
+          }
+          resetManagedMemoryCache();
         }
         if (pack.initEntries) await restoreInitEntries(pack.initEntries);
         toastr?.success?.('收进手账啦，正在刷新…');
@@ -892,8 +1003,9 @@ function bindInitEvents(): void {
   vText?.addEventListener('input', sched);
   vType?.addEventListener('change', runValidator);
   if (st.vText) runValidator();
-  // ③ 自检
+  // ③ 自检 & 孤儿关联修复
   qs('#th-init-diag-run')?.addEventListener('click', () => { void runFullDiagnostic(); });
+  qs('#th-init-orphan-fix')?.addEventListener('click', () => { void runOrphanLinkRepair(); });
   // ④份/恢复/恢复出厂
   qs('#th-init-backup-export')?.addEventListener('click', () => { void exportInitBackup(); });
   qs('#th-init-backup-restore-btn')?.addEventListener('click', () => { qs<HTMLInputElement>('#th-init-backup-restore')?.click(); });
@@ -926,3 +1038,6 @@ try {
   const w = (typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : {})) as any;
   w.__th_init__ = { openInitManager, exportInitBackup, restoreInitBackup, runFullDiagnostic, factoryResetManaged, gatherInitState };
 } catch (e) { void e; }
+
+// 登记到设置中心导航
+registerCenterPage('init', () => { void openInitManager(); });

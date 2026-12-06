@@ -1,0 +1,741 @@
+/* ─── 悬浮球容器：承载球 + 卫星入口；容器本身不拦截点击，仅内部按钮可交互 ─── */
+.th-fab-dock {
+  position: fixed;
+  z-index: 99999;
+  pointer-events: none;
+}
+.th-fab-dock > * { pointer-events: auto; }
+
+/* 悬浮球（皮肤无关骨架，背景/描边/阴影由 [data-skin] 提供） */
+.th-fab-ball {
+  position: relative;
+  width: 48px; height: 48px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  cursor: grab;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  padding: 0;
+  transition: box-shadow .18s, transform .14s, background .3s;
+}
+.th-fab-ball > svg { position: relative; z-index: 2; width: 100%; height: 100%; }
+.th-fab-ball:hover { transform: scale(1.06); }
+
+/* 角标：右上角未审核变量条目数 */
+.th-fab-badge {
+  position: absolute; top: -5px; right: -5px; z-index: 4;
+  min-width: 19px; height: 19px; padding: 0 5px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #ff5c8a, #ff3d6e);
+  color: #fff; font-size: 11px; font-weight: 700; line-height: 19px;
+  text-align: center; letter-spacing: .2px;
+  border: 1.5px solid #fff;
+  box-shadow: 0 2px 6px rgba(255, 60, 110, 0.5);
+  pointer-events: none;
+}
+
+/* 悬停世界速览卡：世界信息 + 主角 + 在场角色（卡片内部滚动）
+   配色改引用 status-bar.css 的现成 token（--pink/--lav/--game-gold/--sh-3/--font-*），
+   fallback 值保证 portal 场景下拿不到变量时不塌。 */
+.th-fab-snap {
+  /* 定位交给 snapStyle（贴球所在一侧 + 视口内夹取 + maxWidth 按对侧实际可用宽）；此处只放尺寸与外观 */
+  position: absolute; z-index: 5;
+  width: 1080px; max-width: 94vw;
+  container-type: inline-size; container-name: th-snap;
+  display: flex; flex-direction: column;
+  background:
+    radial-gradient(ellipse 60% 46% at 8% -6%, rgba(255,226,240,0.5), transparent 64%),
+    radial-gradient(ellipse 52% 40% at 98% 4%, rgba(226,240,255,0.42), transparent 62%),
+    radial-gradient(ellipse 62% 44% at 88% 104%, rgba(238,226,255,0.4), transparent 64%),
+    radial-gradient(ellipse 50% 34% at 4% 96%, rgba(255,242,224,0.34), transparent 64%),
+    linear-gradient(168deg, #fffefe 0%, #fffafd 46%, #fff7fb 100%);
+  /* 底色是不透明白，所以不需要 backdrop-filter（也顺手避开它带来的层叠上下文副作用） */
+  border: 1.5px solid rgba(255,255,255,0.95);
+  outline: 1px solid rgba(255, 206, 228, 0.8);
+  outline-offset: 0;
+  border-radius: 22px;
+  box-shadow: 0 22px 54px rgba(255, 178, 210, 0.24), 0 5px 16px rgba(214, 170, 205, 0.12), inset 0 2px 0 rgba(255,255,255,0.98);
+  /* 文字色写死不吃外部 token：卡片是固定独立的浅色糖果主题，不跟随皮肤/世界套件换肤 */
+  color: #4a3346; overflow: hidden;
+}
+/* 全局签名细线：粉→薰→蓝，与其余卡片统一 */
+.th-fab-snap::before {
+  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px;
+  background: linear-gradient(90deg, transparent, #ff9ebc 18%, #d3a8ff 50%, #8fdcf2 82%, transparent);
+  z-index: 3; pointer-events: none;
+}
+.th-fab-snap.pinned { outline-color: #ffa8c6; outline-width: 2px; }
+/* 缩放中：关掉过渡+文字选中，描边点亮，跟面板 .resizing 一个观感 */
+.th-fab-snap.resizing { outline-color: #ff8fb2; outline-width: 2px; user-select: none; }
+.th-fab-snap.resizing * { transition: none !important; }
+/* 四角缩放手柄：常态透明，hover/缩放时浮出两条角线（不做四边——右边缘会压住卡内滚动条） */
+.th-fab-snap-rz {
+  position: absolute; z-index: 6; width: 18px; height: 18px;
+  touch-action: none;
+}
+.th-fab-snap-rz::after {
+  content: ''; position: absolute; inset: 4px;
+  border-color: #ff9ebc; border-style: solid; border-width: 0;
+  opacity: 0; transition: opacity .16s var(--ease-smooth, ease);
+}
+.th-fab-snap:hover .th-fab-snap-rz::after { opacity: .55; }
+.th-fab-snap-rz:hover::after, .th-fab-snap.resizing .th-fab-snap-rz::after { opacity: 1; }
+.th-fab-snap-rz.nw { top: 0; left: 0; cursor: nwse-resize; }
+.th-fab-snap-rz.nw::after { border-top-width: 2px; border-left-width: 2px; border-radius: 7px 0 0 0; }
+.th-fab-snap-rz.ne { top: 0; right: 0; cursor: nesw-resize; }
+.th-fab-snap-rz.ne::after { border-top-width: 2px; border-right-width: 2px; border-radius: 0 7px 0 0; }
+.th-fab-snap-rz.sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.th-fab-snap-rz.sw::after { border-bottom-width: 2px; border-left-width: 2px; border-radius: 0 0 0 7px; }
+.th-fab-snap-rz.se { bottom: 0; right: 0; cursor: nwse-resize; }
+.th-fab-snap-rz.se::after { border-bottom-width: 2px; border-right-width: 2px; border-radius: 0 0 7px 0; }
+/* 表头：单行（标题 + 世界胶囊 + 按钮），糖果粉亮底 */
+.th-fab-snap-head {
+  position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 9px 14px; border-bottom: 1px solid rgba(255, 214, 234, 0.6);
+  background: linear-gradient(120deg, rgba(255, 238, 246, 0.7), rgba(255, 247, 251, 0.5) 52%, rgba(242, 247, 255, 0.55));
+}
+/* 昼夜氛围：按世界「时间」给表头一层甜色（全部走明亮系，夜也是淡紫蓝而非深色） */
+.th-fab-snap-head::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .4s var(--ease-smooth, ease);
+}
+.th-fab-snap.dp-dawn  .th-fab-snap-head::after { opacity: 1; background: linear-gradient(120deg, rgba(255,238,212,0.42), rgba(255,230,240,0.18) 60%, transparent); }
+.th-fab-snap.dp-day   .th-fab-snap-head::after { opacity: 1; background: linear-gradient(120deg, rgba(224,242,255,0.4), rgba(240,250,255,0.16) 60%, transparent); }
+.th-fab-snap.dp-dusk  .th-fab-snap-head::after { opacity: 1; background: linear-gradient(120deg, rgba(255,224,216,0.4), rgba(244,224,255,0.2) 62%, transparent); }
+.th-fab-snap.dp-night .th-fab-snap-head::after { opacity: 1; background: linear-gradient(120deg, rgba(230,230,255,0.4), rgba(242,234,255,0.18) 60%, transparent); }
+/* 世界信息胶囊（带语义图标）：标题去掉后表头整行都归它，横向铺满 */
+.th-fab-snap-wchips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; min-width: 0; }
+.th-fab-snap-wchip {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 13px; font-weight: 600; color: #6f4f66;
+  background: rgba(255, 255, 255, 0.9); border: 1px solid rgba(255, 214, 234, 0.95);
+  border-radius: 999px; padding: 3px 11px; letter-spacing: 0;
+  box-shadow: 0 1px 4px rgba(255, 190, 218, 0.18);
+}
+.th-fab-snap-wchip svg { color: #ff9eb8; flex: none; }
+.th-fab-snap-wchip b { font-weight: 700; color: #e8749f; font-size: 12px; }
+/* 无世界信息时按钮仍靠右（表头没有标题占位了） */
+.th-fab-snap-acts { position: relative; z-index: 1; display: inline-flex; gap: 5px; flex: none; margin-left: auto; }
+.th-fab-snap-act { display: inline-flex; align-items: center; justify-content: center; width: 25px; height: 25px; border: 1px solid rgba(255, 214, 234, 0.95); border-radius: 9px; background: rgba(255, 255, 255, 0.92); color: #ff8fb2; cursor: pointer; box-shadow: 0 1px 4px rgba(255, 190, 218, 0.2); transition: background .15s, transform .1s, border-color .15s; }
+.th-fab-snap-act:hover { background: linear-gradient(135deg, #ffe6f0, #ffd4e6); color: #f0709b; }
+.th-fab-snap-act:active { transform: scale(0.9); }
+.th-fab-snap-act:focus-visible { outline: none; box-shadow: var(--focus-ring, 0 0 0 3px rgba(255,123,157,0.35)); }
+.th-fab-snap-act.on { background: linear-gradient(135deg, #ffc2d8, #ff9ebd); color: #fff; border-color: rgba(255,255,255,0.8); }
+/* 滚动区：双栏栅格（左主角档案定宽 / 右在场角色吃满剩余），顶/底渐隐遮罩 */
+.th-fab-snap-body {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 14px;
+  display: flex; flex-direction: column; gap: 12px;
+  mask-image: linear-gradient(180deg, transparent 0, #000 12px, #000 calc(100% - 14px), transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 12px, #000 calc(100% - 14px), transparent 100%);
+  scrollbar-width: thin;
+}
+/* 卡被视口/球位夹窄时：田字格退单列、主角下半退两格，避免长文被挤成面条 */
+@container th-snap (max-width: 880px) {
+  .th-fab-snap-npc-body { grid-template-columns: minmax(0, 1fr); }
+  .th-fab-snap-attrs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container th-snap (max-width: 620px) {
+  .th-fab-snap-npc-head { flex-wrap: wrap; }
+  .th-fab-snap-ava-npc { width: 168px; height: 224px; font-size: 56px; }
+  .th-fab-snap-npc-left { width: 168px; }
+  .th-fab-snap-ubody { grid-template-columns: minmax(0, 1fr); }
+  .th-fab-snap-attrs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  /* 太窄时五值一排会挤到 <60px：退成 2 排 3/2 列 */
+  .th-fab-snap-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.th-fab-snap-body::-webkit-scrollbar { width: 8px; }
+.th-fab-snap-body::-webkit-scrollbar-thumb { background: rgba(255, 190, 216, 0.28); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; transition: background .2s; }
+.th-fab-snap-body:hover::-webkit-scrollbar-thumb { background: rgba(255, 168, 202, 0.7); background-clip: padding-box; }
+.th-fab-snap.pinned .th-fab-snap-body { user-select: text; }
+.th-fab-snap-empty { font-size: 14px; color: #8b6d8e; line-height: 1.7; padding: 10px 2px; font-family: var(--font-body, inherit); }
+/* 左栏：主角档案（小头像 + 右侧名字/短字段，纵向省一大截） */
+.th-fab-snap-col-u { min-width: 0; }
+.th-fab-snap-ucard {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 11px; border-radius: 16px;
+  background:
+    radial-gradient(ellipse 120% 60% at 20% 0%, rgba(255, 234, 244, 0.9), transparent 64%),
+    radial-gradient(ellipse 110% 60% at 100% 100%, rgba(234, 240, 255, 0.75), transparent 62%),
+    rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.98);
+  box-shadow: 0 5px 16px rgba(255, 196, 222, 0.2), inset 0 1px 0 rgba(255,255,255,0.98);
+}
+/* 主角头部：立绘 + 右侧（名字行 + 属性），通栏后右侧很宽所以能一行装完 */
+.th-fab-snap-uhead { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.th-fab-snap-uside { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+/* 名字 + 位置 + 金钱/背包/技能同一行（通栏后不再各占一行） */
+.th-fab-snap-urow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.th-fab-snap-urow .th-fab-snap-ubag { margin-left: auto; }
+.th-fab-snap-uname {
+  display: inline-flex; align-items: baseline; gap: 5px; flex-wrap: wrap;
+  font-family: var(--font-heading, inherit); font-size: 17px; font-weight: 800; letter-spacing: .6px;
+  color: #e07fa4;
+}
+.th-fab-snap-uname em { font-style: normal; font-weight: 700; font-size: 11px; color: #fff; background: linear-gradient(135deg, #ffc0d6, #ff9dbc); border-radius: 6px; padding: 1px 6px; letter-spacing: .4px; }
+/* 主角下半：长文两格 + 状态 + 穿着，通栏一排四格（等高对齐，不再纵向堆四段） */
+/* 主角长文：通栏两列（姿态动作 / 身体状态），不用 auto-fit 免得少一段时被拉成一条 */
+.th-fab-snap-ubody { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 9px 12px; min-width: 0; }
+.th-fab-snap-ubody > .th-fab-snap-field:last-child:nth-child(odd) { grid-column: 1 / -1; }
+/* 状态 / 穿着并排：穿着条目多，给它双倍权重，两组各自内部再多列铺 */
+.th-fab-snap-urow2,
+.th-fab-snap-npc-cards { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; min-width: 0; }
+.th-fab-snap-urow2 > .th-fab-snap-grp,
+.th-fab-snap-npc-cards > .th-fab-snap-grp { flex: 1 1 200px; min-width: 0; }
+.th-fab-snap-urow2 > .th-fab-snap-grp-cl,
+.th-fab-snap-npc-cards > .th-fab-snap-grp-cl { flex: 2.2 1 340px; }
+/* 头像右侧余白：金钱 + 背包/技能（明细走 hover 浮窗，卡内不占高度） */
+.th-fab-snap-ubag { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; }
+.th-fab-snap-money {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 12.5px; font-weight: 800; font-variant-numeric: tabular-nums; color: #c78a3e;
+  background: linear-gradient(135deg, rgba(255, 248, 232, 0.98), rgba(255, 242, 216, 0.92));
+  border: 1px solid rgba(246, 222, 168, 0.95); border-radius: 999px; padding: 3px 10px;
+  box-shadow: 0 1px 4px rgba(232, 196, 130, 0.2);
+}
+.th-fab-snap-money svg { color: #eab764; flex: none; }
+.th-fab-snap-mini {
+  display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+  font-family: var(--font-label, inherit); font-size: 12.5px; font-weight: 700; color: #8f6fc4;
+  background: linear-gradient(135deg, rgba(246, 240, 255, 0.98), rgba(238, 244, 255, 0.92));
+  border: 1px solid rgba(224, 210, 250, 0.95); border-radius: 999px; padding: 3px 10px;
+  box-shadow: 0 1px 4px rgba(200, 186, 240, 0.18); transition: background .15s, transform .12s, color .15s;
+}
+.th-fab-snap-mini svg { color: #a583d8; flex: none; }
+.th-fab-snap-mini i { font-style: normal; font-weight: 800; font-variant-numeric: tabular-nums; color: #7a58b4; }
+.th-fab-snap-mini:hover { background: linear-gradient(135deg, #f0e6ff, #e6ecff); color: #7a58b4; transform: translateY(-1px); }
+.th-fab-snap-mini:focus-visible { outline: none; box-shadow: var(--focus-ring, 0 0 0 3px rgba(255,123,157,0.35)); }
+/* 立绘铭牌：压在 NPC 立绘底部的奶白磨砂条（浅色系，不用饱和粉盖住立绘） */
+.th-fab-snap-plate {
+  position: absolute; left: 5px; right: 5px; bottom: 5px; z-index: 1;
+  display: flex; align-items: baseline; gap: 5px; justify-content: center;
+  padding: 4px 8px; border-radius: 10px;
+  font-family: var(--font-heading, inherit); font-size: 15px; font-weight: 800; line-height: 1.3;
+  color: #d1547f; letter-spacing: .4px;
+  background: rgba(255, 252, 253, 0.94);
+  box-shadow: 0 2px 8px rgba(190, 130, 165, 0.22);
+  pointer-events: none;
+}
+/* 模块小标题：糖果色渐变短条 + 字，让每个模块有自己的“抬头” */
+.th-fab-snap-grp { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.th-fab-snap-grp-t {
+  display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+  font-family: var(--font-label, inherit); font-size: 12px; font-weight: 800; letter-spacing: 1px;
+  color: #e284a8;
+}
+.th-fab-snap-grp-t::before { content: ''; width: 12px; height: 3px; border-radius: 3px; background: linear-gradient(90deg, #ffa8c6, #d9b4ff); }
+.th-fab-snap-grp-t::after { content: ''; flex: 1; }
+/* 头部短字段行 */
+.th-fab-snap-hls { display: flex; flex-wrap: wrap; gap: 5px 6px; }
+/* 右栏：在场角色 */
+.th-fab-snap-col-n { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+/* 区块标题：糖果渐变细线，亮系不压暗 */
+.th-fab-snap-sec-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 5px; border-bottom: 1.5px solid transparent; border-image: linear-gradient(90deg, #ffb6d0, #e2c6ff 45%, rgba(206, 228, 255, 0.5) 75%, transparent) 1; }
+.th-fab-snap-sec-t { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-heading, inherit); font-size: 14.5px; font-weight: 800; color: #e884aa; letter-spacing: 1px; }
+.th-fab-snap-sec-h em { font-style: normal; font-weight: 800; font-size: 11.5px; color: #fff; background: linear-gradient(135deg, #ffc0d8, #ff9dbd); padding: 1px 8px; border-radius: 999px; box-shadow: 0 1px 4px rgba(255,158,190,0.3); }
+/* 在场角色导航条：小圆头像，点击滚到对应卡 */
+.th-fab-snap-nav { display: inline-flex; gap: 4px; flex: none; }
+.th-fab-snap-navdot { width: 24px; height: 24px; padding: 0; border-radius: 50%; overflow: hidden; border: 1.5px solid rgba(255,255,255,0.9); background: var(--ava-c, #ff9eb8); color: #fff; font-size: 11px; font-weight: 800; cursor: pointer; box-shadow: 0 1px 4px rgba(200,150,180,0.25); transition: transform .16s var(--ease-bounce, ease), box-shadow .16s; }
+.th-fab-snap-navdot img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 18%; display: block; }
+.th-fab-snap-navdot:hover { transform: translateY(-2px) scale(1.12); box-shadow: 0 4px 10px rgba(200,67,122,0.4); }
+.th-fab-snap-navdot:focus-visible { outline: none; box-shadow: var(--focus-ring, 0 0 0 3px rgba(255,123,157,0.35)); }
+.th-fab-snap-field { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; line-height: 1.6; }
+.th-fab-snap-flabel { flex: 0 0 64px; font-weight: 800; color: #e284a8; font-family: var(--font-label, inherit); letter-spacing: .6px; }
+/* 长文本（身体状态/本能渴望/姿态动作 40~50+ 字）：小标题在上、正文整宽在下 */
+.th-fab-snap-field-long { flex-direction: column; gap: 3px; padding: 7px 11px; border-radius: 12px; background: linear-gradient(150deg, rgba(255,255,255,0.95), rgba(255,250,253,0.8)); border: 1px solid rgba(255, 226, 240, 0.95); box-shadow: 0 2px 7px rgba(255, 196, 222, 0.14); }
+.th-fab-snap-field-long .th-fab-snap-flabel { flex: none; font-size: 11.5px; letter-spacing: 1px; color: #e284a8; }
+.th-fab-snap-field-long .th-fab-snap-fval { font-family: var(--font-body, inherit); font-size: 14px; line-height: 1.75; }
+/* 内心想法：第一人称心声 → 引文样式（薰衣草色，与粉系长文本区分） */
+.th-fab-snap-field-quote { flex-direction: column; gap: 3px; padding: 7px 12px; border-left: 3px solid #d9b4ff; border-radius: 0 12px 12px 0; background: linear-gradient(100deg, rgba(249, 243, 255, 0.92), rgba(255, 250, 254, 0.6)); }
+.th-fab-snap-field-quote .th-fab-snap-flabel { flex: none; font-size: 11.5px; letter-spacing: 1px; color: #ac7ee0; }
+.th-fab-snap-field-quote .th-fab-snap-fval { font-family: var(--font-body, inherit); font-size: 14px; line-height: 1.75; font-style: italic; color: #6d5382; }
+.th-fab-snap-field-quote .th-fab-snap-fval::before { content: '「'; color: #c69cf0; }
+.th-fab-snap-field-quote .th-fab-snap-fval::after { content: '」'; color: #c69cf0; }
+/* 零截断：值区完整换行平铺，不省略 */
+.th-fab-snap-fval { flex: 1; min-width: 0; color: #5c4455; word-break: break-word; white-space: pre-wrap; }
+
+/* 头像（主角/NPC 共用底样式，尺寸各自覆盖） */
+/* 立绘框：白高光内描边 + 粉雾外描边（不用金色，避免整卡发暗），顶部对齐保住脸 */
+.th-fab-snap-ava {
+  position: relative; flex: none; border-radius: 16px; overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; font-weight: 800; cursor: pointer;
+  background: var(--ava-c, #ff9eb8);
+  border: 2px solid rgba(255,255,255,0.98);
+  outline: 1.5px solid rgba(255, 206, 228, 0.9);
+  box-shadow: 0 4px 14px rgba(255, 190, 216, 0.28), inset 0 1px 0 rgba(255,255,255,0.6);
+  transition: transform .22s var(--ease-bounce, ease), box-shadow .22s, outline-color .22s;
+}
+.th-fab-snap-ava:hover { transform: translateY(-2px) scale(1.02); outline-color: #ffa8c6; box-shadow: 0 9px 22px rgba(255, 168, 202, 0.36), inset 0 1px 0 rgba(255,255,255,0.7); }
+/* object-position 顶部偏上：cover 裁切时优先保住人物脸部 */
+.th-fab-snap-ava img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 15%; display: block; }
+/* 无头像占位：渐变 + 细斜纹，比纯色底有质感 */
+.th-fab-snap-ava.ph {
+  background:
+    repeating-linear-gradient(135deg, rgba(255,255,255,0.2) 0 7px, transparent 7px 14px),
+    radial-gradient(120% 120% at 30% 22%, rgba(255,255,255,0.55), transparent 58%),
+    var(--ava-c, #ff9eb8);
+  text-shadow: 0 2px 8px rgba(150,60,105,0.3);
+}
+/* 立绘尺寸：主角缩成小竖幅（左栏让位给数据），NPC 是视觉主体所以放大 */
+.th-fab-snap-ava-user { width: 104px; height: 132px; font-size: 40px; border-radius: 14px; }
+.th-fab-snap-ava-npc { width: 250px; height: 334px; font-size: 84px; border-radius: 18px; }
+/* 有图才可点大图：放大镜光标；NPC 无图仍可点去详情设头像，主角无图无动作 */
+.th-fab-snap-ava.zoom { cursor: zoom-in; }
+.th-fab-snap-ava-user.ph { cursor: default; }
+.th-fab-snap-ava-user.ph:hover { transform: none; }
+
+/* 头部短字段（身份/生日/位置）：糖果小胶囊 */
+.th-fab-snap-hl { display: inline-flex; align-items: baseline; gap: 5px; font-size: 12.5px; line-height: 1.5; color: #6f4f66; background: rgba(255, 255, 255, 0.92); border: 1px solid rgba(255, 226, 240, 0.95); border-radius: 999px; padding: 2px 9px; box-shadow: 0 1px 3px rgba(255, 196, 222, 0.14); }
+.th-fab-snap-hl b { font-weight: 800; color: #e8749f; font-size: 11.5px; letter-spacing: .4px; }
+
+/* 属性药丸（主角）：名+值，非零才出，值最大 300 */
+/* 属性胶囊 = 进度条：--ac 主色在 --p 处硬停（上限 ATTR_MAX，pct 由数据层给）；
+   数据层已按值降序，前三 .top 加冕描边。 */
+/* 属性：两列等宽栅格，名左值右，底色即进度（窄栏也不参差） */
+/* 修行属性：立绘右侧宽 ~900px，六列铺开 11 条 = 2 行（原来 4 列要 3 行） */
+.th-fab-snap-attrs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px 6px; }
+.th-fab-snap-attr {
+  --ac: #a855f7;
+  display: flex; align-items: baseline; justify-content: space-between; gap: 6px;
+  font-size: 12.5px; line-height: 1.5; padding: 3px 10px; border-radius: 999px;
+  color: #57404f; font-family: var(--font-label, inherit); min-width: 0;
+  /* 老内核无 color-mix 时降级为白底描边胶囊（可读性不受影响） */
+  background: rgba(255,255,255,0.9);
+  border: 1px solid rgba(255, 226, 240, 0.95);
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--ac) 26%, #ffffff) 0 var(--p, 0%), rgba(255,255,255,0.92) var(--p, 0%) 100%);
+  border: 1px solid color-mix(in srgb, var(--ac) 16%, #ffffff);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.8);
+}
+.th-fab-snap-attr b { font-weight: 700; }
+.th-fab-snap-attr i { font-style: normal; font-weight: 800; font-variant-numeric: tabular-nums; color: #4d3648; }
+/* 前三加冕：糖果金细描边 + 皇冠点 */
+.th-fab-snap-attr.top { border-color: rgba(255, 216, 164, 0.98); box-shadow: 0 0 0 1px rgba(255, 226, 180, 0.5), inset 0 1px 0 rgba(255,255,255,0.85); }
+.th-fab-snap-attr.top b::before { content: '♦'; font-size: 9px; color: #f4c072; margin-right: 3px; vertical-align: 1px; }
+.th-fab-snap-attr.attr-type-power { --ac: #ff5080; }
+.th-fab-snap-attr.attr-type-charm { --ac: #d946ef; }
+.th-fab-snap-attr.attr-type-wisdom { --ac: #3b82f6; }
+.th-fab-snap-attr.attr-type-focus { --ac: #8b5cf6; }
+.th-fab-snap-attr.attr-type-knowledge { --ac: #06b6d4; }
+.th-fab-snap-attr.attr-type-social { --ac: #f59e0b; }
+.th-fab-snap-attr.attr-type-art { --ac: #10b981; }
+.th-fab-snap-attr.attr-type-business { --ac: #f97316; }
+.th-fab-snap-attr.attr-type-craft { --ac: #ec4899; }
+.th-fab-snap-attr.attr-type-housework { --ac: #14b8a6; }
+
+/* NPC 卡：左侧 n.color 身份色线（多人在场一眼区分）+ 五值合成的外缘氛围光 */
+.th-fab-snap-npc-list { display: flex; flex-direction: column; gap: 12px; }
+.th-fab-snap-npc {
+  position: relative; display: flex; flex-direction: column; gap: 10px;
+  padding: 12px 13px 12px 16px; border-radius: 16px;
+  background:
+    radial-gradient(ellipse 90% 70% at 100% 0%, rgba(242, 244, 255, 0.7), transparent 62%),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.96), rgba(255, 249, 252, 0.85));
+  border: 1px solid rgba(255, 255, 255, 0.98);
+  box-shadow: 0 4px 14px rgba(255, 196, 222, 0.18), 0 0 0 1px var(--aura, transparent), 0 6px 20px var(--aura, transparent), inset 0 1px 0 rgba(255,255,255,0.95);
+  transition: box-shadow .3s var(--ease-smooth, ease), transform .2s var(--ease-smooth, ease);
+}
+.th-fab-snap-npc:hover { transform: translateY(-1px); box-shadow: 0 9px 24px rgba(255, 180, 210, 0.24), 0 0 0 1px var(--aura, transparent), 0 10px 28px var(--aura, transparent), inset 0 1px 0 rgba(255,255,255,0.95); }
+.th-fab-snap-npc::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: var(--ava-c, #ff9eb8); opacity: .55; }
+.th-fab-snap-npc-head { display: flex; align-items: flex-start; gap: 13px; }
+/* 左列宽度 = 立绘宽度，且高度就是立绘高度（小卡都挪到右侧宽区，别再撑长左列） */
+.th-fab-snap-npc-left { flex: none; width: 250px; display: flex; flex-direction: column; gap: 8px; }
+.th-fab-snap-npc-head-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+/* NPC 下半：四段长文田字格 2×2（本能渴望/姿态动作 上排，内心想法/身体状态 下排） */
+.th-fab-snap-npc-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 9px 12px; }
+/* 奇数段时最后一段占满整行，不留半格空洞 */
+.th-fab-snap-npc-body > .th-fab-snap-field:last-child:nth-child(odd) { grid-column: 1 / -1; }
+/* 画廊入口：立绘右上角悬浮按钮（浅奶白磨砂；0 张也可点，进弹窗添加） */
+.th-fab-snap-gallery { position: absolute; right: 6px; top: 6px; z-index: 2; display: inline-flex; align-items: center; gap: 3px; border: 1px solid rgba(255,255,255,0.98); cursor: pointer; padding: 3px 8px; border-radius: 999px; background: rgba(255, 252, 253, 0.9); color: #ef7fa8; box-shadow: 0 2px 8px rgba(190, 130, 165, 0.22); transition: background .15s, transform .1s, color .15s; }
+.th-fab-snap-gallery:hover { background: linear-gradient(135deg, #ffe0ec, #ffcfe1); color: #e2648f; transform: translateY(-1px); }
+.th-fab-snap-gallery:active { transform: scale(0.92); }
+.th-fab-snap-gallery.empty { color: #cba8bc; }
+.th-fab-snap-gallery:focus-visible { outline: none; box-shadow: var(--focus-ring, 0 0 0 3px rgba(255,123,157,0.35)); }
+.th-fab-snap-gallery-cnt { font-size: 11.5px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.th-fab-snap-npc-top { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; }
+/* 详情按钮：小号糖果描边按钮（名字已在铭牌上） */
+.th-fab-snap-npc-name { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-family: var(--font-label, inherit); font-size: 12px; font-weight: 800; letter-spacing: 1px; color: #fff; padding: 3px 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.98); background: linear-gradient(135deg, #dcbcff, #ffb2cc); box-shadow: 0 2px 7px rgba(215, 170, 225, 0.28); transition: filter .15s, transform .15s; }
+.th-fab-snap-npc-name:hover { filter: brightness(1.04) saturate(1.15); transform: translateY(-1px); }
+.th-fab-snap-npc-name:focus-visible { outline: none; box-shadow: var(--focus-ring, 0 0 0 3px rgba(255,123,157,0.35)); }
+.th-fab-snap-npc-name svg { color: #fff; }
+
+/* 心情浮帖：多标签紧凑排布 */
+.th-fab-snap-moods { display: flex; flex-wrap: wrap; gap: 4px; }
+.th-fab-snap-mood { font-size: 12.5px; font-weight: 700; color: #e2648f; background: linear-gradient(135deg, rgba(255, 232, 242, 0.95), rgba(255, 220, 234, 0.9)); border: 1px solid rgba(255, 206, 228, 0.95); border-radius: 999px; padding: 2px 10px; box-shadow: 0 1px 4px rgba(255, 196, 222, 0.2); }
+
+/* 情感值：标签 + 细轨条 + 数值三段栅格；五个一排（占位收窄，不再一条占半行） */
+/* 五个值定死五列（每格最小 ~72px：30 标签 + 22 数值 + 轨条），不靠 auto-fit 赌换行 */
+.th-fab-snap-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px 8px; }
+.th-fab-snap-metric {
+  --mc: #f090b0;
+  display: grid; grid-template-columns: 32px minmax(20px, 1fr) 24px; align-items: center; gap: 4px;
+  font-size: 12px; line-height: 1.4; color: #6f4f66; font-family: var(--font-label, inherit); min-width: 0;
+}
+.th-fab-snap-metric b { font-weight: 800; color: var(--mc); letter-spacing: .2px; }
+.th-fab-snap-metric s {
+  text-decoration: none; height: 7px; border-radius: 999px; min-width: 0;
+  background: rgba(255, 232, 242, 0.9);
+  box-shadow: inset 0 1px 2px rgba(220, 170, 198, 0.16);
+  background-image: linear-gradient(90deg, var(--mc) 0 var(--p, 0%), transparent var(--p, 0%) 100%);
+  background-repeat: no-repeat;
+  transition: background-image .45s var(--ease-smooth, ease);
+}
+.th-fab-snap-metric i { font-style: normal; font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; color: var(--mc); }
+/* ≥80：数值加一层柔光，甜度爆表一眼看到 */
+.th-fab-snap-metric.hi i { text-shadow: 0 0 7px color-mix(in srgb, var(--mc) 50%, transparent); }
+.th-fab-snap-metric.hi s { box-shadow: inset 0 1px 2px rgba(220, 170, 198, 0.16), 0 0 7px color-mix(in srgb, var(--mc) 40%, transparent); }
+.th-fab-snap-metric.heart { --mc: #ff8fae; }
+.th-fab-snap-metric.lust { --mc: #f584ac; }
+.th-fab-snap-metric.excite { --mc: #f5ac74; }
+.th-fab-snap-metric.sense { --mc: #c396ea; }
+.th-fab-snap-metric.shame { --mc: #93aaef; }
+/* 亲密记录：贴在头部行尾的小徽记，不混作第 6、7 个情感值 */
+.th-fab-snap-cnt { display: inline-flex; align-items: baseline; gap: 5px; font-size: 12px; line-height: 1.5; padding: 3px 10px; border-radius: 999px; color: #8f6fc4; background: linear-gradient(135deg, rgba(243, 236, 255, 0.95), rgba(234, 240, 255, 0.9)); border: 1px solid rgba(222, 208, 250, 0.95); font-family: var(--font-label, inherit); box-shadow: 0 1px 4px rgba(200, 186, 240, 0.2); }
+.th-fab-snap-cnt b { font-weight: 700; opacity: .85; font-size: 11px; }
+.th-fab-snap-cnt i { font-style: normal; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+/* 状态/衣物卡片：零截断，完整平铺换行 */
+/* 状态/衣物「双层小卡」：第一行名称加粗（+ 时长 / 破损三格），第二行元信息小字。
+   左侧 3px 色条 + 柔阴影，比原来的一行胶囊有质感；零截断，长文完整换行。 */
+.th-fab-snap-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 6px; min-width: 0; }
+.th-fab-snap-card {
+  --cc: #a583d8;
+  position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  padding: 5px 10px 5px 12px; border-radius: 11px;
+  font-size: 12.5px; line-height: 1.5;
+  background: linear-gradient(140deg, rgba(255,255,255,0.97), rgba(252,250,255,0.86));
+  border: 1px solid rgba(255,255,255,0.98);
+  box-shadow: 0 2px 8px rgba(214, 190, 226, 0.2), inset 0 1px 0 rgba(255,255,255,0.95);
+  transition: box-shadow .18s var(--ease-smooth, ease), transform .16s var(--ease-smooth, ease);
+}
+/* 左侧色条：状态紫 / 衣物青 / 破损档换色，一眼分类 */
+.th-fab-snap-card::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 0 3px 3px 0; background: var(--cc); opacity: .9; }
+.th-fab-snap-card:hover { transform: translateY(-1px); box-shadow: 0 5px 14px rgba(214, 178, 226, 0.28), inset 0 1px 0 rgba(255,255,255,0.95); }
+.th-fab-snap-card-r1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.th-fab-snap-card-r1 b { font-weight: 800; font-size: 13px; color: var(--cc); letter-spacing: .3px; word-break: break-word; }
+/* 时长/破损靠右，第一行右端不空着 */
+.th-fab-snap-card-r1 em { font-style: normal; margin-left: auto; flex: none; font-size: 11.5px; font-weight: 700; color: var(--cc); opacity: .85; background: rgba(255,255,255,0.75); border-radius: 999px; padding: 0 7px; }
+.th-fab-snap-card-r2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 7px; min-width: 0; color: #6b5266; }
+.th-fab-snap-card-r2 i { font-style: normal; font-size: 12px; opacity: .9; word-break: break-word; }
+/* 来源：前缀点，与效果文案区分开 */
+.th-fab-snap-card-r2 u { text-decoration: none; font-size: 11.5px; opacity: .72; }
+.th-fab-snap-card-r2 u::before { content: '·'; margin-right: 4px; opacity: .6; }
+.th-fab-snap-card-r2 em { font-style: normal; font-size: 11.5px; font-weight: 700; color: var(--cc); opacity: .9; }
+.th-fab-snap-card-st { --cc: #a583d8; }
+
+/* ─── 衣物小卡（重做）───────────────────────────────────────────
+   三行结构：① 衣架图标 + 名称 + 部位标签 ② 穿着胶囊 + 破损（三格 pip + 档名）③ 衣物状态一行。
+   破损四档各有自己的主色（--cc 驱动色条/名称/pip/胶囊），完好也算一档不再和"未知"共用中性色。
+   衣物组的网格比状态组宽一点：三行内容 + 部位标签，158px 会挤。 */
+.th-fab-snap-grp-cl .th-fab-snap-cards { grid-template-columns: repeat(auto-fill, minmax(184px, 1fr)); }
+.th-fab-snap-card-cl {
+  --cc: #4fa88a; --cbg: rgba(242, 253, 248, 0.82);
+  gap: 4px; padding: 7px 10px 7px 13px;
+  background: linear-gradient(140deg, rgba(255,255,255,0.97), var(--cbg));
+}
+.th-fab-snap-card-cl::before { top: 7px; bottom: 7px; width: 3.5px; opacity: 1; }
+/* ① 名称行：图标 + 名称 + 部位靠右 */
+.th-fab-snap-cl-r1 { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.th-fab-snap-cl-ico { flex: none; color: var(--cc); opacity: .85; }
+.th-fab-snap-cl-r1 b {
+  font-weight: 800; font-size: 12.5px; letter-spacing: .3px; color: #4a3a48;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.th-fab-snap-cl-part {
+  margin-left: auto; flex: none; font-size: 10.5px; font-weight: 700; line-height: 1.6;
+  padding: 0 6px; border-radius: 999px; color: #7c6a86;
+  background: rgba(255,255,255,0.82); border: 1px solid rgba(226, 216, 232, 0.9);
+}
+/* ② 穿着 + 破损：两块并排，中间不留空 */
+.th-fab-snap-cl-r2 { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.th-fab-snap-cl-wear {
+  flex: none; font-size: 10.5px; font-weight: 700; line-height: 1.7;
+  padding: 0 7px; border-radius: 999px; color: #5f8fbe;
+  background: rgba(233, 244, 255, 0.9); border: 1px solid rgba(198, 223, 247, 0.95);
+}
+.th-fab-snap-cl-dmg {
+  display: inline-flex; align-items: center; gap: 5px; margin-left: auto; flex: none;
+  font-size: 10.5px; font-weight: 800; line-height: 1.7; letter-spacing: .2px;
+  padding: 0 7px 0 6px; border-radius: 999px;
+  color: var(--cc);
+  background: linear-gradient(135deg, rgba(255,255,255,0.95), color-mix(in srgb, var(--cc) 10%, rgba(255,255,255,0.9)));
+  border: 1px solid color-mix(in srgb, var(--cc) 34%, rgba(255,255,255,0.9));
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--cc) 16%, transparent);
+}
+/* 破损三格 pip：完好=空三格，轻微/中度/严重依次点亮（点亮档带同色柔光） */
+.th-fab-snap-pips { text-decoration: none; display: inline-flex; gap: 2.5px; flex: none; }
+.th-fab-snap-pips i {
+  width: 8px; height: 4.5px; border-radius: 2.5px;
+  background: color-mix(in srgb, var(--cc) 15%, transparent);
+  transition: background .2s var(--ease-smooth, ease), box-shadow .2s var(--ease-smooth, ease);
+}
+/* ③ 衣物状态：整行浅底小字 + 前缀点，长文换行不截断 */
+.th-fab-snap-cl-state {
+  display: flex; align-items: baseline; gap: 5px; min-width: 0;
+  font-size: 11px; line-height: 1.55; color: #6b5266;
+  padding: 2.5px 8px 2.5px 7px; border-radius: 8px;
+  background: linear-gradient(120deg, rgba(255,255,255,0.86), color-mix(in srgb, var(--cc) 7%, rgba(255,255,255,0.7)));
+  border-left: 2.5px solid color-mix(in srgb, var(--cc) 48%, transparent);
+}
+.th-fab-snap-cl-state::before {
+  content: ''; flex: none; width: 4px; height: 4px; border-radius: 50%;
+  background: var(--cc); opacity: .75; transform: translateY(-1px);
+}
+.th-fab-snap-cl-state em { font-style: normal; min-width: 0; word-break: break-word; }
+/* 卡片 hover：色条拉长 + 同色描边，提示"这张卡可以悬停看外观详情" */
+.th-fab-snap-card-cl:hover {
+  border-color: color-mix(in srgb, var(--cc) 30%, rgba(255,255,255,0.98));
+  box-shadow: 0 5px 14px color-mix(in srgb, var(--cc) 22%, transparent), inset 0 1px 0 rgba(255,255,255,0.95);
+}
+.th-fab-snap-card-cl:hover::before { top: 4px; bottom: 4px; }
+.th-fab-snap-card-cl::before { transition: top .16s var(--ease-smooth, ease), bottom .16s var(--ease-smooth, ease); }
+/* 破损四色阶：完好(绿) → 轻微(金) → 中度(橙) → 严重(红) */
+.th-fab-snap-card-cl.dmg0 { --cc: #4fa88a; --cbg: rgba(242, 253, 248, 0.82); }
+.th-fab-snap-card-cl.dmg1 { --cc: #c19226; --cbg: rgba(255, 251, 236, 0.9); }
+.th-fab-snap-card-cl.dmg1 .th-fab-snap-pips i:nth-child(-n+1) { background: #e0b13e; box-shadow: 0 0 4px rgba(224, 177, 62, 0.5); }
+.th-fab-snap-card-cl.dmg2 { --cc: #dc8340; --cbg: rgba(255, 246, 236, 0.9); }
+.th-fab-snap-card-cl.dmg2 .th-fab-snap-pips i:nth-child(-n+2) { background: #ef9556; box-shadow: 0 0 4px rgba(239, 149, 86, 0.5); }
+.th-fab-snap-card-cl.dmg3 {
+  --cc: #e2607c; --cbg: rgba(255, 242, 245, 0.92);
+  box-shadow: 0 2px 8px rgba(240, 170, 190, 0.28), inset 0 1px 0 rgba(255,255,255,0.95);
+}
+.th-fab-snap-card-cl.dmg3 .th-fab-snap-pips i { background: #f2758f; box-shadow: 0 0 4px rgba(242, 117, 143, 0.55); }
+/* 严重破坏：档名胶囊极轻呼吸，扫一眼就能从一排卡里挑出来（reduced-motion 下自动停） */
+.th-fab-snap-card-cl.dmg3:not(.off) .th-fab-snap-cl-dmg { animation: th-fab-cl-pulse 2.2s ease-in-out infinite; }
+@keyframes th-fab-cl-pulse {
+  0%, 100% { box-shadow: 0 1px 3px rgba(226, 96, 124, 0.16); }
+  50% { box-shadow: 0 1px 8px rgba(226, 96, 124, 0.42); }
+}
+/* 脱下：整卡灰化 + 虚线框 + 名称划掉（压过四档色阶） */
+.th-fab-snap-card-cl.off,
+.th-fab-snap-card-cl.off.dmg0, .th-fab-snap-card-cl.off.dmg1,
+.th-fab-snap-card-cl.off.dmg2, .th-fab-snap-card-cl.off.dmg3 {
+  --cc: #a294ab; --cbg: rgba(244, 240, 246, 0.7);
+  background: rgba(244, 240, 246, 0.7); border: 1px dashed rgba(200, 190, 205, 0.9); box-shadow: none;
+}
+.th-fab-snap-card-cl.off .th-fab-snap-cl-r1 b { text-decoration: line-through; opacity: .75; }
+.th-fab-snap-card-cl.off .th-fab-snap-cl-wear { color: #8d7f95; background: rgba(255,255,255,0.6); border-color: rgba(206, 196, 211, 0.9); }
+.th-fab-snap-card-cl.off .th-fab-snap-pips i { background: rgba(0,0,0,0.07); }
+/* 出场：以贴球那一侧为 transform-origin，「从球里长出来」而非平移淡入 */
+.th-fab-pop-enter-active, .th-fab-pop-leave-active { transition: opacity .2s var(--ease-smooth, ease), transform .26s var(--ease-bounce, cubic-bezier(0.34,1.56,0.64,1)); }
+.th-fab-pop-enter-from, .th-fab-pop-leave-to { opacity: 0; transform: scale(0.9); }
+.th-fab-snap.on-left { transform-origin: right center; }
+.th-fab-snap:not(.on-left) { transform-origin: left center; }
+.th-fab-snap.on-left.th-fab-pop-enter-from, .th-fab-snap.on-left.th-fab-pop-leave-to { transform: translateX(10px) scale(0.9); }
+.th-fab-snap:not(.on-left).th-fab-pop-enter-from, .th-fab-snap:not(.on-left).th-fab-pop-leave-to { transform: translateX(-10px) scale(0.9); }
+/* NPC 卡 stagger 入场（--stagger 由 snapNpcStyle 给，最多累到第 7 张） */
+.th-fab-snap-npc { animation: th-fab-snap-rise .34s var(--ease-smooth, ease) both; animation-delay: var(--stagger, 0ms); }
+.th-fab-snap-ucard { animation: th-fab-snap-rise .3s var(--ease-smooth, ease) both; }
+@keyframes th-fab-snap-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .th-fab-pop-enter-active, .th-fab-pop-leave-active { transition: opacity .12s linear; }
+  .th-fab-pop-enter-from, .th-fab-pop-leave-to { transform: none; }
+  .th-fab-snap-npc, .th-fab-snap-ucard { animation: none; }
+  .th-fab-snap-card-cl.dmg3:not(.off) .th-fab-snap-cl-dmg { animation: none; }
+  .th-fab-snap-ava, .th-fab-snap-navdot, .th-fab-snap-npc { transition: none; }
+  .th-fab-snap-ava:hover, .th-fab-snap-navdot:hover, .th-fab-snap-npc:hover { transform: none; }
+}
+.th-fab-ball:active,
+.th-fab-dock.dragging .th-fab-ball { cursor: grabbing; transform: scale(0.95); }
+
+/* 去除呼吸光晕/浮光特效 */
+
+/* 悬浮球已改为透明轮廓 Q 版立绘（由 styles/04-panels-and-shell.css 统一控制）；皮肤切换通过更换预调色立绘实现。 */
+
+/* 第一颗卫星「世界」入口：惠惠的形象，悬停下滑淡入。
+   与主球同一套分离手法：不垫圆形底（图已抠成透明轮廓，垫底会退化成"头像贴徽章"），
+   只用 drop-shadow 白 1px 跟着真实 alpha 走 + 玫瑰柔影做浮起感。 */
+.th-fab-sat {
+  position: absolute;
+  top: 78px; left: 50%;   /* = BALL_SIZE(64) + 14 间距；改球尺寸时必须同步 */
+  width: 44px; height: 44px;
+  display: block;
+  cursor: pointer; padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(-8px) scale(0.7);
+  filter:
+    drop-shadow(0 0 1px rgba(255, 255, 255, 0.86))
+    drop-shadow(0 3px 7px rgba(150, 80, 110, 0.24));
+  transition: opacity .2s ease, transform .24s cubic-bezier(0.34,1.56,0.64,1), filter .2s ease;
+}
+.th-fab-sat.show { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0) scale(1); }
+.th-fab-sat:hover {
+  transform: translateX(-50%) translateY(-1px) scale(1.09) rotate(3deg);
+  filter:
+    drop-shadow(0 0 1px rgba(255, 255, 255, 0.95))
+    drop-shadow(0 5px 10px rgba(150, 80, 110, 0.3));
+}
+.th-fab-sat-art {
+  width: 100%; height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+/* 速览卡固定独立主题（浅色糖果），不跟随世界套件皮肤：
+   卡片虽是 dock 子节点，但这里不写任何 [data-skin] 覆盖，换球皮肤不改卡片配色。 */
+
+/* 主题变量：糖果粉（面板配色，单一主题） */
+.th-fab-panel {
+  --th-bg:        #fff8fc;
+  --th-fg:        #2d1b2e;
+  --th-fg-soft:   rgba(80, 50, 70, 0.65);
+  --th-fg-mute:   rgba(80, 50, 70, 0.55);
+  --th-accent:    #ff5a8a;
+  --th-accent-2:  #c88aff;
+  --th-surface:   rgba(255, 224, 236, 0.5);
+  --th-surface-2: rgba(255, 240, 246, 0.2);
+  --th-divider:   rgba(212, 165, 116, 0.18);
+  --th-btn-hover: rgba(255, 123, 157, 0.18);
+  /* 阴影：近（贴着边框的薄阴影）+ 远（大范围散射），双层更立体 */
+  --th-shadow-near: 0 2px 8px rgba(80, 30, 60, 0.12);
+  --th-shadow-far:  0 18px 60px rgba(80, 30, 60, 0.28);
+  --th-shadow:      var(--th-shadow-near), var(--th-shadow-far);
+  /* 描边：内层白边（模拟高光）+ 外层金色雾边（暖色延伸） */
+  --th-stroke-inner: 1px solid rgba(255, 255, 255, 0.55);
+  --th-stroke-outer: 1px solid rgba(212, 165, 116, 0.18);
+  /* 圆角分级：panel 24 / section 18 / block 14 / chip 10 */
+  --th-radius-panel:   24px;
+  --th-radius-section: 18px;
+  --th-radius-block:   14px;
+  --th-radius-chip:    10px;
+  --th-ball-a:    #ff7b9d;
+  --th-ball-b:    #c88aff;
+  --th-ball-shadow: rgba(160, 100, 140, 0.35);
+  transition: background .3s, color .3s, box-shadow .3s;
+}
+
+/* 主面板 */
+.th-fab-panel {
+  position: fixed;
+  z-index: 99999;
+  /* 圆角分级：panel 用最大档 */
+  border-radius: var(--th-radius-panel);
+  /* 双层描边：内白边 + 外金雾边（box-sizing: border-box 让 border 算入 width，不撑破布局） */
+  border:  var(--th-stroke-inner);
+  outline: var(--th-stroke-outer);
+  box-sizing: border-box;
+  /* 注意：不使用 backdrop-filter / transform / filter / perspective，否则会成为面板内 position:fixed
+     子元素的 containing block，导致弹窗 / 悬停提示 / 大图覆盖层定位错乱。 */
+  background: var(--th-bg);
+  box-shadow: var(--th-shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--th-fg);
+  font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+}
+.th-fab-panel.maximized {
+  border-radius: 10px;
+}
+.th-fab-panel.dragging,
+.th-fab-panel.resizing { user-select: none; }
+/* 右皇冠折叠正文：窗口高度收成"只剩顶栏"，展开时回到 :style 的 panelH。
+   缩放手柄在折叠态没有意义（高度不再由 panelH 决定）→ 只保留左右两侧。 */
+.th-fab-panel.folded { height: auto !important; }
+.th-fab-panel.folded .th-fab-resize.n,
+.th-fab-panel.folded .th-fab-resize.s,
+.th-fab-panel.folded .th-fab-resize.ne,
+.th-fab-panel.folded .th-fab-resize.nw,
+.th-fab-panel.folded .th-fab-resize.se,
+.th-fab-panel.folded .th-fab-resize.sw { display: none; }
+
+/* 折叠态：面板常驻但透明、不绘制、不拦截；只隐藏可见区，世界/图片 overlay 仍能弹出。
+   （overlay 是 position:fixed，面板无 transform/filter → 不成 containing block、不被 overflow:hidden 裁剪，照常全屏显示） */
+.th-fab-panel.collapsed {
+  pointer-events: none;
+  /* 粉白外壳对普通态使用了 !important；收起态必须同级且更具体，否则仍会绘制整块粉底。 */
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition: none !important;
+}
+.th-fab-panel.collapsed::before,
+.th-fab-panel.collapsed::after,
+.th-fab-panel.collapsed .th-fab-resize { display: none !important; }
+.th-fab-panel.collapsed .th-fab-panel-body,
+.th-fab-panel.collapsed :deep(.th-status-wrapper) {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+.th-fab-panel.collapsed :deep(.th-topbar),
+.th-fab-panel.collapsed :deep(.th-review-panel),
+.th-fab-panel.collapsed :deep(.th-main-wrap) { display: none !important; }
+/* 父级 pointer-events:none 需子级重开，折叠态里被打开的 overlay「内容」才能交互。
+   注意：只重开实际交互目标（世界机身 / 弹窗卡片），遮罩背景保持穿透（世界 phone 遮罩本就 none，点空白穿透到背后聊天）。 */
+.th-fab-panel.collapsed :deep(.th-modal-overlay-2 .th-modal-2),
+.th-fab-panel.collapsed :deep(.th-modal-overlay .th-modal),
+.th-fab-panel.collapsed :deep(.th-image-overlay .th-image-full),
+.th-fab-panel.collapsed :deep(.th-image-overlay .th-image-close) { pointer-events: auto; }
+
+/* v2：外框窄条（grip / 标题 / 最大化 / 收起）已删除，拖动手柄改成状态栏顶栏本身。
+   顶栏 cursor 由 status-bar.css 的 .th-topbar 规则给（grab / grabbing），
+   这里只负责「拖动中禁止选中」——见上面 .th-fab-panel.dragging。 */
+.th-fab-panel.dragging :deep(.th-topbar) { cursor: grabbing; }
+
+/* 状态栏宿主 */
+.th-fab-panel-body {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+  /* 让原本基于 max-height: 820px 的 .th-status-wrapper 在面板内自适应整个剩余高度 */
+  display: flex;
+  flex-direction: column;
+}
+/* 由于 .th-status-wrapper 自己有 padding/border-radius，这里给 body 透明背景由 wrapper 负责视觉 */
+.th-fab-panel-body :deep(.th-status-wrapper) {
+  max-height: none !important;
+  width: 100%;
+  flex: 1 1 auto;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+}
+.th-fab-panel-body :deep(.th-topbar-corner-br) { display: none; }
+
+/* 8 方向缩放手柄 */
+.th-fab-resize {
+  position: absolute;
+  z-index: 1;
+  background: transparent;
+  touch-action: none;
+}
+.th-fab-resize.n { left: 8px; right: 8px; top: 0; height: 6px; cursor: ns-resize; }
+.th-fab-resize.s { left: 8px; right: 8px; bottom: 0; height: 6px; cursor: ns-resize; }
+.th-fab-resize.e { top: 8px; bottom: 8px; right: 0; width: 6px; cursor: ew-resize; }
+.th-fab-resize.w { top: 8px; bottom: 8px; left: 0; width: 6px; cursor: ew-resize; }
+.th-fab-resize.ne { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.th-fab-resize.nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+.th-fab-resize.se { bottom: 0; right: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.th-fab-resize.sw { bottom: 0; left: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.th-fab-resize.se::after {
+  content: '';
+  position: absolute;
+  right: 3px; bottom: 3px;
+  width: 8px; height: 8px;
+  border-right: 2px solid rgba(160, 100, 140, 0.45);
+  border-bottom: 2px solid rgba(160, 100, 140, 0.45);
+  border-bottom-right-radius: 4px;
+}
+
+/* 过渡动画 */
+.th-fab-ball-enter-active,
+.th-fab-ball-leave-active { transition: opacity .18s, transform .18s; }
+.th-fab-ball-enter-from,
+.th-fab-ball-leave-to { opacity: 0; transform: scale(0.7); }

@@ -95,7 +95,7 @@ export type XmPlayer = {
 // ==================== 设置（对齐全 app 横切，对标糖心/B站）====================
 export type XmSettings = {
   useFloors: boolean; floorCount: number;
-  useWorldbook: boolean; worldbookEntryKeys: string[];
+  worldbookEntryKeys: string[];
   // 生态浓度（0-200 五档，读设置不写死；色情/肉欲作用于全 app 全分类）
   ecoActivity: number;   // 上新/开台热闹度
   ecoQuality: number;    // 内容质量·好评真实度（低=清一色彩虹屁，高=有真实差评/弃坑）
@@ -119,7 +119,7 @@ export type XmSettings = {
 };
 export const DEFAULT_XM_SETTINGS: XmSettings = {
   useFloors: true, floorCount: 6,
-  useWorldbook: true, worldbookEntryKeys: [],
+  worldbookEntryKeys: [],
   ecoActivity: 60, ecoQuality: 55, ecoHype: 55, ecoToxic: 25, ecoErotic: 45, ecoCarnal: 45,
   sleepDefaultMin: 30, hostFlirt: 3,
   pushOnLive: true, shareToWechat: true,
@@ -211,7 +211,7 @@ function blankPlayer(): XmPlayer {
   return { playing: false, positionSec: 0, rate: 1, loop: 'none', sleepTimerMin: 0 };
 }
 function blank(): XmData {
-  return { albums: [], comments: [], rooms: [], ranks: [], user: blankUser(), player: blankPlayer(), settings: { ...DEFAULT_XM_SETTINGS } };
+  return { albums: [], comments: [], rooms: [], ranks: [], user: blankUser(), player: blankPlayer(), settings: { ...DEFAULT_XM_SETTINGS, customCats: [...DEFAULT_XM_SETTINGS.customCats], catPrompts: { ...DEFAULT_XM_SETTINGS.catPrompts } } };
 }
 function read(): XmData {
   const d = readWorldJson<XmData>(WORLD_LS_KEYS.xmly, blank());
@@ -220,6 +220,7 @@ function read(): XmData {
   d.user = { ...blankUser(), ...(d.user || {}) };
   d.player = { ...blankPlayer(), ...(d.player || {}) };
   d.settings = { ...DEFAULT_XM_SETTINGS, ...(d.settings || {}) };
+  d.settings.customCats = Array.isArray(d.settings.customCats) ? d.settings.customCats.map(c => ({ ...c })) : [];
   d.settings.catPrompts = { ...XM_DEFAULT_CAT_PROMPTS, ...(d.settings.catPrompts || {}) };
   return d;
 }

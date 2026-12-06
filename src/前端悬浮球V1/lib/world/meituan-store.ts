@@ -1,4 +1,5 @@
 import { WORLD_LS_KEYS, readWorldJson, writeWorldJson } from './world-store';
+import { getWorldBalance, getWorldTxns, adjustWorldBalance } from './wallet-store';
 
 // ==================== 类型 ====================
 export type MtDish = { name: string; price: number; desc?: string; imgDesc?: string; cat?: string; hot?: boolean; spicy?: number };
@@ -40,6 +41,8 @@ export type MtOrder = {
   deliverFee: number;       // 配送费
   discount: number;         // 优惠减免（红包/神券）
   total: number;            // 实付
+  paidTotal?: number;       // 原始实付金额（退款上限）
+  refunded?: boolean;       // 是否已退款到账
   status: MtOrderStatus;
   addrSnapshot: string;     // 收货地址快照
   forWhom?: string;         // 投喂对象名（空=给自己）
@@ -64,7 +67,7 @@ export type MtMember = { signedDays: number; lastSignTs: number; points: number;
 // ==================== 设置 ====================
 export type MtSettings = {
   useFloors: boolean; floorCount: number;
-  useWorldbook: boolean; worldbookEntryKeys: string[];
+  worldbookEntryKeys: string[];
   // 生态浓度
   ecoCity: number;       // 城市烟火气（冷清↔繁华夜经济）
   ecoFlavor: number;     // 口味重口度（清淡养生↔重油重辣新奇特色）
@@ -85,7 +88,7 @@ export type MtSettings = {
 export const DEFAULT_MT_ADDRESS: MtAddress = { name: '', phone: '', region: '', detail: '' };
 export const DEFAULT_MT_SETTINGS: MtSettings = {
   useFloors: true, floorCount: 6,
-  useWorldbook: true, worldbookEntryKeys: [],
+  worldbookEntryKeys: [],
   ecoCity: 60, ecoFlavor: 50, ecoSpeed: 55, ecoActivity: 55, ecoErotic: 20, ecoCarnal: 30,
   balance: 5200,
   memoryEnabled: true, syncEnabled: false, autoInterval: 0, lastFloor: 0,
@@ -200,18 +203,18 @@ export const MT_DEFAULT_CAT_PROMPTS: Record<string, string> = {
   '肠胃用药': '【肠胃用药·买药】商家母题：肠胃不适常用药。菜单：肠胃药+益生菌+解暑。详情：适用症状+用法+提示就医。专业克制。评价：好评夸应急方便，差评嫌没效果。',
   '外用消炎': '【外用消炎·买药】商家母题：外伤消炎与护理。菜单：碘伏/创可贴/消炎药膏/纱布。详情：用途+用法+提示。专业克制。',
   '保健营养': '【保健营养·买药】商家母题：保健品营养补充。菜单：维生素/钙片/护肝/养生。详情：成分+适用人群+非药品提示。',
-  '计生情趣': '【计生情趣·买药】商家母题：成人计生与私密健康用品（避孕/私护/情趣周边，电商化含蓄）。菜单：计生用品+私密护理+情趣周边。详情：含蓄专业+私密包装+24h应急配送(深夜可达)。露骨程度严格跟随**色情度**(低则极含蓄健康向)，肉欲度仅影响很轻的氛围。评价：私密好物的含蓄测评+隐私包装+应急及时。全女性世界观。',
+  '计生情趣': '【计生情趣·买药】商家母题：成人计生与私密健康用品（避孕/私护/情趣周边，电商化含蓄）。菜单：计生用品+私密护理+情趣周边。详情：含蓄专业+私密包装+24h应急配送(深夜可达)。露骨程度严格跟随**色情度**(低则极含蓄健康向)，肉欲度仅影响很轻的氛围。评价：私密好物的含蓄测评+隐私包装+应急及时。',
   '世界观丹药': '【世界观丹药·特色】商家母题：本作世界观的疗伤/养生丹药，现代买药语气包装。菜单：丹药+灵药+功效钩子。详情：按设定资料描述品阶/功效/服法。评价结合世界观（修士实测）。',
   '餐饮代金券': '【餐饮代金券·到店团购】商家母题：到店餐饮的代金券/套餐券（火锅/烤肉/自助/正餐）。券面：套餐内容(几人份/含什么菜)+原价划线+团购价+有效期+使用规则(避开节假日/需预约)。详情：到店核销、适用门店、套餐明细。评价：好评夸划算菜品足，差评嫌限制多缺斤少两。买券后进「我的券」，到店核销 AI 生成到店体验。',
   'KTV酒吧': '【KTV酒吧·到店团购】商家母题：KTV欢唱套餐/酒吧畅饮券。券面：时段+包厢档次+酒水套餐+欢唱时长。详情：适用时段、是否含酒水、最低消费。评价：好评夸划算嗨，差评嫌限制时段加收费。',
-  '丽人SPA': '【丽人SPA·到店团购】商家母题：美容美甲/SPA水疗/美发的丽人套餐券。券面：项目内容+时长+技师档次+原价团购价。详情：适用项目、是否需预约、办卡推销。评价：好评夸手法好环境舒服，差评嫌推销凶。全女性向。私密/暧昧氛围跟随双滑块（仍是正规丽人项目，越界部分归「私密配送」）。',
+  '丽人SPA': '【丽人SPA·到店团购】商家母题：美容美甲/SPA水疗/美发的丽人套餐券。券面：项目内容+时长+技师档次+原价团购价。详情：适用项目、是否需预约、办卡推销。评价：好评夸手法好环境舒服，差评嫌推销凶。私密/暧昧氛围跟随双滑块（仍是正规丽人项目，越界部分归「私密配送」）。',
   '密室剧本杀': '【密室剧本杀·到店团购】商家母题：密室逃脱/剧本杀场次券。券面：主题+人数+时长+难度+恐怖/情感向。详情：适用场次、是否需组队、剧本简介。评价：好评夸沉浸刺激NPC给力，差评嫌剧情拉胯。',
   '电影演出': '【电影演出·到店团购】商家母题：电影票/演出/展览门票。券面：影片/演出+场次+座位档次。详情：适用影院、兑换方式。评价：好评夸方便实惠，差评嫌场次少。',
   '足疗按摩': '【足疗按摩·到店团购】商家母题：正规足疗/推拿/采耳的到店套餐券。券面：项目+时长+技师。详情：适用门店、是否需预约。评价：好评夸解乏手法好，差评嫌环境一般推销。',
-  '上门按摩': '【上门按摩·私密配送】商家母题：上门按摩/推拿/SPA（成人向氛围，全女性百合世界观）。卡片：技师昵称+项目+时长+上门费+技师形象描述。露骨直白程度严格跟随**色情度**，肉体诱惑/氛围(身材/姿态/暧昧)跟随**肉欲度**。详情：上门流程+私密+技师形象(吃双滑块)。评价：含蓄到大胆按色情度调，技师服务体验。皆为虚构表演。',
-  '陪伴服务': '【陪伴服务·私密配送】商家母题：上门陪伴/陪聊陪玩（成人向暧昧氛围，全女性向）。卡片：陪伴者昵称+服务内容+时长+形象描述。诱惑/肉欲表现跟肉欲度，露骨跟色情度。详情：服务内容(吃双滑块由暧昧到露骨)+上门+形象。评价：体验反馈按双滑块调浓度。皆为虚构。',
-  '情趣到家': '【情趣到家·私密配送】商家母题：情趣用品/成人玩具的即时配送（30分钟达，深夜应急）。卡片：商品+私密包装+极速达。露骨跟色情度、诱惑氛围跟肉欲度。详情：私密包装+骑手不知情+深夜可达。评价：应急及时、隐私包装、商品体验(按双滑块)。全女性世界观。',
-  '深夜special': '【深夜special·私密配送】商家母题：深夜限定的成人向上门/配送服务（深夜才出现）。卡片：限定服务+深夜钩子+形象/内容描述。露骨跟色情度、肉欲表现跟肉欲度，可拉到上限。详情：深夜限定+私密+上门或配送。评价：按双滑块调浓度。皆为虚构表演，全女性百合向。',
+  '上门按摩': '【上门按摩·私密配送】商家母题：上门按摩/推拿/SPA（成人向氛围，性别遵循全局设置）。卡片：技师昵称+项目+时长+上门费+技师形象描述。露骨直白程度严格跟随**色情度**，肉体诱惑/氛围(身材/姿态/暧昧)跟随**肉欲度**。详情：上门流程+私密+技师形象(吃双滑块)。评价：含蓄到大胆按色情度调，技师服务体验。皆为虚构表演。',
+  '陪伴服务': '【陪伴服务·私密配送】商家母题：上门陪伴/陪聊陪玩（成人向暧昧氛围，性别遵循全局设置）。卡片：陪伴者昵称+服务内容+时长+形象描述。诱惑/肉欲表现跟肉欲度，露骨跟色情度。详情：服务内容(吃双滑块由暧昧到露骨)+上门+形象。评价：体验反馈按双滑块调浓度。皆为虚构。',
+  '情趣到家': '【情趣到家·私密配送】商家母题：情趣用品/成人玩具的即时配送（30分钟达，深夜应急）。卡片：商品+私密包装+极速达。露骨跟色情度、诱惑氛围跟肉欲度。详情：私密包装+骑手不知情+深夜可达。评价：应急及时、隐私包装、商品体验(按双滑块)。',
+  '深夜special': '【深夜special·私密配送】商家母题：深夜限定的成人向上门/配送服务（深夜才出现）。卡片：限定服务+深夜钩子+形象/内容描述。露骨跟色情度、肉欲表现跟肉欲度，可拉到上限。详情：深夜限定+私密+上门或配送。评价：按双滑块调浓度，性别遵循全局设置。皆为虚构表演。',
   // —— 新增分类默认提示词 ——
   '粤菜港式': '【粤菜港式】商家母题：茶餐厅/烧腊/煲仔饭/港式点心的粤味外卖。菜单：招牌烧腊双拼+煲仔饭+丝袜奶茶+菠萝油+例汤。详情：镬气/是否现烧/配送保温。评价：好评夸地道够镬气，差评嫌肉柴凉了油腻。',
   '西北菜': '【西北菜】商家母题：面食/牛羊肉/馍馍的西北风味。菜单：招牌拉面/揪面片+手抓羊肉+肉夹馍+胡辣汤。详情：分量足/辣度/面劲道。评价：好评夸量大实在够劲，差评嫌咸腻膻味重。',
@@ -222,13 +225,13 @@ export const MT_DEFAULT_CAT_PROMPTS: Record<string, string> = {
   '养生茶饮': '【养生茶饮】商家母题：桃胶银耳羹/五红汤/中式养生茶的养生饮品。菜单：招牌养生饮+滋补组合+四季限定。详情：功效钩子(养生话术)/温和克制/温热配送。评价：好评夸温润养人不甜腻，差评嫌寡淡智商税。',
   '熟食卤味': '【熟食卤味·买菜】商家母题：卤味/酱货/凉拌熟食的即食熟食店。菜单：招牌卤味拼盘+酱货+凉菜+可称重。详情：现卤/份量/真空配送。评价：好评夸入味下酒解馋，差评嫌咸柴不新鲜。',
   '进口零食': '【进口零食·买菜】商家母题：进口/网红零食饮料的零食铺。菜单：网红零食+进口饮料+组合装。详情：品牌/保质期/组合优惠。评价：好评夸嘴巴不寂寞种草成功，差评嫌临期贵踩雷。',
-  '妇科私护': '【妇科私护·买药】商家母题：女性私密护理与妇科常用健康用品（含蓄专业健康向）。菜单：私护洗液+护理用品+健康检测。详情：成分+适用+私密包装+用药提示。文案专业克制。全女性世界观。评价：好评夸贴心私密送得快，差评嫌缺货。',
+  '妇科私护': '【妇科私护·买药】商家母题：私密护理与妇科常用健康用品（含蓄专业健康向）。菜单：私护洗液+护理用品+健康检测。详情：成分+适用+私密包装+用药提示。文案专业克制。评价：好评夸贴心私密送得快，差评嫌缺货。',
   '医疗器械': '【医疗器械·买药】商家母题：体温计/血压计/护理器械等家用医疗器械。菜单：常用器械+护理耗材。详情：品牌/用途/使用说明。专业克制。评价：好评夸应急实用，差评嫌不准贵。',
-  '健身运动': '【健身运动·到店团购】商家母题：健身房/瑜伽/普拉提的体验课与私教团购券。券面：课程内容+次数+时长+适用门店。详情：预约/私教推销/环境。评价：好评夸教练专业环境好，差评嫌推销凶器械旧。全女性向。',
+  '健身运动': '【健身运动·到店团购】商家母题：健身房/瑜伽/普拉提的体验课与私教团购券。券面：课程内容+次数+时长+适用门店。详情：预约/私教推销/环境。评价：好评夸教练专业环境好，差评嫌推销凶器械旧。',
   '洗浴汗蒸': '【洗浴汗蒸·到店团购】商家母题：温泉/汗蒸/洗浴中心的到店套餐券。券面：项目+时长+含餐/搓澡+档次。详情：适用时段/是否需预约/环境。评价：好评夸解乏舒服环境好，差评嫌人多推销。正规向，越界归私密配送。',
   '亲子游乐': '【亲子游乐·到店团购】商家母题：儿童乐园/亲子手工/游泳馆的亲子套餐券。券面：项目+适用年龄+人数+时长。详情：适用场次/是否需陪同。评价：好评夸孩子玩疯了值，差评嫌人挤设施旧。清水向。',
-  '美容美发': '【美容美发·到店团购】商家母题：美发/美甲/皮肤管理的丽人到店券。券面：项目+时长+技师档次+原价团购价。详情：预约/是否含产品/办卡推销。评价：好评夸手法好出片，差评嫌推销凶效果一般。全女性向。',
-  '贴身女仆': '【贴身女仆·私密配送】商家母题：上门家政/贴身陪侍（成人向暧昧氛围，全女性百合世界观，皆为虚构表演）。卡片：女仆昵称+服务内容+时长+形象描述。露骨直白程度严格跟随**色情度**，肉体诱惑与氛围(身材/姿态/暧昧)跟随**肉欲度**，深夜可达。详情：上门流程+私密+形象(吃双滑块)。评价：体验反馈按双滑块调浓度。皆为虚构表演。',
+  '美容美发': '【美容美发·到店团购】商家母题：美发/美甲/皮肤管理的丽人到店券。券面：项目+时长+技师档次+原价团购价。详情：预约/是否含产品/办卡推销。评价：好评夸手法好出片，差评嫌推销凶效果一般。',
+  '贴身女仆': '【贴身女仆·私密配送】商家母题：上门家政/贴身陪侍（成人向暧昧氛围，性别遵循全局设置，皆为虚构表演）。卡片：陪侍昵称+服务内容+时长+形象描述。露骨直白程度严格跟随**色情度**，肉体诱惑与氛围(身材/姿态/暧昧)跟随**肉欲度**，深夜可达。详情：上门流程+私密+形象(吃双滑块)。评价：体验反馈按双滑块调浓度。皆为虚构表演。',
 };
 
 // __MT_SECTION_CAT_TEMPLATES__
@@ -260,8 +263,13 @@ type MtData = {
   settings: MtSettings;
 };
 function rid(p: string): string { return `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`; }
+function normalizeRating(value: unknown, fallback: number): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(0, Math.min(5, n)) : fallback;
+}
+function roundMoney2(n: number): number { return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0; }
 function blank(): MtData {
-  return { shops: [], reviews: [], cart: [], orders: [], coupons: [], txns: [], notices: [], member: { signedDays: 0, lastSignTs: 0, points: 0, lotteryLeft: 1 }, settings: { ...DEFAULT_MT_SETTINGS } };
+  return { shops: [], reviews: [], cart: [], orders: [], coupons: [], txns: [], notices: [], member: { signedDays: 0, lastSignTs: 0, points: 0, lotteryLeft: 1 }, settings: { ...DEFAULT_MT_SETTINGS, address: { ...DEFAULT_MT_ADDRESS }, customCats: [...DEFAULT_MT_SETTINGS.customCats], catPrompts: { ...DEFAULT_MT_SETTINGS.catPrompts } } };
 }
 function read(): MtData {
   const d = readWorldJson<MtData>(WORLD_LS_KEYS.meituan, blank());
@@ -270,7 +278,24 @@ function read(): MtData {
   d.member = { ...{ signedDays: 0, lastSignTs: 0, points: 0, lotteryLeft: 1 }, ...(d.member || {}) };
   d.settings = { ...DEFAULT_MT_SETTINGS, ...(d.settings || {}) };
   d.settings.address = { ...DEFAULT_MT_ADDRESS, ...(d.settings.address || {}) };
+  d.settings.customCats = Array.isArray(d.settings.customCats) ? d.settings.customCats.map(c => ({ ...c })) : [];
   d.settings.catPrompts = { ...MT_DEFAULT_CAT_PROMPTS, ...(d.settings.catPrompts || {}) };
+  let repaired = false;
+  if (d.shops.some(shop => normalizeRating(shop.rating, 4.7) !== shop.rating)) {
+    repaired = true;
+    d.shops = d.shops.map(shop => {
+      const rating = normalizeRating(shop.rating, 4.7);
+      return rating === shop.rating ? shop : { ...shop, rating };
+    });
+  }
+  if (d.reviews.some(review => normalizeRating(review.rating, 5) !== review.rating)) {
+    repaired = true;
+    d.reviews = d.reviews.map(review => {
+      const rating = normalizeRating(review.rating, 5);
+      return rating === review.rating ? review : { ...review, rating };
+    });
+  }
+  if (repaired) writeWorldJson(WORLD_LS_KEYS.meituan, d);
   return d;
 }
 function write(d: MtData): void { writeWorldJson(WORLD_LS_KEYS.meituan, d); }
@@ -296,7 +321,7 @@ export function addShops(list: Partial<MtShop>[], section: string, cat: string):
   for (const s of list) {
     const shop: MtShop = {
       id: s.id || rid('ms'), name: s.name || '商家', section: s.section || section, cat: s.cat || cat,
-      rating: typeof s.rating === 'number' ? s.rating : 4.7, monthSold: s.monthSold || '0',
+      rating: normalizeRating(s.rating, 4.7), monthSold: s.monthSold || '0',
       deliverFee: typeof s.deliverFee === 'number' ? s.deliverFee : 3, deliverMin: typeof s.deliverMin === 'number' ? s.deliverMin : 20,
       deliverTime: s.deliverTime || '30分钟', distance: s.distance || '1.5km', notice: s.notice,
       promo: Array.isArray(s.promo) ? s.promo : [], coverDesc: s.coverDesc,
@@ -318,7 +343,8 @@ export function getReviews(shopId: string): MtReview[] { return read().reviews.f
 export function addReviews(shopId: string, list: Partial<MtReview>[]): MtReview[] {
   const d = read(); const added: MtReview[] = [];
   for (const r of list) {
-    const rv: MtReview = { id: r.id || rid('mr'), shopId, author: r.author || '匿名食客', authorRef: r.authorRef, rating: typeof r.rating === 'number' ? r.rating : 5, content: r.content || '', showImgDesc: r.showImgDesc, reply: r.reply, isBad: r.isBad ?? ((r.rating ?? 5) <= 2), ts: Date.now() - Math.floor(Math.random() * 86400000 * 20) };
+    const rating = normalizeRating(r.rating, 5);
+    const rv: MtReview = { id: r.id || rid('mr'), shopId, author: r.author || '匿名食客', authorRef: r.authorRef, rating, content: r.content || '', showImgDesc: r.showImgDesc, reply: r.reply, isBad: r.isBad ?? (rating <= 2), ts: Date.now() - Math.floor(Math.random() * 86400000 * 20) };
     d.reviews.push(rv); added.push(rv);
   }
   write(d); return added;
@@ -340,18 +366,31 @@ export function setCartQty(shopId: string, dishName: string, qty: number): void 
   write(d);
 }
 export function clearCart(): void { const d = read(); d.cart = []; write(d); }
-export function cartTotal(): number { return read().cart.reduce((n, i) => n + i.price * i.qty, 0); }
+export function cartTotal(): number { return roundMoney2(read().cart.reduce((n, i) => n + i.price * i.qty, 0)); }
 
 // __MT_DATA_LAYER_2__
-// ---- 钱包 / 流水 ----
-export function getBalance(): number { return read().settings.balance; }
-export function getTxns(): MtTxn[] { return read().txns.slice().sort((a, b) => b.ts - a.ts); }
-function pushTxn(d: MtData, amount: number, label: string, kind: MtTxn['kind']): void {
-  d.settings.balance = Math.max(0, Math.round((d.settings.balance + amount) * 100) / 100);
-  d.txns.unshift({ id: rid('mtx'), ts: Date.now(), amount, balanceAfter: d.settings.balance, label, kind });
-  if (d.txns.length > 200) d.txns = d.txns.slice(0, 200);
+// ---- 钱包 / 流水（接入统一世界总钱包） ----
+export function getBalance(): number { return getWorldBalance(); }
+export function getTxns(): MtTxn[] {
+  return getWorldTxns(200).map(t => ({
+    id: t.id, ts: t.ts, amount: t.amount, balanceAfter: t.balanceAfter, label: t.label,
+    kind: (t.kind === 'recharge' || t.kind === 'spend' || t.kind === 'refund') ? t.kind : (t.amount >= 0 ? 'recharge' : 'spend'),
+  }));
 }
-export function recharge(amount: number): void { const d = read(); pushTxn(d, Math.abs(amount), '充值', 'recharge'); write(d); }
+function pushTxn(d: MtData, amount: number, label: string, kind: MtTxn['kind']): boolean {
+  const amt = roundMoney2(amount);
+  const res = adjustWorldBalance(amt, { app: 'meituan', label, kind, allowOverdraft: amt >= 0 });
+  d.settings.balance = res.balance;
+  if (!res.ok) return false;
+  d.txns.unshift({ id: res.txn?.id || rid('mtx'), ts: Date.now(), amount: amt, balanceAfter: res.balance, label, kind });
+  if (d.txns.length > 200) d.txns = d.txns.slice(0, 200);
+  return true;
+}
+export function recharge(amount: number): void {
+  if (!Number.isFinite(amount) || amount <= 0) return;
+  const d = read();
+  if (pushTxn(d, Math.abs(amount), '充值', 'recharge')) write(d);
+}
 
 // ---- 订单（外卖）----
 export function getOrders(): MtOrder[] { return read().orders.slice().sort((a, b) => b.createdAt - a.createdAt); }
@@ -362,20 +401,27 @@ export function placeOrder(opts: {
   forWhom?: string; forContactRef?: string; addr?: string;
 }): { ok: boolean; order?: MtOrder; reason?: string } {
   const d = read();
-  const goods = opts.items.reduce((n, i) => n + i.price * i.qty, 0);
-  const total = Math.max(0, Math.round((goods + opts.packFee + opts.deliverFee - opts.discount) * 100) / 100);
-  if (total > d.settings.balance) return { ok: false, reason: '余额不足，请先充值' };
+  const goods = roundMoney2(opts.items.reduce((n, i) => n + Math.max(0, Number(i.price) || 0) * Math.max(0, Number(i.qty) || 0), 0));
+  const packFee = Math.max(0, roundMoney2(Number(opts.packFee) || 0));
+  const deliverFee = Math.max(0, roundMoney2(Number(opts.deliverFee) || 0));
+  const discount = Math.max(0, roundMoney2(Number(opts.discount) || 0));
+  const total = Math.max(0, roundMoney2(goods + packFee + deliverFee - discount));
+  if (total > getWorldBalance()) return { ok: false, reason: '世界总钱包余额不足，请先充值' };
+  const paidOk = pushTxn(d, -total, `${opts.forWhom ? '投喂' + opts.forWhom + '·' : ''}${opts.shopName}`, 'spend');
+  if (!paidOk) return { ok: false, reason: '世界总钱包余额不足，请先充值' };
   const a = d.settings.address;
   const order: MtOrder = {
     id: rid('mo'), shopId: opts.shopId, shopName: opts.shopName, items: opts.items.slice(),
-    goods, packFee: opts.packFee, deliverFee: opts.deliverFee, discount: opts.discount, total, status: 'pending',
+    goods, packFee, deliverFee, discount, total, paidTotal: total, refunded: false, status: 'pending',
     addrSnapshot: opts.addr || (a.name ? `${a.name} ${a.phone} ${a.region}${a.detail}` : '默认地址'),
     forWhom: opts.forWhom, forContactRef: opts.forContactRef,
     track: [{ ts: Date.now(), text: '订单已提交，等待商家接单' }],
     createdAt: Date.now(),
   };
   d.orders.unshift(order);
-  pushTxn(d, -total, `${opts.forWhom ? '投喂' + opts.forWhom + '·' : ''}${opts.shopName}`, 'spend');
+  // 兑现下单攒积分与霸王餐抽奖机会
+  d.member.lotteryLeft = (d.member.lotteryLeft || 0) + 1;
+  d.member.points = (d.member.points || 0) + Math.max(5, Math.floor(total / 10));
   d.cart = d.cart.filter(c => c.shopId !== opts.shopId);
   write(d); return { ok: true, order };
 }
@@ -387,21 +433,26 @@ export function addRiderChat(id: string, who: 'me' | 'rider', text: string): voi
   (o.riderChat ||= []).push({ who, text, ts: Date.now() }); write(d);
 }
 export function refundOrder(id: string): void {
-  const d = read(); const o = d.orders.find(x => x.id === id); if (!o || o.status === 'refunding' || o.status === 'closed') return;
+  const d = read(); const o = d.orders.find(x => x.id === id); if (!o || o.refunded || o.status === 'refunding' || o.status === 'closed') return;
   o.status = 'refunding'; o.track.unshift({ ts: Date.now(), text: '退款申请已提交，等待商家处理' }); write(d);
 }
 export function confirmRefund(id: string): void {
-  const d = read(); const o = d.orders.find(x => x.id === id); if (!o) return;
-  o.status = 'closed'; pushTxn(d, o.total, `退款 ${o.shopName}`, 'refund'); o.track.unshift({ ts: Date.now(), text: '退款成功，金额已退回余额' }); write(d);
+  const d = read(); const o = d.orders.find(x => x.id === id); if (!o || o.status !== 'refunding' || o.refunded) return;
+  const refundAmt = Math.max(0, roundMoney2(typeof o.paidTotal === 'number' && Number.isFinite(o.paidTotal) ? Math.min(o.total, o.paidTotal) : o.total));
+  o.status = 'closed';
+  o.refunded = true;
+  if (refundAmt > 0) pushTxn(d, refundAmt, `退款 ${o.shopName}`, 'refund');
+  o.track.unshift({ ts: Date.now(), text: '退款成功，金额已退回余额' }); write(d);
 }
 export function markReviewed(id: string): void { const d = read(); const o = d.orders.find(x => x.id === id); if (o) { o.reviewed = true; write(d); } }
 
 // ---- 订单编辑 ----
-function recalcTotal(o: MtOrder): void { o.goods = o.items.reduce((n, i) => n + i.price * i.qty, 0); o.total = Math.max(0, Math.round((o.goods + o.packFee + o.deliverFee - o.discount) * 100) / 100); }
+function recalcTotal(o: MtOrder): void { o.goods = roundMoney2(o.items.reduce((n, i) => n + i.price * i.qty, 0)); o.total = Math.max(0, roundMoney2(o.goods + o.packFee + o.deliverFee - o.discount)); }
 export function editOrderItemQty(id: string, dishName: string, qty: number): void {
-  const d = read(); const o = d.orders.find(x => x.id === id); if (!o) return;
+  const d = read(); const o = d.orders.find(x => x.id === id); if (!o || o.refunded || o.status === 'refunding' || o.status === 'closed') return;
+  if (typeof o.paidTotal !== 'number' || !Number.isFinite(o.paidTotal)) o.paidTotal = o.total;
   const it = o.items.find(i => i.dishName === dishName); if (!it) return;
-  if (qty <= 0) o.items = o.items.filter(i => i.dishName !== dishName); else it.qty = qty;
+  if (qty <= 0) o.items = o.items.filter(i => i.dishName !== dishName); else it.qty = Math.trunc(qty);
   recalcTotal(o); write(d);
 }
 export function editOrderAddr(id: string, addr: string): void { const d = read(); const o = d.orders.find(x => x.id === id); if (o) { o.addrSnapshot = addr; write(d); } }
@@ -414,9 +465,21 @@ export function deleteOrder(id: string): void { const d = read(); d.orders = d.o
 export function getCoupons(): MtCoupon[] { return read().coupons.slice().sort((a, b) => b.boughtAt - a.boughtAt); }
 export function buyCoupon(c: Omit<MtCoupon, 'id' | 'status' | 'boughtAt'>): { ok: boolean; coupon?: MtCoupon; reason?: string } {
   const d = read();
-  if (c.price > d.settings.balance) return { ok: false, reason: '余额不足' };
-  const coupon: MtCoupon = { id: rid('mc'), status: 'unused', boughtAt: Date.now(), ...c };
-  d.coupons.unshift(coupon); pushTxn(d, -c.price, `团购 ${c.title}`, 'spend'); write(d); return { ok: true, coupon };
+  const price = Math.max(0, roundMoney2(Number(c.price)));
+  if (!Number.isFinite(c.price) || c.price < 0) return { ok: false, reason: '团购价格无效' };
+  if (price > getWorldBalance()) return { ok: false, reason: '世界总钱包余额不足，请先充值' };
+  if (price > 0 && !pushTxn(d, -price, `团购 ${c.title}`, 'spend')) return { ok: false, reason: '世界总钱包余额不足，请先充值' };
+  const coupon: MtCoupon = { id: rid('mc'), status: 'unused', boughtAt: Date.now(), ...c, price };
+  d.coupons.unshift(coupon); write(d); return { ok: true, coupon };
+}
+export function grantRedPacketVoucher(amt: number, title: string): MtCoupon {
+  const d = read();
+  const coupon: MtCoupon = {
+    id: rid('mc'), shopId: '__redpacket__', shopName: '美团全平台通用',
+    title, price: Math.max(1, Math.round(amt)), desc: '下单时自动抵扣最高可用神券',
+    section: 'redpacket', status: 'unused', boughtAt: Date.now(),
+  };
+  d.coupons.unshift(coupon); write(d); return coupon;
 }
 export function useCoupon(id: string): void { const d = read(); const c = d.coupons.find(x => x.id === id); if (c && c.status === 'unused') { c.status = 'used'; c.usedAt = Date.now(); write(d); } }
 

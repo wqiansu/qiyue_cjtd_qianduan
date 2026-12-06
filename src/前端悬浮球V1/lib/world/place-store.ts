@@ -7,7 +7,7 @@
 // 数据落 _th_world_places_v1（纳入 _th_world_ 前缀整包导出）。纯数据 + 纯函数。
 // 历史迁移：首次读取时，把旧 _th_world_wstate_v1.places 搬过来（一次性），之后世界态不再存 places。
 // ============================================================================
-import { readWorldJson, writeWorldJson, WORLD_LS_KEYS } from './world-store';
+import { readWorldJson, readWorldRaw, writeWorldJson, hasPendingWorldWrite, WORLD_LS_KEYS } from './world-store';
 
 export const PLACES_LS_KEY = '_th_world_places_v1';
 const CAP_PLACES = 24;
@@ -17,6 +17,7 @@ export type WPlace = {
   busy: string;               // 这地方最近在发生什么/谁常来
   mood: string;               // 此处的氛围
   who?: string;               // 常驻/近来出没的人（取自设定花名册，非正文主角）
+  traces?: string;            // 留在现场的可感知痕迹/物件/余温（可供后来者发现）
   wbKey?: string;             // 绑定的世界书条目 key（book␟entry），推演时注入该地点设定
   updatedAt?: number;
 };
@@ -34,6 +35,7 @@ function normPlace(x: any): WPlace {
   return {
     name: String(x?.name || ''), busy: String(x?.busy || ''), mood: String(x?.mood || ''),
     who: x?.who ? String(x.who) : undefined,
+    traces: x?.traces ? String(x.traces) : undefined,
     wbKey: x?.wbKey ? String(x.wbKey) : undefined,
     updatedAt: typeof x?.updatedAt === 'number' ? x.updatedAt : undefined,
   };
@@ -49,7 +51,7 @@ function normalize(s: any): PlacesState {
 }
 
 let _cache: PlacesState | null = null;
-let _placesRaw: string | null = null;
+let _placesRaw: string | null | undefined = null;
 
 // 历史迁移：把旧世界态里的 places 搬到独立存储（只做一次）。
 function migrateFromWstate(cur: PlacesState): PlacesState {
@@ -68,22 +70,29 @@ function migrateFromWstate(cur: PlacesState): PlacesState {
 }
 
 export function getPlacesState(): PlacesState {
-  const raw = localStorage.getItem(PLACES_LS_KEY);
-  if (_cache && raw === _placesRaw) return _cache;
-  _placesRaw = raw;
+  const raw = readWorldRaw(PLACES_LS_KEY);
+  if (raw === undefined && _cache) return _cache;
+  const pending = hasPendingWorldWrite(PLACES_LS_KEY);
+  if (_cache && !pending && raw === _placesRaw) return _cache;
   let s = normalize(readWorldJson<any>(PLACES_LS_KEY, null));
+  const wasMigrated = !!s.migrated;
   s = migrateFromWstate(s);
   _cache = s;
-  // 迁移后落盘，标记 migrated，避免每次都读旧 wstate
-  writeWorldJson(PLACES_LS_KEY, s);
-  _placesRaw = localStorage.getItem(PLACES_LS_KEY);
+  // 仅首次迁移时落盘标记 migrated，已迁移的纯只读查询不重复写 localStorage
+  if (!wasMigrated && !pending) {
+    const saved = writeWorldJson(PLACES_LS_KEY, s);
+    _placesRaw = saved ? readWorldRaw(PLACES_LS_KEY) : undefined;
+  } else {
+    _placesRaw = pending ? undefined : raw;
+  }
   return s;
 }
 export function savePlacesState(s: PlacesState): void {
   s.updatedAt = Date.now();
   const n = normalize({ ...s, migrated: true });
-  _cache = n; writeWorldJson(PLACES_LS_KEY, n);
-  _placesRaw = localStorage.getItem(PLACES_LS_KEY);
+  _cache = n;
+  const saved = writeWorldJson(PLACES_LS_KEY, n);
+  _placesRaw = saved ? readWorldRaw(PLACES_LS_KEY) : undefined;
 }
 export function getPlaces(): WPlace[] { return getPlacesState().places; }
 
@@ -118,6 +127,7 @@ export function mergePlacesUpdate(update: any): WPlace[] {
       if (np.busy) hit.busy = np.busy;
       if (np.mood) hit.mood = np.mood;
       if (np.who) hit.who = np.who;
+      if (np.traces !== undefined) hit.traces = np.traces;
       hit.updatedAt = Date.now();
     } else {
       // 允许 AI 补充未绑定的场景地点

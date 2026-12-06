@@ -57,6 +57,42 @@ export function getRecordByContact(contactId: string): CallRecord | undefined {
   return read().records.find(r => r.contactId === contactId);
 }
 
+export function createRecord(p: { contactId?: string; peerName: string; missed?: boolean }): CallRecord {
+  const d = read();
+  const r: CallRecord = {
+    id: rid('call'),
+    contactId: p.contactId,
+    peerName: p.peerName,
+    lastTs: Date.now(),
+    missed: !!p.missed,
+    lines: [],
+  };
+  d.records.push(r);
+  if (d.records.length > 80) d.records = d.records.slice(-80);
+  write(d);
+  return r;
+}
+
+export function getMissedCount(): number {
+  return read().records.filter(r => !!r.missed).length;
+}
+
+export function clearMissed(recordId: string): void {
+  const d = read();
+  const r = d.records.find(x => x.id === recordId);
+  if (!r || !r.missed) return;
+  r.missed = false;
+  write(d);
+}
+
+export function deleteLine(recordId: string, lineId: string): void {
+  const d = read();
+  const r = d.records.find(x => x.id === recordId);
+  if (!r) return;
+  r.lines = r.lines.filter(l => l.id !== lineId);
+  write(d);
+}
+
 export function ensureRecord(p: { contactId?: string; peerName: string }): CallRecord {
   const d = read();
   let r = p.contactId ? d.records.find(x => x.contactId === p.contactId) : d.records.find(x => x.peerName === p.peerName);

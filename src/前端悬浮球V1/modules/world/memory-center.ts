@@ -6,40 +6,46 @@
 // 固定三层压缩：关键设定 pinned（旁路·永不压缩·必带）+ 远期 longterm（主线）+ 中期 mid + 近期 shortterm
 //   + 未了之事 unfinished（旁路·永不压缩·直到标已了）。raw 原话留各会话（即时语境不串味）。
 import { esc, escAttr, qs } from '../../lib/dom-utils';
-import { openModal2 } from '../../status-bar-init';
+import { openModal2 } from '../../lib/status-bar-bridge';
 import { iconHtml } from '../../lib/icons';
 import { phoneShellHtml, startPhoneClock } from '../../lib/world/phone-shell';
-import { getWorldConfig, saveWorldConfig, getWorldApp, registerWorldApp } from '../../lib/world/world-store';
+import { getWorldConfig, saveWorldConfig, getWorldApp, registerWorldApp, syncWorldAppView } from '../../lib/world/world-store';
 import { thToast, thConfirm, thPrompt } from '../../lib/world/ui-kit';
 import { getContact } from '../../lib/world/contacts';
 import { getPromptTemplate, getPromptText, setPromptOverride, resetPrompt, isPromptOverridden } from '../../lib/world/world-prompts';
-import { aiPromptEditorHtml, bindAiPromptEditor } from './world-app-settings';
+import { aiPromptEditorHtml, bindAiPromptEditor, confirmPromptDraftDiscard } from './world-app-settings';
 import {
   // 角色池
   listPools, getPool, deletePool, effectivePoolConfig,
   addPoolPinned, pinPoolSummary, editPoolItem, deletePoolItem, addPoolItem, setPoolItemImportance,
   runPoolMidCompress, runPoolLongCompress, manualPoolSummarize, selectiveSummarize, mergePoolItems,
   addPoolUnfinished, togglePoolUnfinished, editPoolUnfinished, deletePoolUnfinished,
-  setPoolMuted, setPoolOverrides, previewPoolInjection,
+  setPoolMuted, setPoolOverrides, previewPoolInjection, diagnosePoolInjection, diagnoseMemoryInjection, type MemoryDiagnostics,
   type CharPool, type MemImportance, type PoolTier,
   // 独立场景记忆（演化/小剧场/群聊等未绑角色的会话）
-  listSessions, getSession, deleteSession, type MemIndexEntry,
+  listSessions, getSession, deleteSession, setSessionMuted,
+  addPinned, editMemItem, deleteMemItem, manualSummarize, runMidCompress, runLongCompress,
+  type MemIndexEntry,
   estimateTokens,
 } from '../../lib/world/memory';
 import { makeSummarizer } from '../../lib/world/ai-chat';
 
-const MEM_MODAL_MAXW = 'min(1120px,97vw)';
+const MEM_MODAL_MAXW = 'min(1120px,96vw)';
 const RID = 'th-mem-app-root';
 const MEM_PROMPT_IDS = ['memory.summarize.short', 'memory.summarize.mid', 'memory.summarize.long', 'memory.summarize.merge'];
 let _busy = false;
 let _selPool: string | null = null;   // 当前选中的角色池 contactId
 let _selSess: string | null = null;   // 当前选中的独立场景会话 id
 let _query = '';
+let _appFilter = '';                  // 按来源 App 筛选（空=全部）
 let _showPreview = false;
 // 跨层多选（供「选择总结」「条目合并」）。key = tier:id
 let _picking = false;
 const _picks = new Set<string>();
 let _memSearchTimer: ReturnType<typeof setTimeout> | null = null;
+type MemoryFailure = { key: string; message: string; retry: () => Promise<unknown> };
+let _memoryFailure: MemoryFailure | null = null;
+let _summarizerFailure = '';
 
 function rootEl(): HTMLElement | null { return qs<HTMLElement>('#' + RID); }
 function pct(n: number, max: number): number { return max <= 0 ? 0 : Math.min(100, Math.round((n / max) * 100)); }
@@ -86,12 +92,58 @@ function poolRowHtml(p: { contactId: string; name: string; updatedAt: number; co
     </span>
   </button>`;
 }
+function poolMatchesQuery(contactId: string, name: string, q: string): boolean {
+  if (!q) return true;
+  if (name.toLowerCase().includes(q)) return true;
+  const p = getPool(contactId);
+  if (!p) return false;
+  const texts = [
+    ...(p.pinned || []).map(x => x.text),
+    ...(p.unfinished || []).map(x => x.text),
+    ...(p.longterm || []).map(x => x.text),
+    ...(p.mid || []).map(x => x.text),
+    ...(p.shortterm || []).map(x => x.text),
+  ];
+  return texts.some(t => (t || '').toLowerCase().includes(q));
+}
+function sessMatchesQuery(s: MemIndexEntry, q: string): boolean {
+  if (!q) return true;
+  if (s.title.toLowerCase().includes(q) || s.appName.toLowerCase().includes(q)) return true;
+  const full = getSession(s.id);
+  if (!full) return false;
+  const texts = [
+    ...(full.pinned || []).map(x => x.text),
+    ...(full.longterm || []).map(x => x.text),
+    ...(full.mid || []).map(x => x.text),
+    ...(full.shortterm || []).map(x => x.text),
+    ...(full.buffer || []).map(x => x.content),
+  ];
+  return texts.some(t => (t || '').toLowerCase().includes(q));
+}
 function sidebarHtml(): string {
   const q = _query.trim().toLowerCase();
-  const pools = listPools().filter(p => !q || p.name.toLowerCase().includes(q));
-  const lones = loneSessions().filter(s => !q || s.title.toLowerCase().includes(q) || s.appName.toLowerCase().includes(q));
+  const allPools = listPools();
+  const allLones = loneSessions();
+  const appIds = new Set<string>();
+  for (const p of allPools) {
+    const full = getPool(p.contactId);
+    for (const aid of Object.keys(full?.sources || {})) appIds.add(aid);
+  }
+  for (const s of allLones) if (s.appId) appIds.add(s.appId);
+  const pools = allPools.filter(p => {
+    if (_appFilter) {
+      const full = getPool(p.contactId);
+      if (!full?.sources?.[_appFilter]) return false;
+    }
+    return poolMatchesQuery(p.contactId, p.name, q);
+  });
+  const lones = allLones.filter(s => {
+    if (_appFilter && s.appId !== _appFilter) return false;
+    return sessMatchesQuery(s, q);
+  });
+  const appFilterOpts = `<option value="">全部来源应用</option>` + [...appIds].map(aid => `<option value="${escAttr(aid)}"${_appFilter === aid ? ' selected' : ''}>${esc(appName(aid))}</option>`).join('');
   const poolList = pools.length ? pools.map(poolRowHtml).join('')
-    : `<div class="thw-empty thw-mem-side-empty">${q ? '没有匹配的角色' : '还没有角色记忆'}</div>`;
+    : `<div class="thw-empty thw-mem-side-empty">${q || _appFilter ? '没有匹配的角色记忆' : '还没有角色记忆'}</div>`;
   const loneList = lones.length ? lones.map(s => {
     const ic = appIcon(s.appId);
     const tot = (s.counts.pinned || 0) + (s.counts.long || 0) + (s.counts.mid || 0) + (s.counts.short || 0) + (s.counts.buffer || 0);
@@ -105,12 +157,13 @@ function sidebarHtml(): string {
       <div class="thw-mem-grp-h"><span class="thw-mem-grp-ico" style="background:#64748b">${iconHtml('fa-masks-theater')}</span><span class="thw-mem-grp-name">独立场景记忆</span> <span class="thw-mem-grp-n">${lones.length}</span></div>
       ${loneList}
     </div>` : '';
-  const poolTot = listPools().length;
-  const loneTot = loneSessions().length;
+  const poolTot = allPools.length;
+  const loneTot = allLones.length;
   return `<div class="thw-sidebar thw-mem-side">
     <div class="thw-sidebar-brand">${iconHtml('fa-book-bookmark')} 记忆书架</div>
     <div class="thw-mem-search"><span class="thw-mem-search-ico">${iconHtml('fa-magnifying-glass')}</span>
-      <input type="text" class="thw-input thw-mem-search-in" placeholder="搜索角色 / 场景…" value="${escAttr(_query)}"></div>
+      <input type="text" class="thw-input thw-mem-search-in" placeholder="全文搜角色 / 场景 / 记忆正文…" value="${escAttr(_query)}"></div>
+    ${appIds.size ? `<div style="padding:0 10px 8px"><select class="thw-select thw-mem-appfilter" style="width:100%;font-size:12px">${appFilterOpts}</select></div>` : ''}
     <div class="thw-mem-grp-list">
       <button class="thw-mem-sess thw-mem-home${!_selPool && !_selSess ? ' on' : ''}" data-mem-home type="button">
         <span class="thw-mem-sess-av" style="background:linear-gradient(135deg,#c06fb0,#8e3f7e)">${iconHtml('fa-gauge-high')}</span>
@@ -247,18 +300,43 @@ function centerHtml(): string {
   if (_selSess) return loneCenterHtml();
   return dashboardHtml();
 }
-// 独立场景会话视图（只读概览 + 删除；不参与池）
+// 独立场景会话视图（支持新增关键设定 / 条目编辑删除 / 手动压缩；不参与角色池）
 function loneCenterHtml(): string {
   const s = _selSess ? getSession(_selSess) : null;
   if (!s) return `<div class="thw-content thw-mem-center"><div class="thw-empty">场景记忆不存在或已删除</div></div>`;
-  const line = (label: string, arr: { text?: string; content?: string }[]) => arr.length
-    ? `<div class="thw-mem-tier"><div class="thw-mem-tier-h">${esc(label)} <span class="thw-mem-tier-n">${arr.length}</span></div>
-       <div class="thw-mem-tier-body">${arr.map(x => `<div class="thw-mem-item"><div class="thw-mem-item-text">${esc(x.text || x.content || '')}</div></div>`).join('')}</div></div>` : '';
+  const q = _query.trim().toLowerCase();
+  const matchTxt = (txt: string) => !q || txt.toLowerCase().includes(q);
+  const editableTier = (tier: 'pinned' | 'long' | 'mid' | 'short', label: string, arr: { id: string; text: string }[], extraBtn = '') => {
+    const filtered = arr.filter(x => matchTxt(x.text || ''));
+    return `<div class="thw-mem-tier"><div class="thw-mem-tier-h">${esc(label)} <span class="thw-mem-tier-n">${filtered.length}</span>${extraBtn}</div>
+      <div class="thw-mem-tier-body">${filtered.length ? filtered.map(x => `<div class="thw-mem-item" data-sess-item="${escAttr(x.id)}" data-sess-tier="${tier}">
+        <div class="thw-mem-item-text">${esc(x.text)}</div>
+        <div class="thw-mem-item-ops">
+          <button class="thw-iconbtn" data-sess-edit type="button" title="编辑">${iconHtml('fa-pen')}</button>
+          <button class="thw-iconbtn" data-sess-del type="button" title="删除">${iconHtml('fa-xmark')}</button>
+        </div>
+      </div>`).join('') : '<div class="thw-mem-tier-empty">暂无条目</div>'}
+      ${tier === 'pinned' ? `<div class="thw-mem-addpin"><input type="text" class="thw-input thw-sess-pin-in" placeholder="新增场景关键设定…"><button class="thw-btn thw-btn-mini" data-sess-addpin type="button">${iconHtml('fa-plus')} 钉住</button></div>` : ''}
+      </div></div>`;
+  };
+  const bufFiltered = (s.buffer || []).filter(x => matchTxt(x.content || ''));
+  const bufHtml = bufFiltered.length
+    ? `<div class="thw-mem-tier"><div class="thw-mem-tier-h">待总结原始记录 <span class="thw-mem-tier-n">${bufFiltered.length}</span></div>
+       <div class="thw-mem-tier-body">${bufFiltered.map(x => `<div class="thw-mem-item"><div class="thw-mem-item-text">${esc(x.content || '')}</div></div>`).join('')}</div></div>` : '';
   return `<div class="thw-content thw-mem-center" data-mem-center-root data-mem-sid="${escAttr(s.id)}">
     <div class="thw-topbar"><span class="thw-eyebrow">${iconHtml('fa-masks-theater')} ${esc(s.title)}</span><span class="thw-mem-app-tag">${esc(s.appName)}·独立场景</span></div>
     <div class="thw-content-pad thw-mem-tiers">
-      <div class="thw-mem-srcbar">${iconHtml('fa-circle-info')} 多角色叙事场景（演化/小剧场/群聊）不并入角色池，独立留存以免记忆串人。</div>
-      ${line('关键设定', s.pinned)}${line('远期主线', s.longterm)}${line('中期脉络', s.mid)}${line('近期发生', s.shortterm)}${line('待总结', s.buffer)}
+      <div class="thw-mem-srcbar">${iconHtml('fa-circle-info')} 多角色叙事场景（演化/小剧场/群聊）独立留存以免串人，支持条目级编辑、删除与手动压缩。</div>
+      <div class="thw-mem-toolbar">
+        <button class="thw-btn thw-btn-mini" data-sess-nowsum type="button" title="将待总结记录立即压成近期记忆">${iconHtml('fa-bolt')} 立即总结</button>
+        ${s.shortterm.length ? `<button class="thw-btn thw-btn-mini" data-sess-short2mid type="button">${iconHtml('fa-compress')} 近期→中期</button>` : ''}
+        ${s.mid.length ? `<button class="thw-btn thw-btn-mini" data-sess-mid2long type="button">${iconHtml('fa-arrow-up')} 中期→远期</button>` : ''}
+      </div>
+      ${editableTier('pinned', '关键设定', s.pinned)}
+      ${editableTier('long', '远期主线', s.longterm)}
+      ${editableTier('mid', '中期脉络', s.mid)}
+      ${editableTier('short', '近期发生', s.shortterm)}
+      ${bufHtml}
     </div>
   </div>`;
 }
@@ -270,6 +348,102 @@ function loneCenterHtml(): string {
 function switchRow(label: string, hint: string, cls: string, on: boolean): string {
   return `<label class="thw-switchrow"><span class="thw-switchrow-main"><b>${label}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</span>
     <span class="thw-switch"><input type="checkbox" class="${cls}" ${on ? 'checked' : ''}><span class="thw-switch-track"></span></span></label>`;
+}
+function knownChatFloors(): number[] | undefined {
+  try {
+    const last = getLastMessageId();
+    if (typeof last === 'number' && Number.isFinite(last) && last >= 0) {
+      const out = new Array<number>(last + 1);
+      for (let i = 0; i <= last; i++) out[i] = i;
+      return out;
+    }
+    return undefined;
+  } catch { return undefined; }
+}
+function diagnosticHtml(diag: MemoryDiagnostics): string {
+  const numbers = (ns: number[]) => ns.slice(0, 60).join('、') + (ns.length > 60 ? ` 等 ${ns.length} 楼` : '');
+  const included = diag.recall.filter(x => x.included);
+  const freshnessLabel = diag.freshness === 'fresh' ? '当前' : diag.freshness === 'partial' ? '部分覆盖' : '已过期/不可读';
+  return `<div class="thw-set-hint thw-mem-diag" data-memory-diagnostic>
+    <details class="thw-mem-diag-fold"${diag.status === 'read-failed' ? ' open' : ''}>
+      <summary class="thw-mem-diag-sum"><b>召回诊断</b>：${included.length}/${diag.recall.length} 条 · 约 ${diag.tokenEstimate} tokens · 状态 ${freshnessLabel}</summary>
+      <div class="thw-mem-diag-body">
+        <div>诊断 revision <code>${esc(diag.revision)}</code> · 输入指纹 <code>${esc(diag.inputHash)}</code></div>
+        <div>来源楼层：${esc(numbers(diag.sourceFloors) || '未记录（旧条目不推测来源）')}</div>
+        <div>${diag.coverage.known ? `当前聊天 ${diag.coverage.known} 楼中，本次召回包含 ${diag.coverage.covered} 楼的来源记录` : '聊天楼层索引不可用，覆盖率未知'}</div>
+        ${diag.missingFloors.length ? `<details><summary>未覆盖楼层 ${diag.missingFloors.length} 个</summary>${esc(numbers(diag.missingFloors))}<div>这是来源记录的覆盖，不表示所有剧情都需要进入这份记忆。</div></details>` : ''}
+        ${diag.status === 'read-failed' ? '<div role="alert">读取失败，不能把当前结果当作空记忆。</div>' : ''}
+        <details><summary>召回记录</summary>${included.map(x => `<div>${esc(x.kind)} · ${esc(x.id)} · ${esc(numbers(x.floors || []) || '来源未知')} · ${x.tokens} tokens</div>`).join('') || '没有记录进入本次召回'}</details>
+      </div>
+    </details>
+  </div>`;
+}
+function trackedSummarizer(): ReturnType<typeof makeSummarizer> {
+  const summarize = makeSummarizer();
+  return async args => {
+    try {
+      const result = await summarize(args);
+      if (!result.trim()) throw Error('模型返回了空记忆，原有记录已保留，请重试');
+      return result;
+    }
+    catch (error) {
+      _summarizerFailure = error instanceof Error ? error.message : String(error);
+      throw error;
+    }
+  };
+}
+function downloadMemoryJson(payload: unknown, filename: string): void {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }));
+  const doc = rootEl()?.ownerDocument || document;
+  const anchor = doc.createElement('a');
+  anchor.href = url; anchor.download = filename;
+  doc.body.appendChild(anchor);
+  try { anchor.click(); }
+  finally {
+    anchor.remove();
+    // 下载交给宿主浏览器后再释放；同步释放会让部分内置浏览器拿不到文件。
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }
+}
+function diagnosticExport(diag: MemoryDiagnostics): void {
+  try {
+    const payload = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      scope: diag.scope,
+      sessionId: diag.sessionId,
+      contactId: diag.contactId,
+      appId: diag.appId,
+      title: diag.title,
+      status: diag.status,
+      failure: diag.failure,
+      muted: diag.muted,
+      revision: diag.revision,
+      freshness: diag.freshness,
+      sourceFloors: diag.sourceFloors,
+      coveredFloors: diag.coveredFloors,
+      missingFloors: diag.missingFloors,
+      coverage: diag.coverage,
+      tokenEstimate: diag.tokenEstimate,
+      inputHash: diag.inputHash,
+      generatedAt: diag.generatedAt,
+      recall: diag.recall.map(item => ({ ...item })),
+      // 预览是用户主动请求的诊断证据，不包含凭据或设置；原模型请求仍由请求收据单独保存。
+      previewText: diag.previewText,
+    };
+    downloadMemoryJson(payload, `记忆诊断_${(diag.title || diag.sessionId || diag.contactId || 'scope').replace(/[\\/:*?"<>|]+/g, '_')}_${new Date().toISOString().slice(0, 10)}.json`);
+    thToast('已导出诊断快照', 'success');
+  } catch (error) { void error; thToast('诊断导出失败', 'error'); }
+}
+function failureHtml(key: string): string {
+  if (!_memoryFailure || _memoryFailure.key !== key) return '';
+  return `<div class="thw-set-hint" data-memory-operation-failure role="alert">
+    <b>上次操作未完成</b>：${esc(_memoryFailure.message)}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <button class="thw-btn thw-btn-mini thw-btn-primary" data-mem-retry type="button">${iconHtml('fa-rotate-right')} 重试</button>
+      <button class="thw-btn thw-btn-mini" data-mem-ignore type="button">${iconHtml('fa-xmark')} 忽略</button>
+    </div>
+  </div>`;
 }
 // 三条总结提示词就地编辑器（复用 aiPromptEditor）
 function memPromptEditorsHtml(): string {
@@ -323,11 +497,17 @@ function globalSettingsInspector(): string {
   </div>`;
 }
 function inspectorHtml(): string {
-  // 独立场景仅给删除
+  // 独立场景支持静音、编辑删除与手动压缩
   if (_selSess && !_selPool) {
+    const sess = getSession(_selSess);
+    const diag = diagnoseMemoryInjection(_selSess, { knownFloors: knownChatFloors() });
     return `<div class="thw-inspector thw-mem-insp" data-mem-insp-root>
-      <div class="thw-inspector-head"><span class="thw-inspector-title">${iconHtml('fa-database')} 数据</span></div>
+      <div class="thw-inspector-head"><span class="thw-inspector-title">${iconHtml('fa-database')} 场景记忆</span></div>
       <div class="thw-inspector-body"><div class="thw-sec">
+        ${switchRow('静音此场景', '开启后该场景记忆不参与注入（数据保留）', 'thw-sess-mute', !!sess?.muted)}
+        ${failureHtml(_selSess)}${diagnosticHtml(diag)}
+        <details><summary>实际记忆输入预览</summary><pre class="thw-mem-pv-pre">${esc(diag.previewText || '（无可注入记忆）')}</pre></details>
+        <button class="thw-btn thw-btn-mini" data-mem-export-diagnostic type="button">${iconHtml('fa-file-export')} 导出诊断</button>
         <button class="thw-btn thw-btn-mini thw-btn-danger" data-mem-delsess type="button">${iconHtml('fa-trash')} 删除此场景记忆</button>
       </div></div></div>`;
   }
@@ -337,6 +517,7 @@ function inspectorHtml(): string {
   const ov = p.overrides || {};
   const g = getWorldConfig().memory;
   const prev = previewPoolInjection(p.contactId);
+  const diag = diagnosePoolInjection(p.contactId, { knownFloors: knownChatFloors() });
   const previewBlk = _showPreview ? `<pre class="thw-mem-pv-pre">${esc(prev.text || '（此刻无可注入记忆）')}</pre>` : '';
   return `<div class="thw-inspector thw-mem-insp" data-mem-insp-root>
     <div class="thw-inspector-head"><span class="thw-inspector-title">${iconHtml('fa-syringe')} 注入与共享</span></div>
@@ -348,6 +529,8 @@ function inspectorHtml(): string {
           <span>${iconHtml('fa-coins')} 注入约 <b>${prev.muted ? 0 : prev.tokens}</b> tokens</span>
           <button class="thw-btn thw-btn-mini" data-mem-preview type="button">${iconHtml('fa-eye')} ${_showPreview ? '收起' : '预览'}</button>
         </div>
+        ${failureHtml(p.contactId)}${diagnosticHtml(diag)}
+        <button class="thw-btn thw-btn-mini" data-mem-export-diagnostic type="button">${iconHtml('fa-file-export')} 导出诊断</button>
         ${previewBlk}
       </div>
       <div class="thw-sec"><div class="thw-sec-head"><span class="thw-sec-title">${iconHtml('fa-sliders')} 单角色记忆节奏</span></div>
@@ -369,7 +552,8 @@ function inspectorHtml(): string {
 
 function render(): void {
   const root = rootEl();
-  if (!root) { openApp(); return; }
+  if (!root) return;
+  syncWorldAppView('memory', { pool: _selPool, session: _selSess, preview: _showPreview });
   root.innerHTML = `<div class="thw-app thw-mem-app2">
     <div class="thw-body">${sidebarHtml()}${centerHtml()}${inspectorHtml()}</div>
   </div>`;
@@ -390,19 +574,20 @@ function refreshSidebar(): void {
 
 function exportPool(p: CharPool): void {
   try {
-    const blob = new Blob([JSON.stringify(p, null, 2)], { type: 'application/json;charset=utf-8' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-    a.download = `角色记忆_${p.name}_${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(a.href);
+    downloadMemoryJson(p, `角色记忆_${p.name.replace(/[\\/:*?"<>|]+/g, '_')}_${new Date().toISOString().slice(0, 10)}.json`);
     thToast('已导出此角色记忆', 'success');
   } catch (e) { void e; thToast('导出失败', 'error'); }
 }
 // 异步跑一个池操作 + 忙态 + 刷新
-function runBusy(label: string, fn: () => Promise<unknown>): void {
-  if (_busy) return; _busy = true; thToast(label, 'info');
+function runBusy(label: string, fn: () => Promise<unknown>, failureKey = _selPool || _selSess || 'global'): void {
+  if (_busy) return; _busy = true; _memoryFailure = null; _summarizerFailure = ''; thToast(label, 'info');
   void (async () => {
-    try { await fn(); thToast('完成', 'success'); }
-    catch (err) { thToast('生成失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
+    try { await fn(); if (_summarizerFailure) throw Error(_summarizerFailure); _memoryFailure = null; thToast('完成', 'success'); }
+    catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      _memoryFailure = { key: failureKey, message, retry: fn };
+      thToast('生成失败：' + message, 'error');
+    }
     finally { _busy = false; render(); }
   })();
 }
@@ -421,8 +606,14 @@ function bindRoot(): void {
       const pid = peBox.getAttribute('data-mem-pe-id') || '';
       const ta = peBox.querySelector('.th-amem-pe-text') as HTMLTextAreaElement | null;
       if (ta && bindAiPromptEditor(e, () => ta.value, (text) => { ta.value = text; })) return;
-      if (t.closest('[data-mem-pe-save]')) { if (ta) { setPromptOverride(pid, ta.value); thToast('已保存', 'success'); } return; }
-      if (t.closest('[data-mem-pe-reset]')) { resetPrompt(pid); if (ta) ta.value = getPromptText(pid); thToast('已恢复默认', 'success'); return; }
+      if (t.closest('[data-mem-pe-save]')) {
+        if (ta) {
+          if (!ta.value.trim()) { thToast('提示词不能为空；需要默认内容时请点恢复默认', 'error'); return; }
+          setPromptOverride(pid, ta.value); thToast('已保存', 'success');
+        }
+        return;
+      }
+      if (t.closest('[data-mem-pe-reset]')) { if (!confirmPromptDraftDiscard(peBox, pid, '.th-amem-pe-text')) return; resetPrompt(pid); if (ta) ta.value = getPromptText(pid); thToast('已恢复默认', 'success'); return; }
     }
     // 总览 / 选择角色 / 独立场景
     if (t.closest('[data-mem-home]')) { _selPool = null; _selSess = null; _picking = false; _picks.clear(); _showPreview = false; render(); return; }
@@ -449,16 +640,47 @@ function bindRoot(): void {
       thToast('已保存全局设置', 'success'); return;
     }
 
-    // 独立场景：仅删除
+    // 独立场景：新增/编辑/删除/压缩
     if (_selSess && !_selPool) {
+      const sid = _selSess;
+      if (t.closest('[data-mem-export-diagnostic]')) { const diag = diagnoseMemoryInjection(sid, { knownFloors: knownChatFloors() }); diagnosticExport(diag); return; }
+      if (t.closest('[data-mem-retry]') && _memoryFailure?.key === sid) { const retry = _memoryFailure.retry; runBusy('正在重试上次记忆操作…', retry, sid); return; }
+      if (t.closest('[data-mem-ignore]') && _memoryFailure?.key === sid) { _memoryFailure = null; render(); thToast('已忽略本次失败，记忆数据未改变', 'info'); return; }
+      if (t.closest('[data-sess-addpin]')) {
+        const inp = root.querySelector('.thw-sess-pin-in') as HTMLInputElement | null;
+        const v = inp?.value.trim() || '';
+        if (v) { addPinned(sid, v); render(); }
+        return;
+      }
+      if (t.closest('[data-sess-nowsum]')) { runBusy('正在总结场景近期记忆…', () => manualSummarize(sid, trackedSummarizer()), sid); return; }
+      if (t.closest('[data-sess-short2mid]')) { runBusy('正在归纳场景中期…', () => runMidCompress(sid, trackedSummarizer()), sid); return; }
+      if (t.closest('[data-sess-mid2long]')) { runBusy('正在并入场景远期…', () => runLongCompress(sid, trackedSummarizer()), sid); return; }
+      const sItem = t.closest('[data-sess-item]') as HTMLElement | null;
+      if (sItem) {
+        const itemId = sItem.getAttribute('data-sess-item') || '';
+        const tier = (sItem.getAttribute('data-sess-tier') || '') as 'pinned' | 'short' | 'mid' | 'long';
+        if (tier && t.closest('[data-sess-del]')) { deleteMemItem(sid, tier, itemId); render(); return; }
+        if (tier && t.closest('[data-sess-edit]')) {
+          const cur = (sItem.querySelector('.thw-mem-item-text') as HTMLElement | null)?.textContent || '';
+          void thPrompt({ title: '编辑场景记忆', message: '修改这条记忆内容：', value: cur, multiline: true }).then(next => {
+            if (next != null && String(next).trim()) { editMemItem(sid, tier, itemId, String(next).trim()); render(); }
+          });
+          return;
+        }
+      }
       if (t.closest('[data-mem-delsess]')) {
-        const sid = _selSess;
         void thConfirm({ title: '删除场景记忆', message: '删除整个场景的记忆？不可恢复。', danger: true, confirmText: '删除' }).then(ok => { if (ok) { deleteSession(sid); _selSess = null; render(); thToast('已删除', 'success'); } });
       }
       return;
     }
     if (!_selPool) return;
     const cid = _selPool;
+
+    if (t.closest('[data-mem-export-diagnostic]')) { const diag = diagnosePoolInjection(cid, { knownFloors: knownChatFloors() }); diagnosticExport(diag); return; }
+    if (t.closest('[data-mem-retry]') && _memoryFailure?.key === cid) {
+      const retry = _memoryFailure.retry; runBusy('正在重试上次记忆操作…', retry, cid); return;
+    }
+    if (t.closest('[data-mem-ignore]') && _memoryFailure?.key === cid) { _memoryFailure = null; render(); thToast('已忽略本次失败，记忆数据未改变', 'info'); return; }
 
     // 右栏
     if (t.closest('[data-mem-preview]')) { _showPreview = !_showPreview; render(); return; }
@@ -476,7 +698,7 @@ function bindRoot(): void {
     }
 
     // 工具条：立即总结 / 开始勾选 / 新增条目
-    if (t.closest('[data-mem-nowsum]')) { runBusy('正在归纳近期记忆…', () => manualPoolSummarize(cid, makeSummarizer())); return; }
+    if (t.closest('[data-mem-nowsum]')) { runBusy('正在归纳近期记忆…', () => manualPoolSummarize(cid, trackedSummarizer()), cid); return; }
     if (t.closest('[data-mem-pickstart]')) { _picking = true; _picks.clear(); render(); return; }
     if (t.closest('[data-mem-pickcancel]')) { _picking = false; _picks.clear(); render(); return; }
     if (t.closest('[data-mem-additem]')) {
@@ -486,15 +708,15 @@ function bindRoot(): void {
       return;
     }
     // 归档按钮
-    if (t.closest('[data-mem-short2mid]')) { runBusy('正在归纳中期…', () => runPoolMidCompress(cid, makeSummarizer())); return; }
-    if (t.closest('[data-mem-mid2long]')) { runBusy('正在并入主线…', () => runPoolLongCompress(cid, makeSummarizer())); return; }
+    if (t.closest('[data-mem-short2mid]')) { runBusy('正在归纳中期…', () => runPoolMidCompress(cid, trackedSummarizer()), cid); return; }
+    if (t.closest('[data-mem-mid2long]')) { runBusy('正在并入主线…', () => runPoolLongCompress(cid, trackedSummarizer()), cid); return; }
 
     // 勾选态：合并 / 归纳到上层
     if (t.closest('[data-mem-merge]')) {
       const picks = [..._picks].map(k => { const [tier, id] = k.split(':'); return { tier: tier as 'short' | 'mid' | 'long', id }; }).filter(x => x.tier !== ('pinned' as any));
       if (picks.length < 2) { thToast('至少勾选 2 条再合并', 'info'); return; }
       _picking = false; const list = picks.slice(); _picks.clear();
-      runBusy('正在合并所选记忆…', () => mergePoolItems(cid, list, makeSummarizer()));
+      runBusy('正在合并所选记忆…', () => mergePoolItems(cid, list, trackedSummarizer()), cid);
       return;
     }
     if (t.closest('[data-mem-selsum]')) {
@@ -506,7 +728,7 @@ function bindRoot(): void {
       const tier = picks[0].tier as 'short' | 'mid' | 'long';
       if (tier === 'long') { thToast('远期已是最高层，跨层合并请用「合并成一条」', 'info'); return; }
       _picking = false; const ids = picks.map(x => x.id); _picks.clear();
-      runBusy('正在归纳所选…', () => selectiveSummarize(cid, tier, ids, 'up', makeSummarizer()));
+      runBusy('正在归纳所选…', () => selectiveSummarize(cid, tier, ids, 'up', trackedSummarizer()), cid);
       return;
     }
 
@@ -567,7 +789,13 @@ function bindRoot(): void {
   });
   root.addEventListener('change', (e: Event) => {
     const t = e.target as HTMLElement;
+    if (t.classList.contains('thw-mem-appfilter')) {
+      _appFilter = (t as HTMLSelectElement).value || '';
+      refreshSidebar();
+      return;
+    }
     if (t.classList.contains('thw-mem-mute') && _selPool) { setPoolMuted(_selPool, (t as HTMLInputElement).checked); render(); return; }
+    if (t.classList.contains('thw-sess-mute') && _selSess) { setSessionMuted(_selSess, (t as HTMLInputElement).checked); render(); return; }
     // 勾选条目
     if (t.classList.contains('thw-mem-pickcb')) {
       const k = t.getAttribute('data-mem-pick') || ''; if (!k) return;
@@ -594,8 +822,14 @@ function openApp(): void {
 export function openMemoryCenter(): void { _selPool = null; _selSess = null; _query = ''; _showPreview = false; _picking = false; _picks.clear(); openApp(); }
 // 带 contactId 直接定位某角色池
 export function openCharMemory(contactId: string): void { _selPool = contactId; _selSess = null; _query = ''; _showPreview = false; _picking = false; _picks.clear(); openApp(); }
-// 兼容旧入口：打开总览
-export function openSessionMemory(_sessionId?: string): void { openMemoryCenter(); }
+// 兼容旧入口：若传入 sessionId 则直接跳对应角色池或独立场景记忆
+export function openSessionMemory(sessionId?: string): void {
+  if (!sessionId) { openMemoryCenter(); return; }
+  const sess = getSession(sessionId);
+  if (sess?.contactId) { openCharMemory(sess.contactId); return; }
+  _selPool = null; _selSess = sessionId; _query = ''; _showPreview = false; _picking = false; _picks.clear();
+  openApp();
+}
 
 // 注册为独立 app（悬浮球桌面出图标可点开）。记忆是全套件的记忆中枢。
 registerWorldApp({

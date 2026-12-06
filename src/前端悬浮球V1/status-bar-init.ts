@@ -1,13 +1,20 @@
+import { installFaStrip, restoreFaStrip, loadPersistedNpcFilter, savePersistedNpcFilter, loadPersistedRosterMode, savePersistedRosterMode, loadPersistedNpcSearch, savePersistedNpcSearch, countUpNumericValues, migrateBidirectionalLinks, tavernMacro, getUK, getUser, setUser, getNPCs, getNPCInfo, sortNPCs, resolvePathSegments } from './status-bar-helpers';
+export { tavernMacro, getUser, setUser, getNPCs, getNPCInfo };
+import { registerStatusBarBridge, showRecentOnly, showFavOnly, type AddKind, type CenterNavItem, type CenterNavGroup, type CenterNav } from './lib/status-bar-bridge';
+import { disposeAiChatBridge } from './lib/world/ai-chat';
+export { showRecentOnly, showFavOnly, type AddKind, type CenterNavItem, type CenterNavGroup, type CenterNav };
+import { SNAP_NPC_HEADLINE, SNAP_NPC_BODY, SNAP_USER_HEADLINE, SNAP_USER_BODY, snapVal, extractStatus, extractClothing, extractAttrs, extractMetrics, extractCounts, buildActorFields, extractMoodTags, emptyActor, snapExtraAttrColor, type SnapStatus, type SnapClothing, type SnapAttr, type SnapMetric, type SnapCount, type SnapActor, type WorldSnapshot } from './status-bar-snapshot';
+export { snapExtraAttrColor, type SnapStatus, type SnapClothing, type SnapAttr, type SnapMetric, type SnapCount, type SnapActor, type WorldSnapshot };
+import { bindReviewDrawer } from './status-bar-review-ui';
 // 状态栏 DOM 由外壳 Shell.vue 挂载到酒馆主页面 body 上，
 // 因此本模块所有 DOM 查询、事件注册都必须作用于 parent.document。
 // ================================================================
-import { stripFa } from './lib/icons';
 import {
   getRoot,
   getMvu,
   safeGetVariables,
   safeUpdateVariablesWith,
-  waitForVariableApi,
+  hasVariableApi,
   waitUntil,
 } from './lib/tavern-api';
 import {
@@ -23,9 +30,12 @@ import {
   qs,
   qs2,
   qsa,
+  portalModal1ToBody,
+  removePortaledModal1,
   portalModal2ToBody,
   removePortaledModal2,
-  qsRoot,
+  portalImageOverlayToBody,
+  removePortaledImageOverlay,
   setH,
   setT,
   clamp,
@@ -37,21 +47,12 @@ import {
   leftWithin,
 } from './lib/dom-utils';
 import {
-  type ManagedKind,
-  ATTR_KEYS,
   ATTR_MAX,
-  ATTR_CLS,
-  NPC_METRICS,
-  NPC_COUNTS,
-  pickExtraAttrColor,
   AVATAR_COLORS,
 } from './lib/config';
-import { applyPhoneDrag, stopPhoneClock } from './lib/world/phone-shell';
-import {
-  getManagedItems,
-  setCurrentManagedItems,
-  addManagedItem,
-} from './lib/managed-store';
+import { applyPhoneDrag, stopPhoneClock, stopPhoneDrag } from './lib/world/phone-shell';
+import { initUiKit, disposeUiKit, thConfirm } from './lib/world/ui-kit';
+import { worldRuntime } from './lib/runtime-scope';
 import {
   openUserBag,
   openNPCBag,
@@ -60,12 +61,8 @@ import {
 } from './modules/item-skill-grid';
 import { openWorldbookInspectorModal } from './modules/wb-inspector';
 import {
-  openStashModal,
-} from './modules/stash-modal';
-import {
   openLocationsModal,
   openEventsModal,
-  openDlcsModal,
 } from './modules/managed-modal';
 import {
   bindNPCGridEvents,
@@ -102,78 +99,21 @@ import { openPromptSettings } from './modules/prompt-settings';
 import { openActivationMonitor, startActivationMonitor, stopActivationMonitor } from './modules/activation-monitor';
 // 世界套件：「世界」按钮 → 桌面壳。各 APP 模块通过副作用 import 自注册到 world-store 注册表。
 import { openWorldApp, disposeWorldAppBridge } from './modules/world/world-app';
-import { openWorldMapModal } from './modules/world/map-modal';
+import { openWorldMapModal, destroyMap } from './modules/world/map-modal';
+import { bindNsfwToggleControl } from './modules/nsfw-toggle';
 // init-visual-editor 由 init-manager 看「可视化」按钮 onClick 调 openVisualEditor（静态 import，无需在此副作用挂载）
-// gsap 数值条数字 CountUp 入口动画（数字 0→目标值 0.8s 滚动 + 已有 width CSS transition 配合进度条平滑过渡）
-import { gsap } from 'gsap';
 // 变量变化审核 + 快照系统（数据层 lib + 防递归 guard）
 import {
   configureReview,
   isReviewWriting,
   approveAllPending,
-  rejectAllPending,
   clearAll as clearReviewAll,
-  getReviewQueue,
-  getPendingCount,
-  getSnapshots,
-  applyReviewItem,
-  deleteSnapshot,
-  restoreSnapshot,
-  subscribeReview,
   // 统一审核变更采集 helper + 共享基线
   setReviewBaseline,
   getReviewBaseline,
   collectStatDataChange,
 } from './lib/variable-review';
-// 安装 innerHTML setter 拦截：所有赋值自动过 stripFa，把 fa-xxx 换成 lucide SVG。
-// 这一行必须在 status-bar-init 内部任何 innerHTML 赃值之前执行。
-// 关键：modal/状态栏 DOM 都挂到 parent document，用的是 parent 的 Element.prototype，
-// 所以必须在 parent 的原型上装拦截器（iframe 自己的原型管不到 parent 的元素）。
-let __faStripRestore: (() => void) | null = null;
-function installFaStrip(): void {
-  const restorers: Array<() => void> = [];
-  function installOnProto(proto: any, realmObject: ObjectConstructor) {
-    if (!proto || proto.__thFaOwner === window) return;
-    // 原描述符存放在 proto 自身（parent realm 内），iframe 被摘除也不失效。
-    // 新 realm 接管时靠它取回原生 setter；否则只能取到上一个已死 realm 的拦截器。
-    let orig = proto.__thFaOrig;
-    if (!orig) {
-      const desc = Object.getOwnPropertyDescriptor(proto, 'innerHTML');
-      if (!desc || !desc.set) return;
-      orig = realmObject.assign(realmObject.create(null), desc);
-      proto.__thFaOrig = orig;
-    }
-    const originalSet = orig.set as (this: Element, v: string) => void;
-    Object.defineProperty(proto, 'innerHTML', {
-      configurable: true,
-      enumerable: orig.enumerable,
-      get: orig.get,
-      set(v: string) {
-        originalSet.call(this, stripFa(v));
-      },
-    });
-    proto.__thFaOwner = window;
-    restorers.push(() => {
-      // 已被更新的 realm 接管时不还原，否则会掀掉对方的拦截器
-      if (proto.__thFaOwner !== window) return;
-      Object.defineProperty(proto, 'innerHTML', orig);
-      delete proto.__thFaOwner;
-      delete proto.__thFaOrig;
-    });
-  }
-  // 1. iframe 自己的原型（iframe 内元素）
-  installOnProto(Element.prototype, Object);
-  // 2. parent 的原型（modal/状态栏 DOM 实际所在）— 必须装，否则 fa 图标不被替换
-  try {
-    const pw = window.parent as (Window & typeof globalThis) | null;
-    if (pw && pw !== window) installOnProto(pw.Element.prototype, pw.Object);
-  } catch (e) { void e; }
-  __faStripRestore = () => {
-    for (const r of restorers.splice(0)) { try { r(); } catch (e) { void e; } }
-  };
-}
-installFaStrip();
-
+let __reviewPanelUnsub: (() => void) | null = null;
 // ================================================================
 //  状态
 // ================================================================
@@ -214,57 +154,6 @@ export function getStatusEditMode(): boolean { return isEditMode; }
 export function setUploadingTarget(t:string): void { uploadingTarget = t; }
 
 // NPC 筛选持久化到 parent localStorage（跨聊天/角色卡保留）
-const NPC_FILTER_STORAGE_KEY = '_th_npc_filter_v2';
-const NPC_SEARCH_STORAGE_KEY = '_th_npc_search_v2'; // 搜索文本持久化
-function __parentStorage(): Storage | null {
-  try { return (window.parent as Window).localStorage; } catch(e){ void e; return null; }
-}
-function loadPersistedNpcFilter(): 'all'|'present'|'absent' {
-  try {
-    const ls = __parentStorage() || localStorage;
-    const v = ls.getItem(NPC_FILTER_STORAGE_KEY);
-    if (v === 'all' || v === 'present' || v === 'absent') return v;
-  } catch(e){ void e; }
-  return 'all';
-}
-function savePersistedNpcFilter(v: 'all'|'present'|'absent') {
-  try {
-    const ls = __parentStorage() || localStorage;
-    ls.setItem(NPC_FILTER_STORAGE_KEY, v);
-  } catch(e){ void e; }
-}
-
-// 名册显示模式持久化（跟 npcFilter 同一套 parent localStorage）
-const ROSTER_MODE_STORAGE_KEY = '_th_roster_mode_v2';
-function loadPersistedRosterMode(): 'row'|'card' {
-  try {
-    const ls = __parentStorage() || localStorage;
-    return ls.getItem(ROSTER_MODE_STORAGE_KEY) === 'card' ? 'card' : 'row';
-  } catch(e){ void e; return 'row'; }
-}
-function savePersistedRosterMode(v: 'row'|'card') {
-  try {
-    const ls = __parentStorage() || localStorage;
-    ls.setItem(ROSTER_MODE_STORAGE_KEY, v);
-  } catch(e){ void e; }
-}
-
-// NPC 搜索文本持久化（沿用 _v2 后缀，max 200 字符防滥用）
-function loadPersistedNpcSearch(): string {
-  try {
-    const ls = __parentStorage() || localStorage;
-    const v = ls.getItem(NPC_SEARCH_STORAGE_KEY) || '';
-    return typeof v === 'string' ? v.slice(0, 200) : '';
-  } catch(e){ void e; return ''; }
-}
-function savePersistedNpcSearch(v: string) {
-  try {
-    const ls = __parentStorage() || localStorage;
-    ls.setItem(NPC_SEARCH_STORAGE_KEY, v.slice(0, 200));
-  } catch(e){ void e; }
-}
-
-// 同步合并后的"在场/离场"按钮 textContent + active（模块顶层，启动时 init 也能调）
 function applyPresenceBtn() {
   const btn = qs('.th-btn-presence-switcher');
   if (!btn) return;
@@ -300,20 +189,21 @@ function hasStatData(option: VariableOption): boolean {
   catch(e){ void e; return false; }
 }
 
+let _statDataScope: 'message' | 'chat' = 'message';
 function readData(): Record<string,any>|null {
   try {
     const s=_.get(readVariables(activeMessageOption),'stat_data');
-    if(s&&typeof s==='object'&&!Array.isArray(s)) return s;
+    if(s&&typeof s==='object'&&!Array.isArray(s)) { _statDataScope = 'message'; return s; }
   } catch(e){ void e; }
   // 兜底：部分角色卡把 stat_data 存在「聊天」作用域而非楼层。楼层读不到时回退到 chat。
   try {
     const s=_.get(readVariables({type:'chat'}),'stat_data');
-    if(s&&typeof s==='object'&&!Array.isArray(s)) return s;
+    if(s&&typeof s==='object'&&!Array.isArray(s)) { _statDataScope = 'chat'; return s; }
   } catch(e){ void e; }
   return currentData;
 }
 export function saveData(d:Record<string,any>) {
-  const option=activeMessageOption;
+  const option: VariableOption = _statDataScope === 'chat' ? { type: 'chat' } : activeMessageOption;
   try {
     safeUpdateVariablesWith(v=>{_.set(v,'stat_data',d);return v;},option);
     return;
@@ -341,12 +231,20 @@ function manualRefresh() {
 // 内部状态已被本地修改（保存链路、按钮触发、筛选切换等），直接用 currentData 重新渲染。
 // 显式清掉 _renderCache 强制全量重绘，避免在保存链路中再做稳定的 JSON.stringify 比较。
 export function renderCurrent() { if(currentData) { clearRenderCache(); render(currentData); } }
+function renderNpcView() {
+  if (!currentData) return;
+  _renderCache.npc = '';
+  render(currentData);
+}
 // 使用短延迟合并连续变量更新。MVU 可能在一次输出后连续触发多次事件，rAF 级别重绘仍会造成卡顿。
 let _renderScheduled = false;
+let _renderTimer: ReturnType<typeof setTimeout> | null = null;
+let _npcSearchTimer: number | null = null;
 function scheduleRender() {
   if(_renderScheduled) return;
   _renderScheduled = true;
-  setTimeout(()=>{
+  _renderTimer = setTimeout(()=>{
+    _renderTimer = null;
     _renderScheduled = false;
     refresetH();
   },120);
@@ -373,80 +271,6 @@ export function getNPCGallery(npcName:string): string[] { return galleryImages[n
 function addNPCGalleryImage(npcName:string, dataUrl:string) { if(!galleryImages[npcName]) galleryImages[npcName]=[]; galleryImages[npcName].push(dataUrl); saveGallery(); }
 export function deleteNPCGalleryImage(npcName:string, idx:number) { if(!galleryImages[npcName]) return; galleryImages[npcName].splice(idx,1); saveGallery(); }
 
-const DOLLAR_KEY = String.fromCharCode(36);
-const MACRO_L = String.fromCharCode(123,123);
-const MACRO_R = String.fromCharCode(125,125);
-const ANGLE_USER_KEY = [60,117,115,101,114,62].map(code=>String.fromCharCode(code)).join('');
-export function tavernMacro(name:string): string { return MACRO_L+name+MACRO_R; }
-const SK=['世界信息','NPC','_',DOLLAR_KEY];
-function isUserPlaceholderKey(key:string): boolean {
-  return key===tavernMacro('user')||key===ANGLE_USER_KEY||key==='user';
-}
-// 主角候选键。要求 d[k]['属性'] 会漏掉「只有物品/技能/衣物、没有属性栏」的主角卡（表现为状态栏空白）。
-//   放宽为：有 属性 或 任一公认角色数据栏（拥有物品/拥有技能/当前穿着衣物/状态）即算候选；打分再从候选里挑真主角。
-const USER_DATA_FIELDS=['属性','拥有物品','拥有技能','当前穿着衣物','状态'];
-function looksLikeCharacter(o:any): boolean {
-  return !!o && typeof o==='object' && !Array.isArray(o) && USER_DATA_FIELDS.some(f=>o[f]!=null);
-}
-function getUserCandidateKeys(d:Record<string,any>): string[] {
-  return Object.keys(d).filter(k=>!SK.includes(k)&&!k.startsWith('_')&&!k.startsWith(DOLLAR_KEY)&&looksLikeCharacter(d[k]));
-}
-// 打分：候选玩家键里「真的装了数据」的分量（物品/技能/衣物条数 + 非零属性数）。
-// 背景：MVU 在 message 作用域常会写一个空壳 `{{user}}`（有「属性」但全 0、无物品/技能/衣物）。
-// 「取第一个非占位符键」会在「真数据在 {{user}} 下、另有一个空壳非占位键」时选错空壳，
-// 表现为「状态栏读不到变量」。故按真实数据量选主角，占位符只作同分时的降序偏好（重命名过的键更可能是真主角）。
-function userKeyDataScore(o:any): number {
-  if(!o||typeof o!=='object') return -1;
-  const cnt=(x:any)=> x==null?0:(Array.isArray(x)?x.length:(typeof x==='object'?Object.keys(x).length:0));
-  let attrNonZero=0;
-  const attr=o['属性'];
-  if(attr&&typeof attr==='object'){ for(const v of Object.values(attr)){ if(v&&v!=='0'&&v!==0) attrNonZero++; } }
-  return cnt(o['拥有物品'])*3 + cnt(o['拥有技能'])*3 + cnt(o['当前穿着衣物'])*2 + cnt(o['状态']) + attrNonZero;
-}
-function getUK(d:Record<string,any>): string|null {
-  const keys=getUserCandidateKeys(d);
-  if(!keys.length) return null;
-  // 选真实数据量最高的候选；同分时优先非占位符键（重命名过的更像真主角），再退回原顺序。
-  let best=keys[0], bestScore=userKeyDataScore(d[best]), bestPlaceholder=isUserPlaceholderKey(best);
-  for(let i=1;i<keys.length;i++){
-    const k=keys[i], s=userKeyDataScore(d[k]), ph=isUserPlaceholderKey(k);
-    if(s>bestScore || (s===bestScore && bestPlaceholder && !ph)){ best=k; bestScore=s; bestPlaceholder=ph; }
-  }
-  return best;
-}
-export function getUser(d:Record<string,any>): Record<string,any> { const k=getUK(d); return k?d[k] as Record<string,any>:(_.get(d,tavernMacro('user'),{})||{}); }
-export function setUser(d:Record<string,any>,ud:Record<string,any>) { const k=getUK(d); if(k)d[k]=ud; else _.set(d,tavernMacro('user'),ud); }
-export function getNPCs(d:Record<string,any>) { const n=_.get(d,'NPC',{})||{}; return Object.entries(n).map(([k,v])=>({name:k,info:v as Record<string,any>})); }
-export function getNPCInfo(d:Record<string,any>|null, npcName:string): Record<string,any>|null {
-  if(!d||!npcName) return null;
-  const npcs=_.get(d,'NPC',{})||{};
-  const info=npcs[npcName];
-  return info&&typeof info==='object'?info as Record<string,any>:null;
-}
-
-// NPC排序 — 在场优先，在场内按仙主顺序，不在场内按首字母
-function extractXianzhuOrder(identity:string): number {
-  const m=identity.match(/第([一二三四五六七八九十百千]+)仙主/);
-  if(!m) return Infinity;
-  const map:Record<string,number>={'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10,'十一':11,'十二':12,'十三':13,'十四':14,'十五':15,'十六':16,'十七':17,'十八':18,'十九':19,'二十':20};
-  return map[m[1]]||Infinity;
-}
-function sortNPCs(npcs:{name:string;info:Record<string,any>}[]): {name:string;info:Record<string,any>}[] {
-  const present=npcs.filter(n=>n.info['是否在场']===true);
-  const absent=npcs.filter(n=>n.info['是否在场']!==true);
-  // 在场内排序：按仙主顺序，若都没有仙主则按名称首字母
-  present.sort((a,b)=>{
-    const oa=extractXianzhuOrder(a.info['身份']||'');
-    const ob=extractXianzhuOrder(b.info['身份']||'');
-    if(oa!==ob) return oa-ob;
-    return a.name.localeCompare(b.name,'zh');
-  });
-  // 不在场内按名称首字母排序
-  absent.sort((a,b)=>a.name.localeCompare(b.name,'zh'));
-  return [...present,...absent];
-}
-
-// 切换NPC在场状态
 export function toggleNpcPresence(npcName:string) {
   if(!currentData) return;
   const npcs=_.get(currentData,'NPC',{})||{};
@@ -467,18 +291,19 @@ const CLOTHING_WEAR_ORDER: readonly string[] = ['穿着', '脱下'];
 const CLOTHING_DMG_ORDER: readonly string[] = ['完好无缺', '轻微破损', '中度破损', '严重破坏'];
 export function toggleClothingField(ownerPath:string, clothingName:string, field:'穿着情况'|'破损状态', opts?:{skipRender?:boolean}) {
   if(!currentData || !ownerPath || !clothingName) return;
-  const mapPath = `${ownerPath}.当前穿着衣物`;
-  const clothingMap = _.get(currentData, mapPath, {}) || {};
+  const ownerSegs = ownerPath.startsWith('NPC.') ? ['NPC', ownerPath.slice(4)] : [ownerPath];
+  const mapSegs = [...ownerSegs, '当前穿着衣物'];
+  const clothingMap = _.get(currentData, mapSegs, {}) || {};
   const c = clothingMap[clothingName];
   if(!c) return;
   const order = field === '穿着情况' ? CLOTHING_WEAR_ORDER : CLOTHING_DMG_ORDER;
-  const current = _.get(c, field, order[0]);
+  const current = _.get(c, [field], order[0]);
   let idx = order.indexOf(current);
   if(idx < 0) idx = -1;
   const next = order[(idx + 1) % order.length];
-  _.set(c, field, next);
+  _.set(c, [field], next);
   clothingMap[clothingName] = c;
-  _.set(currentData, mapPath, clothingMap);
+  _.set(currentData, mapSegs, clothingMap);
   saveData(currentData);
   try { collectStatDataChange(currentData, { snapshot: true, label: 'toggleClothingField' }); } catch(e) { void e; }
   // 浮窗/modal 内切换传 skipRender，由调用方就地刷新该处 UI，
@@ -490,157 +315,9 @@ export function getUN(d:Record<string,any>) { return getUK(d)||'主角'; }
 /** 返回玩家数据的实际 key（用于编辑路径构造） */
 export function getUserKey(d:Record<string,any>): string { return getUK(d)||tavernMacro('user'); }
 
-// ================================================================
-//  世界速览快照（悬浮球 hover 卡用）
-//  读实时 stat_data，拼成结构化对象：世界信息 + user 状态 + 在场角色全量字段。
-//  Shell.vue 直接 import 调用；纯读，不触发渲染。
-// ================================================================
-export type SnapStatus = { name: string; effect: string; source: string; duration: string }; // 状态：名称 + 效果 + 来源 + 持续时间（零截断全展开）
-export type SnapClothing = { name: string; part: string; wear: string; dmg: string; state: string }; // 衣物：名称 + 部位 + 穿着情况 + 破损状态 + 衣物状态
-export type SnapAttr = { name: string; value: number; pct: number; cls: string };             // 属性：名称 + 数值 + 百分比 + 色类（额外键 cls 为空走渐变）
-export type SnapMetric = { key: string; label: string; value: number; cls: string };          // 情感值：心动/情欲/兴奋/敏感/羞耻（0-100）
-export type SnapCount = { label: string; value: number };                                     // 亲密记录：高潮/被内射次数
-export type SnapActor = {
-  name: string;
-  avatar: string;                                // 头像图片 URL（空=用占位）
-  initial: string;                               // 占位首字
-  color: string;                                 // 占位底色
-  headline: { label: string; value: string }[];  // 头部右侧短字段（身份/生日/位置…紧贴头像不闲置）
-  moodTags: string[];                            // 心情浮帖（按 / 、· 拆分，仅 NPC）
-  fields: { label: string; value: string }[];    // 下方长文本字段（本能渴望/姿态动作/内心想法/身体状态…靠 CSS 平铺不截断）
-  attrs: SnapAttr[];                              // 属性（仅主角，遍历非 0 项）
-  metrics: SnapMetric[];                          // 情感值（仅 NPC）
-  counts: SnapCount[];                            // 亲密记录（仅 NPC，有值才列）
-  status: SnapStatus[];                           // 状态卡片
-  clothing: SnapClothing[];                       // 衣物卡片
-  galleryCount: number;                           // 画廊图片数（仅 NPC，用于速览卡画廊入口）
-  money: number;                                  // 货币.金钱（仅主角，与状态栏 .th-money-text 同口径）
-  itemCount: number;                              // 拥有物品条数（仅主角，明细走 hover 浮窗）
-  skillCount: number;                             // 拥有技能条数（仅主角，明细走 hover 浮窗）
-};
-export type WorldSnapshot = {
-  world: { label: string; value: string }[];        // 世界信息（日期/时间/天气/区域）
-  user: SnapActor;                                   // 主角状态
-  present: SnapActor[];                              // 在场角色
-  hasData: boolean;
-};
-// 速览卡文本字段（顺序即展示顺序）。keys=多个别名，取第一个有值的（应对角色卡字段命名差异）。
-// 注意：状态/当前穿着衣物 不在此列——它们是 map 结构，单独走 extractStatus/extractClothing 渲染成卡片。
-// headline=短字段（贴头像右侧，不闲置留白）；body=长文本（下方整行平铺，零截断）。
-// NPC 心情单独走 moodTags（浮帖），不进 headline/body；不含「基础外貌」（用户指定不展示）。
-const SNAP_NPC_HEADLINE: { keys: string[]; label: string }[] = [
-  { keys: ['身份'], label: '身份' },
-  { keys: ['生日日期', '生日', '生辰', '出生日期'], label: '生日' },
-];
-const SNAP_NPC_BODY: { keys: string[]; label: string }[] = [
-  { keys: ['当前本能渴望', '本能渴望'], label: '本能渴望' },
-  { keys: ['姿态动作'], label: '姿态动作' },
-  { keys: ['内心想法'], label: '内心想法' },
-  { keys: ['身体状态'], label: '身体状态' },
-];
-// NPC 心情键：真实字段名「当前情绪状态与心情」（旧别名命不中，放首位）。
-const SNAP_MOOD_KEYS = ['当前情绪状态与心情', '心情', '当前心情', '情绪'];
-// 主角：无情绪字段（schema 未定义）。位置=短字段贴头像；姿态动作/身体状态全文平铺。
-const SNAP_USER_HEADLINE: { keys: string[]; label: string }[] = [
-  { keys: ['位置'], label: '位置' },
-];
-const SNAP_USER_BODY: { keys: string[]; label: string }[] = [
-  { keys: ['姿态动作'], label: '姿态动作' },
-  { keys: ['身体状态'], label: '身体状态' },
-];
-function snapVal(v: any): string {
-  if (v == null) return '';
-  if (typeof v === 'object') { const e = v['效果'] ?? v['名称'] ?? ''; return String(e || JSON.stringify(v)); }
-  return String(v);
-}
-// 从 info 里按别名取第一个有值的文本字段。
-function pickVal(info: Record<string, any>, keys: string[]): string {
-  for (const k of keys) { const v = snapVal(info[k]).trim(); if (v) return v; }
-  return '';
-}
-// 「状态」是 { 名称: {效果,来源,持续时间} } 的 map — 拆成 [{name, effect, source, duration}]，全字段供全展开（不截断）。
-function extractStatus(info: Record<string, any>): SnapStatus[] {
-  const st = info['状态'];
-  if (!st || typeof st !== 'object') return [];
-  return Object.entries(st)
-    .map(([name, v]) => {
-      const o = (v && typeof v === 'object') ? v as any : null;
-      return {
-        name,
-        effect: o ? String(o['效果'] ?? '') : String(v ?? ''),
-        source: o ? String(o['来源'] ?? '') : '',
-        duration: o ? String(o['持续时间'] ?? '') : '',
-      };
-    })
-    .filter(s => s.name);
-}
-// 「当前穿着衣物」是 { 名称: {穿着部位,穿着情况,破损状态,衣物状态,…} } 的 map — 拆成 [{name, part, wear, dmg, state}]。
-// 衣物状态是短文本（湿透/凌乱/整洁…），进快照直接上卡；外观详情/评价 是长文，仍留给 hover 浮窗现读。
-function extractClothing(info: Record<string, any>): SnapClothing[] {
-  const cl = info['当前穿着衣物'];
-  if (!cl || typeof cl !== 'object') return [];
-  return Object.entries(cl)
-    .map(([name, v]) => ({
-      name,
-      part: String((v as any)?.['穿着部位'] || ''),
-      wear: String((v as any)?.['穿着情况'] || ''),
-      dmg: String((v as any)?.['破损状态'] || ''),
-      state: String((v as any)?.['衣物状态'] || ''),
-    }))
-    .filter(c => c.name);
-}
-// 「属性」遍历（与 buildAttrBarHtml 同口径）：先 ATTR_KEYS 固定 10 项，再额外自定义键；非 0 才列，pct/cls 复用现成常量。
-function extractAttrs(info: Record<string, any>): SnapAttr[] {
-  const attrs = _.get(info, '属性', {}) || {};
-  const out: SnapAttr[] = [];
-  for (const k of ATTR_KEYS) {
-    const v = clamp(Number(attrs[k]) || 0, 0, ATTR_MAX);
-    if (v > 0) out.push({ name: k, value: v, pct: attrPct(v), cls: ATTR_CLS[k] || 'attr-type-default' });
-  }
-  let extraIdx = 0;
-  for (const [k, raw] of Object.entries(attrs)) {
-    if ((ATTR_KEYS as readonly string[]).includes(k)) continue;
-    const v = clamp(Number(raw) || 0, 0, ATTR_MAX);
-    if (v > 0) out.push({ name: k, value: v, pct: attrPct(v), cls: '' }); // cls 空 → 渲染侧走 pickExtraAttrColor
-    extraIdx++;
-  }
-  void extraIdx;
-  // 速览卡按值降序：一眼看出擅长什么（渲染侧给前三加冕）。
-  out.sort((a, b) => b.value - a.value);
-  return out;
-}
-// NPC 情感值（与 buildNPCCard 同口径）：NPC_METRICS 五项，0-100。
-function extractMetrics(info: Record<string, any>): SnapMetric[] {
-  return NPC_METRICS.map(m => ({
-    key: m.key,
-    label: m.key.replace('值', ''),
-    value: clamp(Number(info[m.key]) || 0, 0, 100),
-    cls: m.cls,
-  }));
-}
-// NPC 亲密记录（与 buildNPCCard 同口径）：高潮次数/被内射次数，有值才列。
-function extractCounts(info: Record<string, any>): SnapCount[] {
-  return NPC_COUNTS
-    .map(c => ({ label: c.key, value: Number(info[c.key]) || 0 }))
-    .filter(c => c.value > 0);
-}
-// 额外属性色（cls 为空的自定义属性用）：Vue 侧按 index 调用，复用 config 现成调色板。
-export function snapExtraAttrColor(idx: number): string { return pickExtraAttrColor(idx); }
-function buildActorFields(info: Record<string, any>, defs: { keys: string[]; label: string }[]): { label: string; value: string }[] {
-  return defs.map(f => ({ label: f.label, value: pickVal(info, f.keys) })).filter(f => f.value);
-}
-// 心情浮帖：取心情字段后按 / 、· 拆分（与 npc-detail 的 buildMoodTags 同口径），去空。
-function extractMoodTags(info: Record<string, any>): string[] {
-  const mood = pickVal(info, SNAP_MOOD_KEYS);
-  if (!mood) return [];
-  return mood.split(/[/、·]+/).map(t => t.trim()).filter(t => t.length > 0);
-}
-function emptyActor(): SnapActor {
-  return { name: '', avatar: '', initial: '', color: '', headline: [], moodTags: [], fields: [], attrs: [], metrics: [], counts: [], status: [], clothing: [], galleryCount: 0, money: 0, itemCount: 0, skillCount: 0 };
-}
 export function getWorldSnapshot(): WorldSnapshot {
   const empty: WorldSnapshot = { world: [], user: emptyActor(), present: [], hasData: false };
-  let data: Record<string,any> | null = null;
+  let data: Record<string,any> | null;
   try { data = readData(); } catch (e) { void e; data = null; }
   if (!data) return empty;
   const imgs = getAvatarImages();
@@ -754,39 +431,6 @@ function render(data: Record<string,any>) {
 }
 
 // 找所有数值类数字元素（.th-attr-val / .th-npc-metric-val），gsap 从 0 滚到目标值
-const _countedElements = new WeakSet<HTMLElement>();
-function countUpNumericValues() {
-  // 只对当前可见的数字做（按父元素可见性）
-  const w = gw();
-  if (!w) return;
-  const sels = ['.th-attr-val', '.th-npc-metric-val', '.th-wheel-val-cascade'];
-  for (const sel of sels) {
-    qsa<HTMLElement>(sel).forEach(el => {
-      if (_countedElements.has(el)) return;
-      // 跳过编辑模式（input 元素，不是 span）
-      if (el.tagName === 'INPUT') return;
-      const txt = el.textContent || '';
-      const target = parseInt(txt.trim(), 10);
-      if (!Number.isFinite(target) || target === 0) {
-        // 值为 0 或 NaN：不滚动，直接显示
-        _countedElements.add(el);
-        return;
-      }
-      const obj = { val: 0 };
-      el.textContent = '0'; // 起点
-      _countedElements.add(el);
-      gsap.to(obj, {
-        val: target,
-        duration: 0.8,
-        ease: 'power2.out',
-        onUpdate() {
-          el.textContent = String(Math.round(obj.val));
-        },
-      });
-    });
-  }
-}
-
 function renderWorldInfo(data:Record<string,any>) {
   const w=getWorld(data);
   const date=esc(w['日期']||''); const time=esc(w['时间']||''); const weather=esc(w['天气']||'');
@@ -798,10 +442,10 @@ function renderWorldInfo(data:Record<string,any>) {
     else if(hour>=18&&hour<20) timeIcon='fa-solid fa-cloud-moon';
     else timeIcon='fa-solid fa-moon';
   }
-  // 仅更新日期/时间/天气，不覆盖NPC筛选按钮
-  setH('.th-world-date', `<i class="fa-solid fa-calendar-days"></i> ${isEditMode?editableInput(w['日期']||'','世界信息.日期'):esc(date)}`);
-  setH('.th-world-time', `<i class="${timeIcon}"></i> ${isEditMode?editableInput(w['时间']||'','世界信息.时间'):esc(time)}`);
-  setH('.th-world-weather', `<i class="fa-solid fa-cloud-sun"></i> ${isEditMode?editableInput(w['天气']||'','世界信息.天气'):esc(weather)}`);
+  // 仅更新日期/时间/天气，不覆盖NPC筛选按钮（date/time/weather 已在上面 esc 过，避免二次转义）
+  setH('.th-world-date', `<i class="fa-solid fa-calendar-days"></i> ${isEditMode?editableInput(w['日期']||'','世界信息.日期'):date}`);
+  setH('.th-world-time', `<i class="${timeIcon}"></i> ${isEditMode?editableInput(w['时间']||'','世界信息.时间'):time}`);
+  setH('.th-world-weather', `<i class="fa-solid fa-cloud-sun"></i> ${isEditMode?editableInput(w['天气']||'','世界信息.天气'):weather}`);
 }
 
 // ================================================================
@@ -866,8 +510,8 @@ function renderUserPB(user:Record<string,any>, ukey:string) {
   const posture=user['姿态动作']||'暂无动作';
   const bodyState=user['身体状态']||'暂无描述';
   // 给按钮绑上 data 属性供 hover/click 使用
-  const pb=qs('.th-pb-posture'); if(pb) { pb.setAttribute('data-pb-text',escAttr(posture)); pb.setAttribute('data-pb-path',`${ukey}.姿态动作`); }
-  const bb=qs('.th-pb-body'); if(bb) { bb.setAttribute('data-pb-text',escAttr(bodyState)); bb.setAttribute('data-pb-path',`${ukey}.身体状态`); }
+  const pb=qs('.th-pb-posture'); if(pb) { pb.setAttribute('data-pb-text',String(posture)); pb.setAttribute('data-pb-path',`${ukey}.姿态动作`); }
+  const bb=qs('.th-pb-body'); if(bb) { bb.setAttribute('data-pb-text',String(bodyState)); bb.setAttribute('data-pb-path',`${ukey}.身体状态`); }
 }
 
 // ================================================================
@@ -1058,8 +702,7 @@ export function setCurrentlyCollapsed(v: Record<string, boolean>): void { curren
 export function getCurrentlyCollapsed(): Record<string, boolean> { return currentlyCollapsed; }
 
 // ==================== 排序 + 最近 ====================
-export let showRecentOnly: Record<ManagedKind, boolean> = {} as any; // "最近10张"模式开关
-export let showFavOnly: Record<ManagedKind, boolean> = {} as any; // "只看收藏"模式开关
+// showRecentOnly / showFavOnly 已迁至 lib/status-bar-bridge.ts 并在此透传导出
 
 // 衣物列表弹窗
 export function openClothingListModal(npcName:string, clothing:Record<string,any>) {
@@ -1098,8 +741,18 @@ export function openClothingListModal(npcName:string, clothing:Record<string,any
 // ================================================================
 //  弹窗系统 — 二级弹窗支持堆叠
 // ================================================================
-export function openModal(t:string,b:string){ hideHoverTipNow(); hideMetricWheel(); setH('.th-modal-title',t); setH('.th-modal-body',b); const o=qs('.th-modal-overlay'); if(o)o.style.display='flex'; }
-export function closeModal(){ const o=qs('.th-modal-overlay'); if(o)o.style.display='none'; }
+export function openModal(t:string,b:string){
+  hideHoverTipNow(); hideMetricWheel();
+  const o=qs('.th-modal-overlay');
+  if(o){
+    o.style.display='flex';
+    const tl=o.querySelector<HTMLElement>('.th-modal-title'); if(tl) tl.innerHTML=t;
+    const bd=o.querySelector<HTMLElement>('.th-modal-body'); if(bd) bd.innerHTML=b;
+  } else {
+    setH('.th-modal-title',t); setH('.th-modal-body',b);
+  }
+}
+export function closeModal(){ const o=qs('.th-modal-overlay'); if(o){ o.style.display='none'; const bd=o.querySelector<HTMLElement>('.th-modal-body'); if(bd) bd.innerHTML=''; } }
 
 // 二级弹窗堆栈：解决嵌套 modal 关闭后父级丢失。
 // 项目事件绑在 modal body 子元素上（非容器委托），innerHTML 快照恢复会丢事件；
@@ -1107,36 +760,130 @@ export function closeModal(){ const o=qs('.th-modal-overlay'); if(o)o.style.disp
 // - revive：本面板的重渲染函数（供子级关闭后恢复本面板用）。
 // - replace：瞬态 modal（进度/预览/注入）不入栈，覆盖当前；X 关=中止（同旧行为）。
 // - reset：显式回到基线面板时清栈（如「返回」主面板）。
-type Modal2StackEntry = { revive?: () => void };
+type ModalFocus = { node: HTMLElement; id: string; data: Array<[string, string]> } | null;
+type Modal2StackEntry = { revive?: () => void; opener: ModalFocus; returnFocus: ModalFocus };
 let _modal2Stack: Modal2StackEntry[] = [];
 let _modal2CurrentRevive: (() => void) | undefined;
 let _modal2Restoring = false;
+let _modal2Opener: ModalFocus = null;
+let _modal2FocusRevision = 0;
+let _modal2FocusCleanup: (() => void) | null = null;
+const MODAL_FOCUSABLE = 'button:not([disabled]),a[href],input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])';
+function captureModalFocus(): ModalFocus {
+  const node = __doc.activeElement as HTMLElement | null;
+  return node && node !== __doc.body && typeof node.focus === 'function'
+    ? { node, id: node.id, data: Array.from(node.attributes).filter(a => a.name.startsWith('data-')).map(a => [a.name, a.value]) } : null;
+}
+function focusModal2(target?: ModalFocus): void {
+  const revision = ++_modal2FocusRevision;
+  __win.requestAnimationFrame(() => {
+    if (revision !== _modal2FocusRevision || __doc.querySelector('.th-dlg-overlay:not([aria-hidden="true"])')) return;
+    const modal = _modal2OverlayVisible() ? qs2<HTMLElement>('.th-modal-2') : null;
+    let node = target?.node.isConnected ? target.node : null;
+    if (!node && target && modal) {
+      node = Array.from(modal.querySelectorAll<HTMLElement>(MODAL_FOCUSABLE)).find(el =>
+        target.id ? el.id === target.id : target.data.length > 0 && target.data.every(([key, value]) => el.getAttribute(key) === value)) || null;
+    }
+    node ||= modal?.querySelector<HTMLElement>('[autofocus],input:not([disabled]),textarea:not([disabled]),select:not([disabled])')
+      || modal?.querySelector<HTMLElement>(MODAL_FOCUSABLE) || modal || gw();
+    if (node) { if (!node.hasAttribute('tabindex') && !node.matches(MODAL_FOCUSABLE)) node.tabIndex = -1; node.focus({ preventScroll: true }); }
+  });
+}
+function watchModal2Focus(): void {
+  _modal2FocusCleanup?.();
+  const modal = qs2<HTMLElement>('.th-modal-2');
+  const body = qs2<HTMLElement>('.th-modal-body-2');
+  if (!modal || !body) return;
+  let previous: ModalFocus = null;
+  const remember = () => { previous = captureModalFocus(); };
+  modal.addEventListener('focusin', remember);
+  const observer = new MutationObserver(() => {
+    const active = __doc.activeElement;
+    if (!_modal2OverlayVisible() || __doc.querySelector('.th-dlg-overlay:not([aria-hidden="true"])')) return;
+    if (active && active !== __doc.body && active !== modal && active.isConnected) return;
+    focusModal2(previous);
+  });
+  observer.observe(body, { childList: true, subtree: true });
+  _modal2FocusCleanup = () => {
+    observer.disconnect();
+    modal.removeEventListener('focusin', remember);
+    _modal2FocusCleanup = null;
+  };
+}
 function _modal2OverlayVisible(): boolean {
   const o = qs2('.th-modal-overlay-2'); return !!o && o.style.display !== 'none';
 }
-export function openModal2(t:string,b:string,opts?:{maxWidth?:string;revive?:()=>void;replace?:boolean;reset?:boolean;phone?:boolean}){
+/** 设置中心（左分区导航 + 右内容）的分区项，类型定义见 lib/status-bar-bridge.ts。 */
+
+/** 外壳里三段式（nav / body / foot）只有设置中心用，其余弹窗走默认单列。 */
+function syncCenterShell(modal2:HTMLElement|null, nav?:CenterNav){
+  if(!modal2) return;
+  modal2.classList.toggle('th-center', !!nav);
+  const navEl=qs2<HTMLElement>('.th-center-nav');
+  const hintEl=qs2<HTMLElement>('.th-center-hint');
+  const footEl=qs2<HTMLElement>('.th-center-foot');
+  if(!nav){ if(navEl) navEl.innerHTML=''; if(footEl) footEl.style.display='none'; return; }
+  if(footEl) footEl.style.display='';
+  if(hintEl) hintEl.textContent=nav.hint||'';
+  // 页脚「完成」：设置中心各页都是即时生效/页内自带保存，这里只负责关门。
+  const doneBtn=qs2<HTMLElement>('.th-center-done');
+  if(doneBtn) doneBtn.onclick=()=>{ closeModal2(); };
+  if(navEl){
+    navEl.innerHTML = nav.groups.map(g=>{
+      const btns = g.ids.map(id=>{
+        const it=nav.items[id]; if(!it) return '';
+        const on = id===nav.key ? ' on' : '';
+        const aria = id===nav.key ? ' aria-current="true"' : '';
+        const badge = it.badge!==undefined && it.badge!=='' && it.badge!==0
+          ? `<span class="th-center-nav-badge">${it.badge}</span>` : '';
+        return `<button class="th-center-nav-item${on}" type="button" data-center-go="${id}"${aria}>`
+          + `<i class="${it.icon}"></i><span>${it.label}</span>${badge}</button>`;
+      }).join('');
+      return `<div class="th-center-nav-g">${g.t}</div>${btns}`;
+    }).join('');
+    navEl.onclick=(e:MouseEvent)=>{
+      const el=(e.target as HTMLElement).closest('[data-center-go]') as HTMLElement|null;
+      const id=el?.getAttribute('data-center-go');
+      if(id && id!==nav.key) nav.onGo(id);
+    };
+  }
+}
+
+export function openModal2(t:string,b:string,opts?:{maxWidth?:string;revive?:()=>void;replace?:boolean;reset?:boolean;phone?:boolean;nav?:CenterNav}){
+  stopPhoneDrag();
   hideHoverTipNow();
   const overlay=qs2('.th-modal-overlay-2'); if(!overlay) return;
+  if (!_modal2Restoring && !opts?.replace) {
+    worldRuntime.openModal('secondary');
+  }
   if (_modal2Restoring) {
     // revive 恢复路径：原地替换当前层，不动栈（保留祖父级）。
   } else if (opts?.reset) {
     _modal2Stack = [];
+    if (!_modal2OverlayVisible()) _modal2Opener = captureModalFocus();
   } else if (opts?.replace) {
     // 瞬态 modal：覆盖当前，不入栈。
   } else if (_modal2OverlayVisible()) {
-    _modal2Stack.push({ revive: _modal2CurrentRevive });
+    _modal2Stack.push({ revive: _modal2CurrentRevive, opener: _modal2Opener, returnFocus: captureModalFocus() });
   } else {
     _modal2Stack = []; // 从隐藏态打开 = 新基线
+    _modal2Opener = captureModalFocus();
   }
   const titleEl=qs2('.th-modal-title-2'); if(titleEl) titleEl.innerHTML=t;
   const bodyEl=qs2('.th-modal-body-2'); if(bodyEl) bodyEl.innerHTML=b;
   // maxWidth：覆盖 .th-modal-2 默认 max-width:min(920px,96vw)。不传时置空，避免上一次弹窗的宽度泄漏到下一个。
   const modal2=qs2<HTMLElement>('.th-modal-2');
-  if(modal2) modal2.style.maxWidth=opts?.maxWidth||'';
+  // 设置中心：宽度/高度交给 CSS（964×812），不吃各模块自己的窄宽；其余弹窗照旧用 opts.maxWidth。
+  syncCenterShell(modal2, opts?.nav);
+  if(modal2) modal2.style.maxWidth = opts?.nav ? '' : (opts?.maxWidth||'');
+  if(modal2) { modal2.setAttribute('role', 'dialog'); modal2.setAttribute('aria-modal', 'true'); modal2.setAttribute('aria-label', titleEl?.textContent || '详情'); modal2.tabIndex = -1; }
   // phone：真·独立小手机模式 —— 给 modal 容器加 th-phone-host，CSS 把粉框透明化、只露中央一台手机。
-  // 每次 open 都按 opts 显式同步（含 revive 恢复链），避免上一次的手机模式泄漏到普通弹窗。
+  // 每次 open 都按 opts 显式同步（含 revive 恢复链），并清掉可能残留的 th-map-host（否则地图的 overflow:hidden !important 会裁剪后续世界机身/普通弹窗）。
   const overlay2El=qs2<HTMLElement>('.th-modal-overlay-2');
-  if(modal2) modal2.classList.toggle('th-phone-host', !!opts?.phone);
+  if(modal2) {
+    modal2.classList.remove('th-map-host');
+    modal2.classList.toggle('th-phone-host', !!opts?.phone);
+  }
   if(overlay2El) {
     overlay2El.classList.toggle('th-phone-overlay', !!opts?.phone);
     // 背景遮罩按外壳主题着色（配合 .th-phone 的 th-wtheme-* 一起换肤）
@@ -1153,22 +900,33 @@ export function openModal2(t:string,b:string,opts?:{maxWidth?:string;revive?:()=
   // 也让点机身以外空白能穿透到背后聊天。普通二级弹窗(非 phone)有自带暗色遮罩，无需中和。
   try { __body.classList.toggle('th-world-active', !!opts?.phone); } catch(e){ void e; }
   _modal2CurrentRevive = opts?.revive;
+  watchModal2Focus();
+  if (!_modal2Restoring) focusModal2();
 }
 export function closeModal2(){
+  _modal2FocusCleanup?.();
+  stopPhoneDrag();
+  worldRuntime.closeModal();
   const overlay=qs2('.th-modal-overlay-2');
   if (_modal2Stack.length) {
     const top = _modal2Stack.pop()!;
+    _modal2Opener = top.opener;
     if (top.revive) {
       // 原地恢复父级：置 restoring 标志，让 revive 里的 openModal2 只替换当前层不 push/不清栈。
       _modal2Restoring = true;
       _modal2CurrentRevive = undefined;
       try { top.revive(); }
       finally { _modal2Restoring = false; }
+      focusModal2(top.returnFocus);
     } else {
       // 父级未登记 revive（旧模块）：无法恢复，按旧行为隐藏+清栈。
-      if(overlay) overlay.style.display='none';
+      if(overlay) { overlay.style.display='none'; overlay.classList.remove('th-phone-overlay'); }
+      const modal2Fallback=qs2<HTMLElement>('.th-modal-2');
+      if(modal2Fallback) { modal2Fallback.style.maxWidth=''; modal2Fallback.classList.remove('th-phone-host', 'th-center', 'th-map-host'); }
+      try { __body.classList.remove('th-world-active'); } catch(e){ void e; }
       _modal2Stack = [];
       _modal2CurrentRevive = undefined;
+      focusModal2(_modal2Opener);
     }
     return;
   }
@@ -1176,19 +934,26 @@ export function closeModal2(){
   const titleEl=qs2('.th-modal-title-2'); if(titleEl) titleEl.innerHTML='';
   const bodyEl=qs2('.th-modal-body-2'); if(bodyEl) bodyEl.innerHTML='';
   // 复位宽度，确保下次 openModal2 不带 opts 时回到默认宽度
-  const modal2=qs2<HTMLElement>('.th-modal-2'); if(modal2) { modal2.style.maxWidth=''; modal2.classList.remove('th-phone-host'); }
+  const modal2=qs2<HTMLElement>('.th-modal-2'); if(modal2) { modal2.style.maxWidth=''; modal2.classList.remove('th-phone-host', 'th-center', 'th-map-host'); }
   const ov2=qs2<HTMLElement>('.th-modal-overlay-2'); if(ov2) ov2.classList.remove('th-phone-overlay');
   try { __body.classList.remove('th-world-active'); } catch(e){ void e; }
   _modal2CurrentRevive = undefined;
+  focusModal2(_modal2Opener);
+  _modal2Opener = null;
 }
 // 清空整个堆栈并隐藏（显式「返回基线」用，配合后续 openModal2 重开）。
 export function closeAllModal2(){
+  _modal2FocusCleanup?.();
+  stopPhoneDrag();
+  worldRuntime.closeModal();
   const overlay=qs2('.th-modal-overlay-2'); if(overlay) overlay.style.display='none';
-  const modal2=qs2<HTMLElement>('.th-modal-2'); if(modal2) modal2.classList.remove('th-phone-host');
+  const modal2=qs2<HTMLElement>('.th-modal-2'); if(modal2) { modal2.style.maxWidth=''; modal2.classList.remove('th-phone-host', 'th-center', 'th-map-host'); }
   if(overlay) overlay.classList.remove('th-phone-overlay');
   try { __body.classList.remove('th-world-active'); } catch(e){ void e; }
   _modal2Stack = [];
   _modal2CurrentRevive = undefined;
+  focusModal2(_modal2Opener);
+  _modal2Opener = null;
 }
 
 // ================================================================
@@ -1207,63 +972,109 @@ function toggleEditMode() {
   renderCurrent();
   const btn=qs<HTMLButtonElement>('.th-btn-edit');
   if(btn) btn.classList.toggle('active',isEditMode);
+  const banner=qs<HTMLElement>('.th-edit-mode-banner');
+  if(banner) banner.style.display=isEditMode?'flex':'none';
 }
 
-// 全局编辑输入处理（input 和 textarea change 事件）
-__doc.addEventListener('change',(e:Event)=>{
-  if(!isEditMode||!currentData) return;
-  const target=e.target as HTMLElement;
-  if(!target.classList.contains('th-edit-input')&&!target.classList.contains('th-edit-textarea')) return;
-  const path=target.getAttribute('data-edit-path')||'';
-  const val=(target as HTMLInputElement).value;
-  applyEdit(path,val);
-}, __sigOpt());
+// 全局编辑输入处理（在 setupStatusBar 的 resetAbortController 之后注册，防止热重载泄漏）
+function bindGlobalEditDelegation() {
+  __doc.addEventListener('change',(e:Event)=>{
+    if(!isEditMode||!currentData) return;
+    const target=e.target as HTMLElement;
+    if(!target.classList.contains('th-edit-input')&&!target.classList.contains('th-edit-textarea')) return;
+    const path=target.getAttribute('data-edit-path')||'';
+    const val=(target as HTMLInputElement).value;
+    applyEdit(path,val);
+  }, __sigOpt());
 
-__doc.addEventListener('click',(e:Event)=>{
-  const target=e.target as HTMLElement;
-  const trigger=target.closest('[data-add-trigger]') as HTMLElement|null;
-  if(!trigger||!gw()?.contains(trigger)) return;
-  e.stopPropagation();
-  const kind=trigger.getAttribute('data-add-trigger') as AddKind;
-  const basePath=trigger.getAttribute('data-add-base')||'';
-  const owner=trigger.getAttribute('data-add-owner')||'';
-  if(!currentData||!basePath||!isAddKind(kind)) return;
-  let afterCommit=()=>{ renderCurrent(); };
-  if(kind==='item'){
-    const isUser=!basePath.startsWith('NPC.');
-    afterCommit=()=>{ if(!currentData) return; isUser?openUserBag(currentData):openNPCBag(owner); };
-  } else if(kind==='skill'){
-    const isUser=!basePath.startsWith('NPC.');
-    afterCommit=()=>{ if(!currentData) return; isUser?openUserSkill(currentData):openNPCSkill(owner); };
-  } else if(basePath.startsWith('NPC.')){
-    afterCommit=()=>{ if(currentData) openNPCDetail(owner); };
-  }
-  openAddDialog(kind,basePath,owner||'添加',afterCommit);
-}, __sigOpt());
-// 对于 contenteditable span
-__doc.addEventListener('blur',(e:Event)=>{
-  if(!isEditMode||!currentData) return;
-  const target=e.target as HTMLElement;
-  if(!target.classList.contains('th-editable')||!target.getAttribute('contenteditable')) return;
-  const path=target.getAttribute('data-edit-path')||'';
-  const val=target.textContent||'';
-  applyEdit(path,val);
-}, __sigOptCapture());
+  __doc.addEventListener('click',(e:Event)=>{
+    const target=e.target as HTMLElement;
+    const trigger=target.closest('[data-add-trigger]') as HTMLElement|null;
+    const inOwned=!!trigger && (!!gw()?.contains(trigger) || !!qs2('.th-modal-overlay-2')?.contains(trigger));
+    if(!trigger||!inOwned) return;
+    e.stopPropagation();
+    const kind=trigger.getAttribute('data-add-trigger') as AddKind;
+    const basePath=trigger.getAttribute('data-add-base')||'';
+    const owner=trigger.getAttribute('data-add-owner')||'';
+    if(!currentData||!basePath||!isAddKind(kind)) return;
+    let afterCommit=()=>{ renderCurrent(); };
+    if(kind==='item'){
+      const isUser=!basePath.startsWith('NPC.');
+      afterCommit=()=>{ if(!currentData) return; if(isUser) openUserBag(currentData); else openNPCBag(owner); };
+    } else if(kind==='skill'){
+      const isUser=!basePath.startsWith('NPC.');
+      afterCommit=()=>{ if(!currentData) return; if(isUser) openUserSkill(currentData); else openNPCSkill(owner); };
+    } else if(basePath.startsWith('NPC.')){
+      afterCommit=()=>{ if(currentData) openNPCDetail(owner); };
+    }
+    openAddDialog(kind,basePath,owner||'添加',afterCommit);
+  }, __sigOpt());
+
+  // 对于 contenteditable span
+  __doc.addEventListener('blur',(e:Event)=>{
+    if(!isEditMode||!currentData) return;
+    const target=e.target as HTMLElement;
+    if(!target.classList.contains('th-editable')||!target.getAttribute('contenteditable')) return;
+    const path=target.getAttribute('data-edit-path')||'';
+    const val=target.textContent||'';
+    applyEdit(path,val);
+  }, __sigOptCapture());
+}
 
 function applyEdit(path:string,val:string) {
   if(!currentData||!path) return;
   try {
-    // 使用 lodash 通用路径写入
-    const ukey=getUserKey(currentData);
-    // 将玩家宏替换为实际 user key
-    let resolvedPath=path;
-    const userMacro=tavernMacro('user');
-    if(path.includes(userMacro)) resolvedPath=path.replaceAll(userMacro,ukey);
-    // 尝试将数字字符串转为 number
+    const resolvedSegs = resolvePathSegments(path, currentData);
+    if (!resolvedSegs.length) return;
+    const resolvedPath = resolvedSegs.join('.');
+    // 拦截 *.名称 编辑：原子重命名父对象键而非在对象内写脏多余的 .名称 子字段
+    if(resolvedPath.endsWith('.名称') && resolvedSegs.length >= 3){
+      const targetSegs = resolvedSegs.slice(0, -1);
+      const containerSegs = targetSegs.slice(0, -1);
+      const oldName = targetSegs[targetSegs.length - 1];
+      const newName = val.trim();
+      if(!newName){ toastr?.warning?.('名称不能为空'); setTimeout(()=>{ renderCurrent(); },50); return; }
+      if(containerSegs.length > 0){
+        if(newName === oldName) return;
+        const container = _.get(currentData, containerSegs);
+        if(container && typeof container === 'object' && !Array.isArray(container) && Object.prototype.hasOwnProperty.call(container, oldName)){
+          if(Object.prototype.hasOwnProperty.call(container, newName)){
+            toastr?.warning?.(`已存在名为「${newName}」的条目`);
+            setTimeout(()=>{ renderCurrent(); },50);
+            return;
+          }
+          // 保持原有键顺序重建父容器
+          const nextObj: Record<string, any> = {};
+          for(const [k, v] of Object.entries(container)){
+            nextObj[k === oldName ? newName : k] = v;
+          }
+          _.set(currentData, containerSegs, nextObj);
+          // 若重命名的是 NPC，同步迁移头像与画廊映射（NPC 头像键为 'npc:' + name，同时兼容旧裸键）
+          if(containerSegs.length === 1 && containerSegs[0] === 'NPC'){
+            let avatarMoved = false;
+            const oldNpcKey = 'npc:' + oldName;
+            const newNpcKey = 'npc:' + newName;
+            if(avatarImages[oldNpcKey] && !avatarImages[newNpcKey]){ avatarImages[newNpcKey] = avatarImages[oldNpcKey]; delete avatarImages[oldNpcKey]; avatarMoved = true; }
+            if(avatarImages[oldName] && !avatarImages[newName]){ avatarImages[newName] = avatarImages[oldName]; delete avatarImages[oldName]; avatarMoved = true; }
+            if(avatarMoved) saveImages();
+            if(galleryImages[oldName] && !galleryImages[newName]){ galleryImages[newName] = galleryImages[oldName]; delete galleryImages[oldName]; saveGallery(); }
+          }
+          saveData(currentData);
+          try { collectStatDataChange(currentData, { snapshot: true, label: 'renameEntry' }); } catch(e) { void e; }
+          toastr?.success?.(`已重命名为「${newName}」`);
+          setTimeout(()=>{ renderCurrent(); },50);
+          return;
+        }
+      }
+    }
+    // 仅当原值已是数字（或为合法有限数字且非前导零编号串）时转为 number，防止 "007"/"Infinity" 误转
     let parsedVal:any=val;
-    const num=Number(val);
-    if(!isNaN(num)&&val.trim()!=='') parsedVal=num;
-    _.set(currentData,resolvedPath,parsedVal);
+    const prevVal = _.get(currentData, resolvedSegs);
+    const trimmed = val.trim();
+    const num = Number(trimmed);
+    const isLeadingZeroCode = /^0\d+$/.test(trimmed);
+    if (trimmed !== '' && Number.isFinite(num) && (typeof prevVal === 'number' || !isLeadingZeroCode)) parsedVal = num;
+    _.set(currentData, resolvedSegs, parsedVal);
     saveData(currentData);
     // 本地编辑统一采集审核变更
     try { collectStatDataChange(currentData, { snapshot: true, label: 'applyEdit' }); } catch(e) { void e; }
@@ -1274,7 +1085,24 @@ function applyEdit(path:string,val:string) {
   }
 }
 
-export type AddKind='item'|'skill'|'status'|'clothing';
+export async function deleteStatEntry(editPath: string, displayName: string, kindLabel: string): Promise<boolean> {
+  if(!currentData || !editPath) return false;
+  if(!await thConfirm({ title: `删除${kindLabel}`, message: `确定删除「${displayName}」？此操作会写回当前楼层变量。`, confirmText: '删除', danger: true })) return false;
+  const segs = resolvePathSegments(editPath, currentData);
+  if(segs.length < 2) return false;
+  const containerSegs = segs.slice(0, -1);
+  const keyName = segs[segs.length - 1];
+  const container = _.get(currentData, containerSegs);
+  if(!container || typeof container !== 'object' || Array.isArray(container)) return false;
+  delete container[keyName];
+  _.set(currentData, containerSegs, container);
+  saveData(currentData);
+  try { collectStatDataChange(currentData, { snapshot: true, label: `delete:${kindLabel}` }); } catch(e) { void e; }
+  renderCurrent();
+  toastr?.success?.(`已删除${kindLabel}「${displayName}」`);
+  return true;
+}
+
 function isAddKind(v:any): v is AddKind { return v==='item'||v==='skill'||v==='status'||v==='clothing'; }
 export function getDefaultEntry(kind:AddKind): Record<string,any> {
   switch(kind){
@@ -1284,13 +1112,9 @@ export function getDefaultEntry(kind:AddKind): Record<string,any> {
     case 'clothing': return {穿着部位:'',穿着情况:'穿着',破损状态:'完好无缺',衣物状态:'',外观详情:'',评价:''};
   }
 }
-function resolveDataPath(path:string): string {
-  if(!currentData) return path;
-  const userMacro=tavernMacro('user');
-  return path.includes(userMacro)?path.replaceAll(userMacro,getUserKey(currentData)):path;
-}
 function isNameTaken(basePath:string,name:string): boolean {
-  const map=_.get(currentData||{},resolveDataPath(basePath),{})||{};
+  const segs = resolvePathSegments(basePath, currentData);
+  const map=_.get(currentData||{}, segs, {})||{};
   return Object.prototype.hasOwnProperty.call(map,name);
 }
 export function commitAdd(basePath:string,name:string,payload:Record<string,any>, opts?:{onDuplicate?:'reject'|'overwrite'|'stack-qty'}): boolean {
@@ -1301,8 +1125,8 @@ export function commitAdd(basePath:string,name:string,payload:Record<string,any>
   const taken = isNameTaken(basePath,trimmed);
   if(onDuplicate === 'reject' && taken){ toastr?.warning?.('已存在同名条目'); return false; }
   try {
-    const resolved=resolveDataPath(basePath);
-    const map={...(_.get(currentData,resolved,{})||{})};
+    const segs = resolvePathSegments(basePath, currentData);
+    const map={...(_.get(currentData, segs, {})||{})};
     // stash-item 重复添加：数量叠加（existing + new），其余字段以新 payload 刷新。仅 stash-item 使用 stack-qty。
     let finalPayload: Record<string, any> = payload;
     let stackQty: number | null = null;
@@ -1315,7 +1139,7 @@ export function commitAdd(basePath:string,name:string,payload:Record<string,any>
       finalPayload = { ...existing, ...payload, 数量: stackQty };
     }
     map[trimmed]=finalPayload;
-    _.set(currentData,resolved,map);
+    _.set(currentData, segs, map);
     saveData(currentData);
     // 本地编辑统一采集审核变更
     try { collectStatDataChange(currentData, { snapshot: true, label: 'commitAdd' }); } catch(e) { void e; }
@@ -1428,12 +1252,12 @@ function bindEvents() {
     try { openWorldMapModal(); }
     catch(e){ console.error('[此间天地] openWorldMapModal error:',e); openLocationsModal(); }
   });
-  qs('.th-btn-events')?.addEventListener('click',()=>{openEventsModal();});
-  qs('.th-btn-dlcs')?.addEventListener('click',()=>{openDlcsModal();});
-  qs('.th-btn-stash')?.addEventListener('click',()=>{ try { openStashModal(); } catch(e) { console.error('[此间天地] openStashModal error:', e); toastr?.error?.('储藏间打开失败'); } });
+  qs('.th-btn-assets')?.addEventListener('click',()=>{openEventsModal();});
   qs('.th-btn-worldbook')?.addEventListener('click',()=>{void openWorldbookInspectorModal();});
-  // 顶栏「世界」按钮（审核↔菜单之间）→ 手机桌面壳
+  // 顶栏「世界」按钮（审核↔菜单之间）→ 平板桌面壳
   qs('.th-btn-world')?.addEventListener('click',()=>{ try { openWorldApp(); } catch(e){ console.error('[此间天地] openWorldApp error:',e); toastr?.error?.('世界打开失败'); } });
+  // 顶栏「注入台」按钮 → 直开 PC 注入台（与球下第二颗卫星共享同一宿主）
+  qs('.th-btn-tap')?.addEventListener('click',()=>{ try { (window as any).__th_open_tap__?.(); } catch(e){ console.error('[此间天地] openTap error:',e); } });
   // 移除「世界」按钮聚合红点——所有 app 在 AI 生成时玩家正开着对应界面，未读产生即被清零，
   //   红点从不出现、聚合无意义；桥函数留一个空壳给旧调用方（各 app 调 refreshWorldUnread 时不报错）。
   try { (window as any).__th_world_syncdot__ = () => { /* no-op：聚合红点已移除 */ }; } catch (e) { void e; }
@@ -1486,13 +1310,14 @@ function bindEvents() {
     savePersistedNpcFilter(f);
     qsa('.th-npc-filter-btn').forEach(b=>b.classList.remove('active'));
     this.classList.add('active');
-    _renderCache.npc = '';
-    renderCurrent();
+    applyPresenceBtn();
+    renderNpcView();
   }));
   // NPC 网格列数手动切换（1/2/3），点击循环 + localStorage 持久化
   (function bindColsSwitcher() {
     const COLS_KEY = '_th_npc_cols_v2';
-    let cols = parseInt(localStorage.getItem(COLS_KEY) || '2', 10);
+    let cols = 2;
+    try { cols = parseInt(localStorage.getItem(COLS_KEY) || '2', 10); } catch (e) { void e; }
     if (![1, 2, 3].includes(cols)) cols = 2;
     function apply() {
       const grid = qs('.th-npc-grid');
@@ -1509,7 +1334,7 @@ function bindEvents() {
     const btn = qs('.th-btn-cols-switcher');
     btn?.addEventListener('click', () => {
       cols = cols >= 3 ? 1 : cols + 1;
-      localStorage.setItem(COLS_KEY, String(cols));
+      try { localStorage.setItem(COLS_KEY, String(cols)); } catch (e) { void e; }
       apply();
     });
   })();
@@ -1518,12 +1343,12 @@ function bindEvents() {
     const FOLD_KEY = '_th_roster_folded_v2';
     const sec = qs<HTMLElement>('.th-roster-sec');
     if (!sec) return;
-    if (localStorage.getItem(FOLD_KEY) === '1') sec.classList.add('is-folded');
+    try { if (localStorage.getItem(FOLD_KEY) === '1') sec.classList.add('is-folded'); } catch (e) { void e; }
     qs('.th-roster-toggle')?.addEventListener('click', (e: Event) => {
       // 模式切换按钮长在 header 里，点它不该顺手把整个分区折起来
       if ((e.target as HTMLElement)?.closest('.th-btn-roster-mode')) return;
       const folded = sec.classList.toggle('is-folded');
-      localStorage.setItem(FOLD_KEY, folded ? '1' : '0');
+      try { localStorage.setItem(FOLD_KEY, folded ? '1' : '0'); } catch (e) { void e; }
     });
   })();
   // 名册显示模式切换：极简一行 ↔ 与在场相同的完整卡片（离场角色也能看全卡）
@@ -1539,10 +1364,9 @@ function bindEvents() {
       const sec = qs<HTMLElement>('.th-roster-sec');
       if (sec?.classList.contains('is-folded')) {
         sec.classList.remove('is-folded');
-        localStorage.setItem('_th_roster_folded_v2', '0');
+        try { localStorage.setItem('_th_roster_folded_v2', '0'); } catch (e) { void e; }
       }
-      _renderCache.npc = '';
-      renderCurrent();
+      renderNpcView();
     });
   })();
   // 在场/离场切换（合并"在场"+"不在场"两个按钮为一个，点击循环 present↔absent）
@@ -1559,8 +1383,7 @@ function bindEvents() {
     qsa('.th-npc-filter-btn[data-filter]').forEach(b => {
       b.classList.toggle('active', b.getAttribute('data-filter') === npcFilter);
     });
-    _renderCache.npc = '';
-    renderCurrent();
+    renderNpcView();
   });
   // NPC 搜索（姓名 + 身份）—— 实时过滤 + 防抖 150ms + 持久化
   (function bindNpcSearch() {
@@ -1575,15 +1398,14 @@ function bindEvents() {
       clearBtn.style.display = input && input.value ? 'flex' : 'none';
     }
     applyClearVisible();
-    let debounceTimer: number | null = null;
     input.addEventListener('input', () => {
       applyClearVisible();
-      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
-      debounceTimer = window.setTimeout(() => {
+      if (_npcSearchTimer !== null) window.clearTimeout(_npcSearchTimer);
+      _npcSearchTimer = window.setTimeout(() => {
+        _npcSearchTimer = null;
         npcSearchText = input.value;
         savePersistedNpcSearch(npcSearchText);
-        _renderCache.npc = '';
-        renderCurrent();
+        renderNpcView();
       }, 150);
     });
     // Esc 清空
@@ -1594,8 +1416,7 @@ function bindEvents() {
         npcSearchText = '';
         savePersistedNpcSearch('');
         applyClearVisible();
-        _renderCache.npc = '';
-        renderCurrent();
+        renderNpcView();
       }
     });
     // × 按钮清空
@@ -1604,8 +1425,7 @@ function bindEvents() {
       npcSearchText = '';
       savePersistedNpcSearch('');
       applyClearVisible();
-      _renderCache.npc = '';
-      renderCurrent();
+      renderNpcView();
       input.focus();
     });
   })();
@@ -1653,324 +1473,8 @@ function bindEvents() {
     });
   })();
   qs('.th-btn-edit')?.addEventListener('click',()=>{toggleEditMode();});
-  let lastReviewPendingCount = getPendingCount();
-  // 审核来源筛选当前值（'all' 或具体 source key）
-  let reviewSourceFilter = 'all';
-  function renderActiveReviewTab(): void {
-    const tab = qs<HTMLElement>('.th-review-tab.active')?.getAttribute('data-tab') || 'review';
-    if (tab === 'snapshot') renderSnapshotList();
-    else renderReviewList();
-  }
-  // 铃铛按钮 → 切换审核面板显隐 + 首次展开时渲染内容（抽屉）
-  (function bindReviewEvents() {
-    const btn = qs('.th-btn-review');
-    const panel = qs('.th-review-panel');
-    if (!btn || !panel) return;
-    // 初始与 resize 时同步 topbar 底沿高度到 wrapper CSS 变量
-    syncTopbarBottom();
-    // resize 必须挂父页 window：状态栏 DOM 在父页，iframe 收不到父页视口缩放
-    __win.addEventListener('resize', syncTopbarBottom, __sigOpt());
-    window.addEventListener('th:topbar-resize', syncTopbarBottom as EventListener, __sigOpt());
-    const setOpen = (open: boolean) => {
-      if (open) {
-        // 打开：先把 panel 挂回渲染态（display:flex）作为起点，下一帧再加 .shown 触发滑入动画
-        syncTopbarBottom();
-        panel.classList.add('open');
-        btn.classList.add('active');
-        btn.setAttribute('aria-expanded', 'true');
-        renderReviewList();
-        requestAnimationFrame(() => requestAnimationFrame(() => panel.classList.add('shown')));
-      } else {
-        // 关闭：不动画，直接从渲染树移除（CSS display:none），彻底无 transform 残留
-        panel.classList.remove('shown', 'open');
-        btn.classList.remove('active');
-        btn.setAttribute('aria-expanded', 'false');
-      }
-    };
-    btn.addEventListener('click', () => {
-      setOpen(!panel.classList.contains('open'));
-    });
-    // 抽屉关闭：× 按钮 + Esc
-    qs('.th-review-panel-close')?.addEventListener('click', () => setOpen(false));
-    __doc.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && panel.classList.contains('open')) {
-        // 优先级：review-edit modal > review panel
-        if (__doc.querySelector('.th-review-edit-modal')) return;
-        setOpen(false);
-        e.stopPropagation();
-      }
-    }, __sigOpt());
-    // tab 切换
-    qsa('.th-review-tab').forEach(t => {
-      t.addEventListener('click', function(this: HTMLElement) {
-        const tab = this.getAttribute('data-tab');
-        qsa('.th-review-tab').forEach(x => x.classList.remove('active'));
-        this.classList.add('active');
-        const rl = qs('.th-review-list');
-        const sl = qs('.th-snapshot-list');
-        const sf = qs('.th-review-source-filter');
-        if (tab === 'snapshot') { if (rl) rl.style.display = 'none'; if (sl) sl.style.display = ''; if (sf) sf.style.display = 'none'; renderSnapshotList(); }
-        else { if (rl) rl.style.display = ''; if (sl) sl.style.display = 'none'; renderReviewList(); }
-      });
-    });
-    // 全部同意 / 全部拒绝
-    qs('.th-review-approve-all')?.addEventListener('click', () => { approveAllPending(); renderReviewList(); });
-    qs('.th-review-reject-all')?.addEventListener('click', async () => { try { await rejectAllPending(); } catch(e) { void e; } renderReviewList(); });
-    qs('.th-review-clear-all')?.addEventListener('click', () => { clearReviewAll(); renderReviewList(); });
-    // 审核列表事件委托（✓/✗/修改/跳 NPC）
-    const list = qs('.th-review-list');
-    if (list) {
-      list.addEventListener('click', async (e) => {
-        const target = e.target as HTMLElement;
-        const btn = target.closest<HTMLElement>('[data-action]');
-        if (!btn) return;
-        const itemEl = btn.closest<HTMLElement>('.th-review-item');
-        if (!itemEl) return;
-        const id = itemEl.getAttribute('data-id') || '';
-        const action = btn.getAttribute('data-action') || '';
-        const queue = getReviewQueue();
-        const item = queue.find(i => i.id === id);
-        if (!item) return;
-        if (action === 'approve') {
-          try { await applyReviewItem(id, 'approve'); } catch(e) { void e; }
-        } else if (action === 'reject') {
-          try { await applyReviewItem(id, 'reject'); } catch(e) { void e; }
-        } else if (action === 'edit') {
-          showReviewEditModal(id, item);
-          return;
-        } else if (action === 'jump-npc') {
-          jumpToNpc(btn.getAttribute('data-npc') || '');
-          return;
-        }
-        renderReviewList();
-      });
-    }
-    // 快照列表事件委托（覆盖 / 删除）
-    const slist = qs('.th-snapshot-list');
-    if (slist) {
-      slist.addEventListener('click', async (e) => {
-        const target = e.target as HTMLElement;
-        const btn = target.closest<HTMLElement>('[data-snap-action]');
-        if (!btn) return;
-        const itemEl = btn.closest<HTMLElement>('.th-snapshot-item');
-        if (!itemEl) return;
-        const id = itemEl.getAttribute('data-id') || '';
-        const action = btn.getAttribute('data-snap-action') || '';
-        if (action === 'restore') {
-          try { await restoreSnapshot(id); } catch(e) { void e; }
-        } else if (action === 'delete') {
-          deleteSnapshot(id);
-        }
-        renderSnapshotList();
-      });
-    }
-    // 订阅 review 队列变化 → 实时更新 badge + 当前 tab 内容
-    subscribeReview(() => { updateReviewBadge(); if (panel.classList.contains('open')) renderActiveReviewTab(); });
-    updateReviewBadge();
-  })();
-  // 更新铃铛 badge（pending 数 + 有 pending 时脉动 + 全部完成态）
-  function updateReviewBadge(): void {
-    const btn = qs('.th-btn-review');
-    const badge = qs('.th-review-badge');
-    const count = qs('.th-review-pending-count');
-    if (!btn || !badge) return;
-    const n = getPendingCount();
-    const wasPending = lastReviewPendingCount > 0;
-    if (n > 0) {
-      badge.style.display = '';
-      badge.textContent = String(n);
-      btn.classList.add('has-pending');
-      btn.classList.remove('reviewed-all');
-    } else {
-      badge.style.display = 'none';
-      btn.classList.remove('has-pending');
-      if (wasPending) {
-        btn.classList.remove('reviewed-all');
-        void btn.offsetWidth;
-        btn.classList.add('reviewed-all');
-        window.setTimeout(() => btn.classList.remove('reviewed-all'), 1500);
-      }
-    }
-    lastReviewPendingCount = n;
-    if (count) count.textContent = n > 0 ? String(n) : '';
-  }
-  // 渲染审核列表（path + 旧值→新值 + diff 色 + 4 个按钮 + 跳 NPC）
-  function renderReviewList(): void {
-    const list = qs('.th-review-list');
-    const empty = qs('.th-review-empty');
-    if (!list || !empty) return;
-    // 先渲染来源筛选条（动态显示有审核项的来源）
-    renderReviewSourceFilter();
-    const queue = getReviewQueue();
-    if (!queue.length) {
-      list.innerHTML = '';
-      empty.style.display = '';
-      empty.textContent = '都批完啦，好乖';
-      return;
-    }
-    // 按当前来源筛选过滤
-    const filtered = reviewSourceFilter === 'all' ? queue : queue.filter(it => getReviewSource(it.path) === reviewSourceFilter);
-    if (!filtered.length) {
-      list.innerHTML = '';
-      empty.style.display = '';
-      empty.textContent = `「${reviewSourceLabel(reviewSourceFilter)}」都批完啦，好乖`;
-      return;
-    }
-    empty.style.display = 'none';
-    const sorted = filtered.slice().sort((a, b) => b.timestamp - a.timestamp);
-    list.innerHTML = sorted.slice(0, 50).map(item => {
-      const path = esc(item.path);
-      const oldV = esc(formatReviewVal(item.oldValue));
-      const newV = esc(formatReviewVal(item.newValue));
-      let diffHtml = '';
-      if (typeof item.diff === 'number') {
-        const cls = item.diff > 0 ? 'pos' : item.diff < 0 ? 'neg' : 'zero';
-        const sign = item.diff > 0 ? '+' : '';
-        diffHtml = `<span class="th-review-item-diff ${cls}">${sign}${item.diff}</span>`;
-      }
-      const npc = parseNpcFromPath(item.path);
-      const jumpBtn = npc ? `<button class="th-review-item-btn th-btn-jump-npc" data-action="jump-npc" data-npc="${esc(npc)}" title="查看 ${esc(npc)} 详情">👤</button>` : '';
-      return `<div class="th-review-item status-${item.status}" data-id="${item.id}"><span class="th-review-item-path" title="${path}">${path}</span>${diffHtml}<div class="th-review-item-old" title="原值: ${oldV}">${oldV}</div><span class="th-review-item-arrow">→</span><div class="th-review-item-new" title="新值: ${newV}">${newV}</div><div class="th-review-item-actions">${jumpBtn}<button class="th-review-item-btn th-btn-approve" data-action="approve" title="同意"><svg class="th-rr-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></button><button class="th-review-item-btn th-btn-reject" data-action="reject" title="拒绝"><svg class="th-rr-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 6.5l-11 11M6.5 6.5l11 11"/></svg></button><button class="th-review-item-btn th-btn-edit" data-action="edit" title="修改新值"><svg class="th-rr-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button></div></div>`;
-    }).join('');
-  }
-  // 渲染来源筛选条 — 全部/世界信息/主角/各NPC(动态)/其他
-  function renderReviewSourceFilter(): void {
-    const bar = qs('.th-review-source-filter');
-    if (!bar) return;
-    const queue = getReviewQueue();
-    if (!queue.length) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
-    // 统计各来源条目数(保留顺序:世界信息/主角/各NPC按出现顺序/其他)
-    const counts = new Map<string, number>();
-    const npcOrder: string[] = [];
-    for (const it of queue) {
-      const src = getReviewSource(it.path);
-      counts.set(src, (counts.get(src) || 0) + 1);
-      if (src.startsWith('npc:') && !npcOrder.includes(src)) npcOrder.push(src);
-    }
-    const chips: {key:string;label:string}[] = [{key:'all',label:'全部'}];
-    if (counts.has('world')) chips.push({key:'world',label:'世界信息'});
-    if (counts.has('user')) chips.push({key:'user',label:'主角'});
-    for (const nk of npcOrder) chips.push({key:nk,label:reviewSourceLabel(nk)});
-    if (counts.has('other')) chips.push({key:'other',label:'其他'});
-    bar.style.display = '';
-    bar.innerHTML = chips.map(c => {
-      const cnt = c.key === 'all' ? queue.length : (counts.get(c.key) || 0);
-      const active = c.key === reviewSourceFilter ? ' active' : '';
-      return `<button class="th-review-src-chip${active}" data-src="${escAttr(c.key)}" type="button">${esc(c.label)}<span class="th-review-src-cnt">${cnt}</span></button>`;
-    }).join('');
-    // 绑定点击(每次渲染重绑,条目少无性能问题)
-    qsa('.th-review-src-chip').forEach(chip => chip.addEventListener('click', function(this:HTMLElement){
-      reviewSourceFilter = this.getAttribute('data-src') || 'all';
-      renderReviewList();
-    }));
-  }
-  // 渲染快照列表
-  function renderSnapshotList(): void {
-    const list = qs('.th-snapshot-list');
-    const empty = qs('.th-review-empty');
-    if (!list || !empty) return;
-    const snaps = getSnapshots();
-    if (!snaps.length) {
-      list.innerHTML = '';
-      empty.style.display = '';
-      empty.textContent = '还没封存时光呢';
-      return;
-    }
-    empty.style.display = 'none';
-    empty.textContent = '都批完啦，好乖';
-    list.innerHTML = snaps.slice().reverse().map(s => {
-      const time = new Date(s.timestamp).toLocaleString('zh-CN', { hour12: false });
-      return `<div class="th-snapshot-item" data-id="${s.id}"><div class="th-snapshot-item-info"><span class="th-snapshot-item-time">${time}</span><span class="th-snapshot-item-floor">#${s.messageId}</span></div><div class="th-snapshot-item-actions"><button class="th-snapshot-item-btn th-snapshot-btn-restore" data-snap-action="restore" type="button">覆盖</button><button class="th-snapshot-item-btn th-snapshot-btn-delete" data-snap-action="delete" type="button">删除</button></div></div>`;
-    }).join('');
-  }
-  // edit modal——点修改按钮时弹出
-  function showReviewEditModal(id: string, item: any): void {
-    __doc.querySelector('.th-review-edit-modal')?.remove();
-    const overlay = __doc.createElement('div');
-    overlay.className = 'th-review-edit-modal';
-    overlay.innerHTML = `<div class="th-review-edit-modal-content"><div class="th-review-edit-modal-title">修改变量新值</div><div class="th-review-edit-modal-path">${esc(item.path)}</div><div class="th-review-edit-modal-row"><label>原值</label><span class="th-review-edit-old">${esc(formatReviewVal(item.oldValue))}</span></div><div class="th-review-edit-modal-row th-review-edit-modal-row-stack"><label>新值</label><textarea class="th-review-edit-input th-edit-textarea" rows="6">${esc(formatReviewVal(item.newValue))}</textarea></div><div class="th-review-edit-modal-actions"><button class="th-mini-btn th-review-edit-cancel" type="button">取消</button><button class="th-mini-btn th-review-edit-confirm" type="button">确认</button></div></div>`;
-    __body.appendChild(overlay);
-    const input = qsRoot<HTMLTextAreaElement>('.th-review-edit-input', overlay);
-    if (input) { input.focus(); input.setSelectionRange(0, input.value.length); }
-    const close = () => { overlay.remove(); renderReviewList(); };
-    qsRoot('.th-review-edit-cancel', overlay)?.addEventListener('click', close);
-    qsRoot('.th-review-edit-confirm', overlay)?.addEventListener('click', async () => {
-      const newValRaw = input?.value ?? '';
-      let parsed: any = newValRaw;
-      if (typeof item.newValue === 'number') {
-        const n = Number(newValRaw);
-        if (!Number.isNaN(n)) parsed = n;
-      } else if (typeof item.newValue === 'boolean') {
-        parsed = newValRaw === 'true';
-      }
-      try { await applyReviewItem(id, 'edit', parsed); } catch(e) { void e; }
-      close();
-    });
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
-  }
-  // 跳到状态栏里的 NPC 卡（scrollIntoView + 临时高亮 2s）
-  function jumpToNpc(npcName: string): void {
-    if (!npcName) return;
-    const cards = qsa<HTMLElement>('.th-npc-card');
-    let target: HTMLElement | null = null;
-    for (const c of cards) {
-      const name = c.querySelector('.th-npc-name')?.textContent?.trim() || '';
-      if (name === npcName) { target = c; break; }
-    }
-    if (!target) return;
-    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    target.classList.add('th-npc-card-flash');
-    setTimeout(() => target?.classList.remove('th-npc-card-flash'), 2000);
-  }
-  // 从 path 解析 NPC 名
-  function parseNpcFromPath(path: string): string {
-    const parts = path.split('.');
-    if (parts.length >= 2 && (parts[0] === '角色' || parts[0] === 'NPC' || parts[0] === '角色卡')) {
-      return parts[1];
-    }
-    return '';
-  }
-  // 从 path 推断审核变量来源分类
-  // 返回 source key：'world'(世界信息) / 'user'(主角) / `npc:<名>`(某NPC) / 'other'(其他)
-  function getReviewSource(path: string): string {
-    if (!path) return 'other';
-    const parts = path.split('.');
-    const head = parts[0];
-    if (head === '世界信息') return 'world';
-    if (head === '角色' || head === 'NPC' || head === '角色卡') {
-      return parts[1] ? `npc:${parts[1]}` : 'other';
-    }
-    // 主角键：当前数据 userKey 开头
-    const cd = getCurrentStatusData();
-    if (cd) {
-      const uk = getUserKey(cd);
-      if (uk && (head === uk || path.startsWith(uk + '.'))) return 'user';
-    }
-    return 'other';
-  }
-  // source key → 显示标签
-  function reviewSourceLabel(key: string): string {
-    if (key === 'world') return '世界信息';
-    if (key === 'user') return '主角';
-    if (key === 'other') return '其他';
-    if (key.startsWith('npc:')) return key.slice(4);
-    return key;
-  }
-  // 格式化变量值显示（保留完整内容，CSS 控制截断 + title hover 看完整）
-  function formatReviewVal(v: unknown): string {
-    if (v === null) return 'null';
-    if (v === undefined) return 'undefined';
-    if (typeof v === 'string') return v;
-    if (typeof v === 'number' || typeof v === 'boolean') return String(v);
-    if (typeof v === 'bigint') return `${v}n`;
-    if (typeof v === 'symbol') return v.toString();
-    if (typeof v === 'function') return '[Function]';
-    try {
-      return JSON.stringify(v) ?? String(v);
-    } catch {
-      return Object.prototype.toString.call(v);
-    }
-  }
+  qs('.th-btn-exit-edit')?.addEventListener('click',()=>{if(isEditMode) toggleEditMode();});
+  bindReviewDrawer({ syncTopbarBottom, sigOpt: __sigOpt, clearReviewUnsub: () => { __reviewPanelUnsub?.(); __reviewPanelUnsub = null; }, setReviewUnsub: (fn) => { __reviewPanelUnsub = fn; }, getCurrentStatusData, getUserKey, refresetH });
   // 标题区两枚皇冠分工（外框窄条删除后，三件事全在顶栏上）：
   //   左皇冠 = 全屏/还原（Shell.vue 绑，本文件不管）
   //   右皇冠 = 折叠正文只留顶栏（原来标题自己的功能，让位给"收起为球"后搬到这里）
@@ -1987,20 +1491,33 @@ function bindEvents() {
   const fi=qs<HTMLInputElement>('.th-avatar-file-input');
   if(fi) fi.addEventListener('change',function(this:HTMLInputElement){
     if(!this.files||!this.files.length) return;
+    const files=Array.from(this.files);
+    const total=files.length;
     const galleryTarget=(window as any).__galleryTarget__||'';
     if(galleryTarget){
-      // 画廊多图上传
+      // 画廊多图上传：先快照 files 数组，避免下方 this.value='' 清空 this.files 导致 loaded===0 永不刷新
       let loaded=0;
-      Array.from(this.files).forEach(file=>{
+      const finishOne=()=>{
+        loaded++;
+        if(loaded===total){
+          const gd=(window as any).__galleryDisplay__||'';
+          (window as any).__galleryTarget__='';
+          (window as any).__galleryDisplay__='';
+          closeModal2();
+          openGalleryModal(galleryTarget,gd||undefined);
+        }
+      };
+      files.forEach(file=>{
         const r=new FileReader();
-        r.onload=()=>{ addNPCGalleryImage(galleryTarget,r.result as string); loaded++; if(loaded===this.files!.length){ const gd=(window as any).__galleryDisplay__||''; closeModal(); openGalleryModal(galleryTarget,gd||undefined); (window as any).__galleryTarget__=''; (window as any).__galleryDisplay__=''; } };
+        r.onload=()=>{ addNPCGalleryImage(galleryTarget,r.result as string); finishOne(); };
+        r.onerror=()=>{ finishOne(); };
         r.readAsDataURL(file);
       });
     } else {
       const tgt=(window as any).__uploadTarget__||uploadingTarget||'user';
       const r=new FileReader();
       r.onload=()=>{ avatarImages[tgt]=r.result as string; saveImages(); if(tgt==='user')renderUserAvatar(); else if(currentData)renderNPCGrid(currentData); (window as any).__uploadTarget__=''; };
-      r.readAsDataURL(this.files[0]);
+      r.readAsDataURL(files[0]);
     }
     this.value='';
   });
@@ -2040,8 +1557,9 @@ function bindEvents() {
     openModal('<i class="fa-solid fa-hand-holding-heart"></i> 身体状态',h);
   });
 
-  // 弹窗关闭
-  qs('.th-modal-close')?.addEventListener('click',closeModal);
+  // 弹窗关闭（overlay-1 已 portal 到父页 body 且初始 display:none，直接从 overlay 节点查关闭按钮）
+  const _ov1CloseHost=qs('.th-modal-overlay');
+  (_ov1CloseHost?.querySelector('.th-modal-close')||qs('.th-modal-close'))?.addEventListener('click',closeModal);
   // 二级弹窗关闭（overlay-2 已 portal 到父页 body，用 qs2 命中）
   qs2('.th-modal-close-2')?.addEventListener('click',closeModal2);
   // 世界(phone)模式不走点空白关闭（有右上角×/极简退出钮即可）；仅普通二级弹窗保留。
@@ -2062,8 +1580,8 @@ function bindEvents() {
     if(foldDetail&&foldDetail.style.display!=='none'){
       foldDetail.style.display='none'; foldDetail.innerHTML='';
       // 恢复箭头
-      const trigger=__doc.querySelector('.th-fold-trigger .fa-chevron-up');
-      if(trigger) trigger.outerHTML='<i class="fa-solid fa-chevron-down"></i>';
+      const arrow=(foldDetail.previousElementSibling as HTMLElement|null)?.querySelector('.th-fold-arrow');
+      if(arrow) arrow.innerHTML='<i class="fa-solid fa-chevron-down"></i>';
       return;
     }
     closeModal();
@@ -2082,7 +1600,29 @@ function bindEvents() {
   });
   qs('.th-image-overlay')?.addEventListener('click',hideImage);
   qs('.th-image-close')?.addEventListener('click',(e:Event)=>{e.stopPropagation();hideImage();});
-  __doc.addEventListener('keydown',(e:KeyboardEvent)=>{if(e.key==='Escape'){const o2=qs2('.th-modal-overlay-2');if(o2&&o2.style.display!=='none'){closeModal2();return;}closeModal();hideImage();}}, __sigOpt());
+  __doc.addEventListener('keydown',(e:KeyboardEvent)=>{
+    if (e.defaultPrevented || __doc.querySelector('.th-dlg-overlay:not([aria-hidden="true"])') || __doc.querySelector('.th-review-edit-modal')) return;
+    if (_modal2OverlayVisible()) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeModal2(); return; }
+      if (e.key === 'Tab') {
+        const modal = qs2<HTMLElement>('.th-modal-2');
+        const items = Array.from(modal?.querySelectorAll<HTMLElement>(MODAL_FOCUSABLE) || []).filter(el => el.getClientRects().length && !el.closest('[hidden],[inert]'));
+        const active = __doc.activeElement;
+        if (!items.length) { e.preventDefault(); modal?.focus(); }
+        else if (e.shiftKey && (active === items[0] || !modal?.contains(active))) { e.preventDefault(); items[items.length - 1].focus(); }
+        else if (!e.shiftKey && (active === items[items.length - 1] || !modal?.contains(active))) { e.preventDefault(); items[0].focus(); }
+      }
+      return;
+    }
+    if(e.key==='Escape'){
+      const m1 = qs<HTMLElement>('.th-modal-overlay');
+      const img = qs<HTMLElement>('.th-image-overlay');
+      if ((m1 && m1.style.display !== 'none') || (img && img.style.display !== 'none')) {
+        e.preventDefault(); e.stopPropagation();
+        closeModal(); hideImage();
+      }
+    }
+  }, __sigOptCapture());
 
   // 全局点击关闭浮动元素
   __doc.addEventListener('click',(e:Event)=>{
@@ -2098,55 +1638,11 @@ function bindEvents() {
 // ================================================================
 // 一次性迁移：补全历史单向关联数据（A→B 存在但 B→A 缺失）。flag 防重复。
 // 在 setupStatusBar 启动时调用一次。
-const BIDIR_LINKS_MIGRATED_KEY = '_th_bidir_links_migrated_v1';
-function migrateBidirectionalLinks(): void {
-  try {
-    if (localStorage.getItem(BIDIR_LINKS_MIGRATED_KEY)) return;
-  } catch { return; }
-  const KIND_FIELD: Record<string, 'locations'|'events'|'dlcs'> = { location:'locations', event:'events', dlc:'dlcs' };
-  const TARGET_KIND: Record<string, ManagedKind> = { locations:'location', events:'event', dlcs:'dlc' };
-  const managedKinds: ManagedKind[] = ['location','event','dlc'];
-  // 先把三个 kind 的数据全载入内存
-  for (const k of managedKinds) setCurrentManagedItems(k, getManagedItems(k));
-  let changed = false;
-  for (const k of managedKinds) {
-    const selfField = KIND_FIELD[k];
-    const items = getManagedItems(k);
-    for (const [name, item] of Object.entries(items)) {
-      const links = item.links || { locations:[], events:[], dlcs:[] };
-      for (const field of ['locations','events','dlcs'] as const) {
-        const targetKind = TARGET_KIND[field];
-        const arr = links[field] || [];
-        for (const targetName of arr) {
-          if (targetName === name && k === targetKind) continue; // 自关联跳过
-          const targetItems = getManagedItems(targetKind);
-          const target = targetItems[targetName];
-          if (!target) continue;
-          const targetLinks = target.links || { locations:[], events:[], dlcs:[] };
-          const targetArr = targetLinks[selfField] || [];
-          if (!targetArr.includes(name)) {
-            targetArr.push(name);
-            targetLinks[selfField] = targetArr;
-            addManagedItem(targetKind, targetName, { ...target, links: targetLinks });
-            changed = true;
-          }
-        }
-      }
-    }
-  }
-  try { localStorage.setItem(BIDIR_LINKS_MIGRATED_KEY, '1'); } catch { }
-  if (changed) { /* 已通过 addManagedItem 持久化 */ }
-}
-
-// 轮询定时器：startPersistentPoll 内部用 __lowPollTimer / __initPollTimer。
 let __mvuOff: { destroy?: () => void } | null = null;
-// 上次轮询时记录的当前消息楼层号（新聊天/新楼层检测用）
 let __lastMessageId: number | null = null;
-// 上次轮询 stat_data 哈希（变化检测用）
-// 实际 stat_data 快照存放在 lib/variable-review 的 __reviewBaseline（深拷贝），本地只保留 hash。
 let __lastStatHash: string | null = null;
 
-function _statDataHash(data: any): string {
+export function _statDataHash(data: any): string {
   try { return JSON.stringify(data); } catch(e) { void e; return ''; }
 }
 
@@ -2191,17 +1687,20 @@ function startPersistentPoll(): void {
       const h = _statDataHash(data);
       if (!h) return;
       let curMsgId: number = -1;
-      try { curMsgId = (getCurrentMessageId as any)(); } catch(e) { void e; }
+      try { curMsgId = getLastMessageId(); } catch(e) { void e; }
+      let shouldRender = false;
       if (__lastMessageId !== null && curMsgId !== __lastMessageId) {
-        try { clearReviewAll(); } catch(e) { void e; }
-        try { approveAllPending(); } catch(e) { void e; }
+        // 新楼层到达：仅自动放行早于当前楼层的 pending 审核项，避免误清空本楼层刚到达的待审项
+        try { approveAllPending(curMsgId >= 0 ? curMsgId : undefined); } catch(e) { void e; }
+        shouldRender = true;
       }
       __lastMessageId = curMsgId;
       // hash 变化或基线尚未建立 → 统一采集；基线已同步时 isEqual 短路。
       if (h !== __lastStatHash || !getReviewBaseline()) {
         try { collectStatDataChange(data, { snapshot: true, label }); } catch(e) { void e; }
+        shouldRender = true;
       }
-      scheduleRender();
+      if (shouldRender) scheduleRender();
     } catch(e) { void e; }
   };
 
@@ -2236,9 +1735,24 @@ function startPersistentPoll(): void {
  * 由外壳调用，在 wrapper DOM 已挂到酒馆主页面 body 后初始化状态栏行为。
  * 返回 destroy 用于卸载脚本时清理全局监听 / 定时器 / 额外创建的 DOM。
  */
-export async function setupStatusBar(): Promise<{ destroy: () => void }> {
-  // 重置 AbortController（多次挂载需要新的 controller）
+export async function setupStatusBar(signal?: AbortSignal): Promise<{ destroy: () => void }> {
+  const cancelled = { destroy: () => { restoreFaStrip(); } };
+  if (signal?.aborted) return cancelled;
+  try {
+    if (!hasVariableApi()) await waitUntil(() => !!signal?.aborted || hasVariableApi(), 150, 15000);
+    if (signal?.aborted) return cancelled;
+    // An aborted mount must exit before querying a replacement wrapper or installing host listeners.
+    try { await waitUntil(() => !!signal?.aborted || hasStatData(activeMessageOption), 150, 3500); }
+    catch (e) { void e; }
+    if (signal?.aborted) return cancelled;
+  } catch (e) {
+    if (signal?.aborted) return cancelled;
+    throw e;
+  }
+  // 重置 AbortController（多次挂载需要新的 controller），随后安装图标替换并挂全局委托监听
   resetAbortController();
+  installFaStrip();
+  bindGlobalEditDelegation();
 
   // 一次性迁移：补全历史单向关联数据（flag 防重复）
   migrateBidirectionalLinks();
@@ -2262,12 +1776,6 @@ export async function setupStatusBar(): Promise<{ destroy: () => void }> {
     if (!(window as any).Mvu) {
       try { (window as any).Mvu = getRoot().Mvu; } catch(e) { void e; }
     }
-    await waitForVariableApi();
-    // 解绑角色卡：不再死等本卡 stat_data（旧行为超时会 reject → 整个初始化抛错，
-    // 导致换到无本卡变量的角色卡后 bindEvents/世界按钮/数据 bridge 全不挂载）。
-    // 改非致命 + 短超时：给数据一点加载余地，超时也照常降级渲染，功能与世界app在任何卡都可用。
-    try { await waitUntil(()=>hasStatData(activeMessageOption),150,3500); }
-    catch(e){ void e; }
     // 单次读取 {type:'chat'} 变量，同时取回头像与画廊数据
     const chatVars = (() => { try { return safeGetVariables({type:'chat'}); } catch(e){ return {} as Record<string,any>; } })();
     const im = _.get(chatVars, IMG_KEY, {});
@@ -2278,10 +1786,11 @@ export async function setupStatusBar(): Promise<{ destroy: () => void }> {
     avatarColorMap = {};
     const w=gw(); if(!w) throw new Error('[前端悬浮球V1] th-status-wrapper 未在主页面找到');
     w.setAttribute('data-th-id',_wrapperId);
+    initUiKit();
     // 世界壳/二级弹窗脱离主面板容器：把 .th-modal-overlay-2 从 wrapper 移到父页 body，
     // 使其 position:fixed 相对视口、不被主面板的 containing block(玻璃/transform)/stacking-context 囚住裁剪。
     // 必须在 bindEvents() 之前，让关闭钮/点空白/Esc 监听绑到已 portal 的节点。
-    try { portalModal2ToBody(); } catch(e){ void e; }
+    try { portalModal1ToBody(); portalModal2ToBody(); portalImageOverlayToBody(); } catch(e){ void e; }
     // 前端悬浮球V1：读取上次保存的 NPC 筛选并应用到按钮的 active 状态
     npcFilter = loadPersistedNpcFilter();
     // 读取上次保存的 NPC 搜索文本（在 refresetH 之前，让首次 render 用正确 searchText）
@@ -2304,7 +1813,7 @@ export async function setupStatusBar(): Promise<{ destroy: () => void }> {
       configureReview({
         getMvu,
         getCurrentMessageId: () => {
-          try { return (getCurrentMessageId as any)(); } catch (e) { void e; return -1; }
+          try { return getLastMessageId(); } catch (e) { void e; return -1; }
         },
         onWriteback: () => { scheduleRender(); },
       });
@@ -2322,7 +1831,8 @@ export async function setupStatusBar(): Promise<{ destroy: () => void }> {
     // 事件监听（若哪天 Mvu 改成跨 iframe 派发，自动启用加速——不影响兜底）
     try{
       const localEventOn = (window as any).eventOn || getRoot().eventOn;
-      const localEventOff = (window as any).eventOff || getRoot().eventOff;
+      const localEventOff = (window as any).eventRemoveListener || getRoot().eventRemoveListener
+        || (window as any).eventOff || getRoot().eventOff;
       const mvu = getMvu();
       if(typeof localEventOn==='function'&&mvu?.events?.VARIABLE_UPDATE_ENDED){
         // handler 扩展——在 scheduleRender 基础上加入审核队列生成 + 异步快照保存
@@ -2363,24 +1873,31 @@ export async function setupStatusBar(): Promise<{ destroy: () => void }> {
       // 新楼层自动同意当前所有 pending
       if (typeof localEventOn === 'function') {
         const newMsgHandler = () => {
-          try { approveAllPending(); } catch(e) { void e; }
+          try {
+            const curId = (() => { try { return getLastMessageId(); } catch { return -1; } })();
+            approveAllPending(curId >= 0 ? curId : undefined);
+          } catch(e) { void e; }
         };
-        try { localEventOn('MESSAGE_RECEIVED', newMsgHandler); } catch(e) { void e; }
+        const messageReceived = (window as any).tavern_events?.MESSAGE_RECEIVED || (getRoot() as any)?.tavern_events?.MESSAGE_RECEIVED || 'message_received';
+        try { localEventOn(messageReceived, newMsgHandler); } catch(e) { void e; }
         const prevDestroy = __mvuOff?.destroy;
         __mvuOff = {
           destroy: () => {
-            try { if (typeof localEventOff === 'function') localEventOff('MESSAGE_RECEIVED', newMsgHandler); } catch(e) { void e; }
+            try { if (typeof localEventOff === 'function') localEventOff(messageReceived, newMsgHandler); } catch(e) { void e; }
             try { prevDestroy?.(); } catch(e) { void e; }
           }
         };
       }
     }catch(e){ void e; }
-  } catch(e) { throw e; }
+  } catch(e) { disposeUiKit(); throw e; }
+
+  let __nsfwOff: (() => void) | null = null;
+  try { __nsfwOff = bindNsfwToggleControl(); } catch(e) { void e; }
 
   // 把数据/函数暴露到 parent window，让 Shell.vue 能访问
   getRoot().__thStatusBarData = {
     getCurrentData: () => currentData,
-    getAvatarImages: () => avatarImages,
+    getAvatarImages,
     showItemsHoverTip,
     showSkillsHoverTip,
     showHoverTip,
@@ -2401,20 +1918,34 @@ export async function setupStatusBar(): Promise<{ destroy: () => void }> {
 
   return {
     destroy: () => {
+      try { disposeUiKit(); } catch(e){ void e; }
+      _modal2FocusRevision += 1;
+      _modal2FocusCleanup?.();
+      _modal2Stack = []; _modal2Opener = null; _modal2CurrentRevive = undefined;
       try { getAbortController().abort(); } catch(e){ void e; }
       if (__lowPollTimer !== null) { try { window.clearInterval(__lowPollTimer); } catch(e){ void e; } __lowPollTimer = null; }
       if (__initPollTimer !== null) { try { window.clearInterval(__initPollTimer); } catch(e){ void e; } __initPollTimer = null; }
+      if (_renderTimer !== null) { try { clearTimeout(_renderTimer); } catch(e){ void e; } _renderTimer = null; _renderScheduled = false; }
+      if (_npcSearchTimer !== null) { try { window.clearTimeout(_npcSearchTimer); } catch(e){ void e; } _npcSearchTimer = null; }
+      try { __nsfwOff?.(); } catch(e){ void e; }
+      __nsfwOff = null;
+      try { destroyMap(); } catch(e){ void e; }
       try { __mvuOff?.destroy?.(); } catch(e){ void e; }
       __mvuOff = null;
+      try { __reviewPanelUnsub?.(); } catch(e){ void e; }
+      __reviewPanelUnsub = null;
+      try { __doc.querySelector('.th-review-edit-modal')?.remove(); } catch(e){ void e; }
       // 清理 body 上额外创建的浮动元素（已抽至 hover-tip，由模块自回收）
       try { destroyHoverTips(); } catch(e){ void e; }
       // 回收 portal 到父页 body 的世界壳/二级 modal overlay（按 _wrapperId 归属，避免多次挂载堆叠）
-      try { removePortaledModal2(); } catch(e){ void e; }
+      try { removePortaledModal1(); removePortaledModal2(); removePortaledImageOverlay(); } catch(e){ void e; }
       try { stopActivationMonitor(); } catch(e){ void e; }
       try { stopPhoneClock(); } catch(e){ void e; }
+      try { stopPhoneDrag(); } catch(e){ void e; }
       // 父页上的桥与原型拦截器必须撤掉：留着会让父页持有整个 iframe 模块图
       try { delete (getRoot() as any).__thStatusBarData; } catch(e){ void e; }
       try { disposeWorldAppBridge(); } catch(e){ void e; }
+      try { disposeAiChatBridge(); } catch(e){ void e; }
       try {
         const pw = (() => { try { return window.parent as any; } catch(e){ void e; return null; } })();
         for (const w of [window as any, pw]) {
@@ -2422,7 +1953,18 @@ export async function setupStatusBar(): Promise<{ destroy: () => void }> {
           try { delete w.__deleteAvatar__; delete w.__uploadTarget__; delete w.__galleryTarget__; delete w.__galleryDisplay__; } catch(e){ void e; }
         }
       } catch(e){ void e; }
-      try { __faStripRestore?.(); } catch(e){ void e; }
+      try { __body.classList.remove('th-world-active'); } catch(e){ void e; }
+      try { restoreFaStrip(); } catch(e){ void e; }
     },
   };
 }
+
+registerStatusBarBridge({
+  openModal, closeModal, openModal2, closeModal2, closeAllModal2, showImage,
+  getCurrentStatusData, getUserKey, getUN, saveData, renderCurrent, getStatusEditMode,
+  deleteStatEntry, commitAdd, toggleClothingField, getDefaultEntry,
+  getAvatarImages, getAvatarFullUrl, getAvatarColor, deleteAvatar, setUploadingTarget,
+  getNPCGallery, deleteNPCGalleryImage, toggleNpcPresence, getDotCls, attrPct,
+  openClothingListModal, bindBlockHoverAndClick,
+  getCurrentFilterTag, setCurrentFilterTag, getCurrentlyCollapsed, setCurrentlyCollapsed,
+});

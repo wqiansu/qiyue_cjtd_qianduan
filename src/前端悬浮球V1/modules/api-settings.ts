@@ -1,11 +1,10 @@
-import { esc, escAttr, qs, qsa, __doc } from '../lib/dom-utils';
-import { openModal2, closeModal2 } from '../status-bar-init';
+import { esc, escAttr, qs, qsa } from '../lib/dom-utils';
+import { openModal2, closeModal2 } from '../lib/status-bar-bridge';
+import { centerNav, registerCenterPage } from '../lib/settings-center';
 import { thConfirm, thPrompt } from '../lib/world/ui-kit';
 import {
-  getEnvPresetNames, getEnvPresetDetail,
   getPresetEnvPersist, setPresetEnvPersist, resolveGenerateApiConfig,
-  previewGeneratePayload, getEnvLoadedPresetName, getApiPresetNames,
-  envLoadPreset, exportEnvPresetSnapshot, envTestPing,
+  getApiPresetNames, envTestPing,
 } from '../lib/preset-env';
 
 export { resolveGenerateApiConfig };
@@ -26,6 +25,12 @@ export interface ApiPreset {
   frequency_penalty: 'same_as_preset'|'unset'|number;
   presence_penalty: 'same_as_preset'|'unset'|number;
   top_k: 'same_as_preset'|'unset'|number;
+  proxy_preset?: string;
+  wire_schema_mode?: 'auto'|'strict'|'off';
+  reasoning_effort?: ''|'low'|'medium'|'high';
+  thinking_budget?: 'unset'|number;
+  timeout_sec?: number;
+  custom_include_body?: string;
 }
 
 const DEFAULT_PRESET: ApiPreset = {
@@ -44,13 +49,31 @@ function loadPresets(): ApiPreset[] {
   } catch(e){ void e; return [ { ...DEFAULT_PRESET } ]; }
 }
 function savePresets(arr: ApiPreset[]): void {
-  try { localStorage.setItem(LS_PRESETS, JSON.stringify(arr)); } catch(e){ void e; }
+  try {
+    localStorage.setItem(LS_PRESETS, JSON.stringify(arr));
+    // 双向镜像到世界套件 API 预设池（统一预设池，无需再手动导入）
+    const worldArr = arr.map(p => ({
+      name: p.name, source: p.source, apiurl: p.apiurl, key: p.key, model: p.model,
+      temperature: p.temperature, max_tokens: p.max_tokens, top_p: p.top_p,
+      frequency_penalty: p.frequency_penalty, presence_penalty: p.presence_penalty, top_k: p.top_k,
+      proxy_preset: p.proxy_preset || undefined,
+      wire_schema_mode: p.wire_schema_mode || 'auto',
+      reasoning_effort: p.reasoning_effort || '',
+      thinking_budget: p.thinking_budget ?? 'unset',
+      timeout_sec: p.timeout_sec,
+      custom_include_body: p.custom_include_body || undefined,
+    }));
+    localStorage.setItem('_th_world_api_v1', JSON.stringify(worldArr));
+  } catch(e){ void e; }
 }
 function loadActive(): string {
   try { return localStorage.getItem(LS_ACTIVE) || loadPresets()[0].name; } catch(e){ void e; return '默认'; }
 }
 function saveActive(name: string): void {
-  try { localStorage.setItem(LS_ACTIVE, name); } catch(e){ void e; }
+  try {
+    localStorage.setItem(LS_ACTIVE, name);
+    localStorage.setItem('_th_world_api_active_v1', JSON.stringify(name));
+  } catch(e){ void e; }
 }
 
 function getGetModelList(): ((cfg:{apiurl:string;key?:string})=>Promise<string[]>)|null {
@@ -83,7 +106,7 @@ export function openApiSettings(): void {
   st = { presets, active, editing: active, showKey:false, models:[], testing:false, aiPresetName: pe.aiPresetName, selPreset: pe.presetName, onceOnly: pe.onceOnly };
   const cur = presets.find(p=>p.name===active) || presets[0];
   st.editing = cur.name;
-  openModal2(`<i class="fa-solid fa-key"></i> API 设置`, renderApiPanel(), { maxWidth:'min(680px,94vw)', reset: true, revive: openApiSettings });
+  openModal2(`<i class="fa-solid fa-key"></i> API`, renderApiPanel(), { maxWidth:'min(680px,94vw)', reset: true, revive: openApiSettings, nav: centerNav('api') });
   setTimeout(()=>bindApiEvents(), 60);
 }
 
@@ -110,7 +133,9 @@ function renderApiPanel(): string {
     <div class="th-api-group">
       <div class="th-api-group-label"><i class="fa-solid fa-plug"></i> 连接</div>
       <div class="th-api-form-grid">
-        <label class="th-api-field">API 源<input class="th-edit-input" id="th-api-source" value="${escAttr(p.source)}" placeholder="openai"></label>
+        <label class="th-api-field">API 源<input class="th-edit-input" id="th-api-source" list="th-api-source-list" value="${escAttr(p.source)}" placeholder="openai">
+          <datalist id="th-api-source-list"><option value="openai"></option><option value="claude"></option><option value="makersuite"></option><option value="vertexai"></option><option value="deepseek"></option><option value="openrouter"></option><option value="custom"></option></datalist>
+        </label>
         <label class="th-api-field">Base URL<input class="th-edit-input" id="th-api-apiurl" value="${escAttr(p.apiurl)}" placeholder="https://api.example.com/v1"></label>
         <label class="th-api-field th-api-field-key">API Key
           <div class="th-api-key-row">
@@ -138,67 +163,90 @@ function renderApiPanel(): string {
       <div class="th-api-group-label"><i class="fa-solid fa-sliders"></i> 采样参数</div>
       <div class="th-api-sampling">
         ${samplingRow('temperature','温度',p.temperature,0,2,0.1)}
-        ${samplingRow('max_tokens','最大 tokens',p.max_tokens,0,32000,100)}
+        ${samplingRow('max_tokens','最大 tokens',p.max_tokens,64,128000,256)}
         ${samplingRow('top_p','top_p',p.top_p,0,1,0.05)}
         ${samplingRow('frequency_penalty','频率惩罚',p.frequency_penalty,-2,2,0.1)}
         ${samplingRow('presence_penalty','存在惩罚',p.presence_penalty,-2,2,0.1)}
-        ${samplingRow('top_k','top_k',p.top_k,0,100,1)}
+        ${samplingRow('top_k','top_k',p.top_k,0,500,1)}
       </div>
     </div>
 
     <div class="th-api-group">
-      <div class="th-api-group-label"><i class="fa-solid fa-stream"></i> 流式</div>
+      <div class="th-api-group-label"><i class="fa-solid fa-stream"></i> 流式与高级模型适配</div>
       <label class="th-api-stream-row">
         <span>should_stream(流式传输)</span>
         <label class="th-appearance-switch"><input type="checkbox" id="th-api-stream" ${p.should_stream?'checked':''}><span class="th-appearance-switch-track"><span class="th-appearance-switch-thumb"></span></span></label>
       </label>
+      <details class="th-api-adv" style="margin-top:8px;padding:8px 10px;border:1px solid var(--dv,#f0e3ec);border-radius:10px;background:rgba(255,255,255,.65)">
+        <summary style="cursor:pointer;font-size:12px;font-weight:700;color:var(--tx)">高级模型适配（4H / 推理模型 / Schema / 反代 / 超时）</summary>
+        <div style="display:grid;gap:8px;margin-top:8px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <span style="font-size:11px;color:var(--tx3)">针对 4H / Gemini-4 / 思考模型，可一键套用稳态参数（防空回、免惩罚参数 400、防思考挤占输出）。</span>
+            <button class="th-btn-sm th-api-apply-4h" type="button"><i class="fa-solid fa-wand-magic-sparkles"></i> 套用 4H 稳态参数</button>
+          </div>
+          <div class="th-api-form-grid">
+            <label class="th-api-field">结构化 Schema 模式
+              <select class="th-edit-select" id="th-api-wireschema">
+                <option value="auto" ${(p.wire_schema_mode||'auto')==='auto'?'selected':''}>自动（支持则用，400/空回自动降级）</option>
+                <option value="strict" ${p.wire_schema_mode==='strict'?'selected':''}>强制开启原生 json_schema</option>
+                <option value="off" ${p.wire_schema_mode==='off'?'selected':''}>关闭原生 Schema（纯提示词约束，推荐 4H/反代）</option>
+              </select>
+            </label>
+            <label class="th-api-field">推理强度 (reasoning_effort)
+              <select class="th-edit-select" id="th-api-reasoning">
+                <option value="" ${!p.reasoning_effort?'selected':''}>默认（不传）</option>
+                <option value="low" ${p.reasoning_effort==='low'?'selected':''}>low</option>
+                <option value="medium" ${p.reasoning_effort==='medium'?'selected':''}>medium</option>
+                <option value="high" ${p.reasoning_effort==='high'?'selected':''}>high</option>
+              </select>
+            </label>
+            <label class="th-api-field">思考预算 (thinking_budget，留空=不传)
+              <input class="th-edit-input" id="th-api-thinkbudget" type="number" min="0" max="65536" step="256" value="${typeof p.thinking_budget==='number'?p.thinking_budget:''}" placeholder="留空不传">
+            </label>
+            <label class="th-api-field">单次请求超时（秒）
+              <input class="th-edit-input" id="th-api-timeout" type="number" min="15" max="600" step="15" value="${p.timeout_sec||120}">
+            </label>
+            <label class="th-api-field">反代预设名 (proxy_preset)
+              <input class="th-edit-input" id="th-api-proxy" value="${escAttr(p.proxy_preset||'')}" placeholder="可选，留空不传">
+            </label>
+            <label class="th-api-field">附加请求体 JSON (custom_include_body)
+              <input class="th-edit-input" id="th-api-incbody" value="${escAttr(p.custom_include_body||'')}" placeholder='可选，如 {"seed":42}'>
+            </label>
+          </div>
+        </div>
+      </details>
     </div>
 
     <div class="th-api-group th-api-group-ai">
-      <div class="th-api-group-label"><i class="fa-solid fa-diagram-project"></i> AI 总结来源</div>
+      <div class="th-api-group-label"><i class="fa-solid fa-diagram-project"></i> AI 总结 API 预设</div>
       <div class="th-api-ai-api">
-        <span class="th-api-ai-mode-lbl">① 使用哪个 API 预设</span>
+        <span class="th-api-ai-mode-lbl">使用哪个 API 预设</span>
         <select class="th-edit-select" id="th-api-aipreset">
           <option value="" ${st.aiPresetName===''?'selected':''}>用活动预设（${esc(st.active)}）</option>
           ${getApiPresetNames().map(n=>`<option value="${escAttr(n)}" ${n===st!.aiPresetName?'selected':''}>${esc(n)}</option>`).join('')}
         </select>
-        <button class="th-btn-sm th-api-env-detail" type="button" title="查看提示词预设详情"><i class="fa-solid fa-circle-info"></i> 详情</button>
-        <button class="th-btn-sm th-api-env-preview" type="button" title="预览将发给 AI 的提示词"><i class="fa-solid fa-eye"></i> 预览</button>
-      </div>
-      <div class="th-api-preset-env">
-        <span class="th-api-ai-mode-lbl">② 提示词预设</span>
-        <select class="th-edit-select th-api-env-sel" id="th-api-env-preset">
-          <option value="" ${st.selPreset===''?'selected':''}>用 AI 总结内置提示词（不传预设）</option>
-          ${getEnvPresetNames().map(p=>`<option value="${escAttr(p.name)}" ${p.name===st!.selPreset?'selected':''}>${esc(p.name)}${p.isLoaded?' (当前加载)':''}</option>`).join('')}
-        </select>
-        <div class="th-api-env-btns" style="display:flex;gap:4px;justify-content:flex-end">
-          <button class="th-btn-sm th-api-env-activate" type="button" title="加载酒馆全局预设（影响正常聊天）"><i class="fa-solid fa-bolt"></i> 启用</button>
-          <button class="th-btn-sm th-api-env-test" type="button" title="发送 ping 测试当前 AI 环境可用性"><i class="fa-solid fa-flask"></i> 测试</button>
-          <button class="th-btn-sm th-api-env-export" type="button" title="导出该预设为 JSON"><i class="fa-solid fa-download"></i> 导出</button>
-        </div>
-        <label class="th-api-env-once" title="勾选=仅在 AI 调用时临时传该预设，不影响酒馆全局；不勾=切换酒馆全局预设"><input type="checkbox" id="th-api-env-once" ${st.onceOnly?'checked':''}> 仅本次有效</label>
+        <button class="th-btn-sm th-api-env-test" type="button" title="测试当前 AI 环境可用性"><i class="fa-solid fa-flask"></i> 测试</button>
       </div>
       <div class="th-api-ai-saved-snapshot" id="th-api-ai-snapshot">${renderSavedSnapshot()}</div>
       <div class="th-api-ai-actions">
         <button class="th-btn-sm th-btn-primary th-api-ai-save" type="button"><i class="fa-solid fa-floppy-disk"></i> 保存</button>
         <button class="th-btn-sm th-api-ai-clear" type="button"><i class="fa-solid fa-eraser"></i> 清除选择</button>
       </div>
+      <div style="font-size:11px;color:var(--tx3)">提示词编排、提取风格与模板请在设置中心「提示词」页面中统一管理。</div>
     </div>
 
     <div class="th-api-actions">
-      <span class="th-api-active-hint">活动预设:<b>${esc(st.active)}</b></span>
-      <button class="th-btn-sm th-btn-primary th-api-done" type="button"><i class="fa-solid fa-check"></i> 完成</button>
+      <span class="th-api-active-hint">活动预设：<b>${esc(st.active)}</b>（主面板与世界接口自动同步）</span>
+      <button class="th-btn-sm th-btn-primary th-api-done" type="button"><i class="fa-solid fa-floppy-disk"></i> 保存预设</button>
     </div>
-    <div class="th-api-hint"><i class="fa-solid fa-circle-info"></i> API 连接 + 获取模型已可用；AI 总结来源（选择 API 预设 × 提示词预设）可保存，AI 总结据此调用。</div>
+    <div class="th-api-hint"><i class="fa-solid fa-circle-info"></i> 主面板 AI 总结与卡片润色统一使用此处选定的 API 预设（自动适配不同模型采样与 Schema 约束）。</div>
   </div>`;
 }
 
 function renderSavedSnapshot(): string {
   const pe = getPresetEnvPersist();
   const api = pe.aiPresetName || '(活动预设)';
-  const prompt = pe.presetName || '(内置提示词)';
-  const once = pe.onceOnly ? '仅本次有效' : '切全局';
-  return `<span class="th-api-ai-snap-lbl">当前已保存：</span><b>API=${esc(api)}</b> · <b>提示词=${esc(prompt)}</b> · <b>${once}</b>`;
+  return `<span class="th-api-ai-snap-lbl">当前已保存：</span><b>API=${esc(api)}</b>`;
 }
 
 function samplingRow(field:string, label:string, val:'same_as_preset'|'unset'|number, min:number, max:number, step:number): string {
@@ -221,13 +269,19 @@ function bindApiEvents(): void {
   const refresh = ()=>{ const body=qs('.th-modal-body-2'); if(body){ body.innerHTML=renderApiPanel(); setTimeout(()=>bindApiEvents(),40); } };
 
   qs('#th-api-preset')?.addEventListener('change',function(this:HTMLSelectElement){
-    if(!st) return; st.editing = this.value; refresh();
+    if(!st) return;
+    const prev = curPreset();
+    if (prev) { collectFormToPreset(prev); savePresets(st.presets); }
+    st.models = [];
+    st.editing = this.value;
+    refresh();
   });
   qs('.th-api-preset-new')?.addEventListener('click',()=>{
     if(!st) return;
     let n='预设'+(st.presets.length+1);
     while(st.presets.some(p=>p.name===n)) n='预设'+(Math.floor(Math.random()*9000)+1000);
     st.presets.push({ ...DEFAULT_PRESET, name:n });
+    st.models = [];
     st.editing=n; savePresets(st.presets); refresh();
   });
   qs('.th-api-preset-rename')?.addEventListener('click',async()=>{
@@ -236,6 +290,7 @@ function bindApiEvents(): void {
     if(st.presets.some(x=>x.name===n)){ toastr?.warning?.('该名称已存在'); return; }
     const old=p.name; p.name=n;
     if(st.active===old) { st.active=n; saveActive(n); }
+    if(st.aiPresetName===old) { st.aiPresetName=n; setPresetEnvPersist({ presetName: st.selPreset, onceOnly: st.onceOnly, aiPresetName: n }); }
     st.editing=n; savePresets(st.presets); refresh();
   });
   qs('.th-api-preset-del')?.addEventListener('click',async function(this:HTMLButtonElement){
@@ -244,6 +299,8 @@ function bindApiEvents(): void {
     if(!await thConfirm({title:'删除预设',message:`确定要删除预设「${p.name}」吗？`,confirmText:'删除',danger:true})) return;
     st.presets = st.presets.filter(x=>x.name!==p.name);
     if(st.active===p.name){ st.active=st.presets[0].name; saveActive(st.active); }
+    if(st.aiPresetName===p.name){ st.aiPresetName=''; setPresetEnvPersist({ presetName: st.selPreset, onceOnly: st.onceOnly, aiPresetName: '' }); }
+    st.models = [];
     st.editing=st.presets[0].name; savePresets(st.presets); refresh();
   });
   qs('.th-api-preset-activate')?.addEventListener('click',function(this:HTMLButtonElement){
@@ -265,13 +322,48 @@ function bindApiEvents(): void {
   qs('#th-api-stream')?.addEventListener('change',function(this:HTMLInputElement){
     const p=curPreset(); if(p){ p.should_stream=this.checked; savePresets(st!.presets); }
   });
+  qs('#th-api-wireschema')?.addEventListener('change',function(this:HTMLSelectElement){
+    const p=curPreset(); if(p){ p.wire_schema_mode=(this.value as any)||'auto'; savePresets(st!.presets); }
+  });
+  qs('#th-api-reasoning')?.addEventListener('change',function(this:HTMLSelectElement){
+    const p=curPreset(); if(p){ p.reasoning_effort=(this.value as any)||''; savePresets(st!.presets); }
+  });
+  qs('#th-api-thinkbudget')?.addEventListener('change',function(this:HTMLInputElement){
+    const p=curPreset(); if(p){ const v=this.value.trim(); p.thinking_budget=v===''?'unset':Math.max(0,Number(v)||0); savePresets(st!.presets); }
+  });
+  qs('#th-api-timeout')?.addEventListener('change',function(this:HTMLInputElement){
+    const p=curPreset(); if(p){ const v=Number(this.value); p.timeout_sec=Number.isFinite(v)&&v>=15?Math.min(600,Math.round(v)):120; savePresets(st!.presets); }
+  });
+  bindInput('#th-api-proxy', v=>{ const p=curPreset(); if(p){ p.proxy_preset=v.trim()||undefined; savePresets(st!.presets); } });
+  bindInput('#th-api-incbody', v=>{ const p=curPreset(); if(p){ p.custom_include_body=v.trim()||undefined; savePresets(st!.presets); } });
+  qs('.th-api-apply-4h')?.addEventListener('click',()=>{
+    const p=curPreset(); if(!p||!st) return;
+    collectFormToPreset(p);
+    p.temperature = 1.0;
+    p.top_p = 0.95;
+    p.max_tokens = 8192;
+    p.frequency_penalty = 'unset';
+    p.presence_penalty = 'unset';
+    p.top_k = 'unset';
+    p.wire_schema_mode = 'off';
+    p.timeout_sec = 150;
+    savePresets(st.presets);
+    toastr?.success?.(`已为「${p.name}」套用 4H 稳态参数（max_tokens=8192 · 禁用惩罚参数 · 关闭易错原生 Schema · 超时 150s）`);
+    refresh();
+  });
+  const SAMPLING_DEFAULTS: Record<string, number> = {
+    temperature: 0.7, max_tokens: 4096, top_p: 0.9, frequency_penalty: 0, presence_penalty: 0, top_k: 40,
+  };
   qsa('[data-sample-mode]').forEach(sel=>sel.addEventListener('change',function(this:HTMLSelectElement){
     if(!st) return; const field=this.getAttribute('data-sample-mode') as keyof ApiPreset;
     const p=curPreset(); if(!p) return;
     const numInput = qs<HTMLInputElement>(`[data-sample-num="${field}"]`);
     if(this.value==='custom'){
-      if(numInput){ numInput.style.display=''; const cur=(p as any)[field]; numInput.value = typeof cur==='number'?String(cur):'0'; }
-      (p as any)[field] = Number(numInput?.value||0);
+      const defVal = SAMPLING_DEFAULTS[String(field)] ?? 0;
+      const cur = (p as any)[field];
+      const nextNum = typeof cur === 'number' ? cur : defVal;
+      if(numInput){ numInput.style.display=''; numInput.value = String(nextNum); }
+      (p as any)[field] = nextNum;
     } else {
       if(numInput) numInput.style.display='none';
       (p as any)[field] = this.value as any;
@@ -284,13 +376,14 @@ function bindApiEvents(): void {
     (p as any)[field] = Number(this.value)||0; savePresets(st.presets);
   }));
 
-  qs('.th-api-test')?.addEventListener('click', async function(this:HTMLButtonElement){
-    if(!st||this.disabled) return;
+  qs('.th-api-test')?.addEventListener('click', async (ev: Event) => {
+    const btn = ev.currentTarget as HTMLButtonElement | null;
+    if (!st || !btn || btn.disabled) return;
     const p=curPreset(); if(!p) return;
     collectFormToPreset(p);
     if(!p.apiurl){ toastr?.warning?.('请先填写 Base URL'); return; }
-    const btn=this; btn.disabled=true; const ico=btn.querySelector('i');
-    if(ico){ ico.className='fa-solid fa-spinner fa-spin'; } const oldHtml=btn.innerHTML; btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> 获取中…';
+    btn.disabled=true;
+    const oldHtml=btn.innerHTML; btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> 获取中…';
     const fn=getGetModelList();
     const resultEl=qs('#th-api-test-result');
     const refreshModelGroup = ()=>{
@@ -326,43 +419,22 @@ function bindApiEvents(): void {
   qs('#th-api-aipreset')?.addEventListener('change',function(this:HTMLSelectElement){
     if(!st) return; st.aiPresetName = this.value;
   });
-  qs('#th-api-env-preset')?.addEventListener('change',function(this:HTMLSelectElement){
-    if(!st) return; st.selPreset = this.value;
-  });
-  qs('#th-api-env-once')?.addEventListener('change',function(this:HTMLInputElement){
-    if(!st) return; st.onceOnly = this.checked;
-  });
-  qs('.th-api-env-detail')?.addEventListener('click',()=>{
-    if(!st) return;
-    openEnvDetailModal(st.selPreset || getEnvLoadedPresetName() || '');
-  });
-  qs('.th-api-env-preview')?.addEventListener('click',()=>{
-    if(!st) return;
-    void openEnvPreviewModal(st.selPreset);
-  });
-  qs('.th-api-env-activate')?.addEventListener('click',()=>{
-    if(!st) return;
-    const name = st.selPreset;
-    if(!name){ toastr?.warning?.('请先选择提示词预设'); return; }
-    const ok = envLoadPreset(name);
-    toastr?.[ok?'success':'error']?.(ok?`已加载全局预设「${name}」`:`加载预设「${name}」失败`);
-  });
   qs('.th-api-env-test')?.addEventListener('click',()=>{
     if(!st) return;
+    const p = curPreset();
+    if (p) collectFormToPreset(p);
+    savePresets(st.presets);
     const btn = qs<HTMLButtonElement>('.th-api-env-test');
     const old = btn?.innerHTML;
     if(btn){ btn.disabled=true; btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> 测试中'; }
-    envTestPing().then(t=>{
+    const targetName = st.aiPresetName || st.active || p?.name;
+    envTestPing(targetName).then(t=>{
       toastr?.success?.('连接正常：'+String(t).slice(0,80));
     }).catch(e=>{
       toastr?.error?.('测试失败：'+(e instanceof Error?e.message:String(e)));
     }).finally(()=>{
       if(btn){ btn.disabled=false; btn.innerHTML=old||''; }
     });
-  });
-  qs('.th-api-env-export')?.addEventListener('click',()=>{
-    if(!st) return;
-    exportEnvPresetSnapshot(st.selPreset || getEnvLoadedPresetName() || '');
   });
   qs('.th-api-ai-save')?.addEventListener('click',()=>{
     if(!st) return;
@@ -375,8 +447,6 @@ function bindApiEvents(): void {
     st.aiPresetName=''; st.selPreset=''; st.onceOnly=true;
     setPresetEnvPersist({ presetName: '', onceOnly: true, aiPresetName: '' });
     const sel = qs<HTMLSelectElement>('#th-api-aipreset'); if(sel) sel.value='';
-    const ps = qs<HTMLSelectElement>('#th-api-env-preset'); if(ps) ps.value='';
-    const oc = qs<HTMLInputElement>('#th-api-env-once'); if(oc) oc.checked=true;
     const snap = qs('#th-api-ai-snapshot'); if(snap) snap.innerHTML = renderSavedSnapshot();
     toastr?.info?.('已清除 AI 总结来源选择');
   });
@@ -395,58 +465,28 @@ function collectFormToPreset(p: ApiPreset): void {
   const modelInp=qs<HTMLInputElement>('#th-api-model-manual');
   p.model = modelSel?modelSel.value:(modelInp?modelInp.value:p.model);
   const stream=qs<HTMLInputElement>('#th-api-stream'); if(stream) p.should_stream=stream.checked;
+  const ws=qs<HTMLSelectElement>('#th-api-wireschema'); if(ws) p.wire_schema_mode=(ws.value as any)||'auto';
+  const re=qs<HTMLSelectElement>('#th-api-reasoning'); if(re) p.reasoning_effort=(re.value as any)||'';
+  const tb=qs<HTMLInputElement>('#th-api-thinkbudget'); if(tb){ const v=tb.value.trim(); p.thinking_budget=v===''?'unset':Math.max(0,Number(v)||0); }
+  const to=qs<HTMLInputElement>('#th-api-timeout'); if(to){ const v=Number(to.value); p.timeout_sec=Number.isFinite(v)&&v>=15?Math.min(600,Math.round(v)):120; }
+  const pr=qs<HTMLInputElement>('#th-api-proxy'); if(pr) p.proxy_preset=pr.value.trim()||undefined;
+  const ib=qs<HTMLInputElement>('#th-api-incbody'); if(ib) p.custom_include_body=ib.value.trim()||undefined;
 }
 
 function bindInput(sel:string, cb:(v:string)=>void): void {
-  qs(sel)?.addEventListener('change',function(this:HTMLInputElement){ cb(this.value); });
-  qs(sel)?.addEventListener('input',function(this:HTMLInputElement){ cb(this.value); });
+  const el = qs<HTMLInputElement>(sel);
+  if (!el) return;
+  let timer = 0;
+  el.addEventListener('change',function(this:HTMLInputElement){
+    if (timer) { window.clearTimeout(timer); timer = 0; }
+    cb(this.value);
+  });
+  el.addEventListener('input',function(this:HTMLInputElement){
+    const v = this.value;
+    if (timer) window.clearTimeout(timer);
+    timer = window.setTimeout(() => { timer = 0; cb(v); }, 180);
+  });
 }
 
-function openEnvDetailModal(name: string): void {
-  if(!name){ toastr?.warning?.('未选择提示词预设（当前酒馆未加载预设时无法查看）'); return; }
-  const detail = getEnvPresetDetail(name);
-  if(!detail){ toastr?.error?.('读取预设失败（getPreset 不可用或预设不存在）'); return; }
-  const s = detail.settings || {};
-  const promptRows = detail.prompts.map((pr:any,i:number)=>{
-    const en = pr && pr.enabled===false ? '<span class="th-api-env-disabled">禁用</span>' : '';
-    const role = pr?.role || (pr?.system?'system':'user');
-    const nm = pr?.name || `#${i}`;
-    return `<div class="th-api-env-prompt-row"><span class="th-api-env-prompt-role">${esc(role)}</span><span class="th-api-env-prompt-name">${esc(nm)}</span>${en}</div>`;
-  }).join('') || '<div style="color:var(--tx3)">无提示词</div>';
-  const h = `<div class="th-api-env-detail" style="padding:12px">
-    <div class="th-api-env-detail-head">预设「${esc(name)}」—— ${detail.promptCount} 条提示词</div>
-    <div class="th-api-env-detail-params">
-      <span>温度: ${(s.temperature ?? '-')}</span><span>top_p: ${(s.top_p ?? '-')}</span>
-      <span>max_context: ${(s.max_context ?? '-')}</span><span>流式: ${(!!s.should_stream)}</span>
-      <span>top_k: ${(s.top_k ?? '-')}</span>
-    </div>
-    <div class="th-api-env-detail-list" style="max-height:360px;overflow-y:auto;display:grid;gap:4px;margin-top:10px">${promptRows}</div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
-      <button class="th-btn" id="th-env-detail-close"><i class="fa-solid fa-xmark"></i> 关闭</button>
-    </div>
-  </div>`;
-  openModal2('提示词预设详情', h, { maxWidth:'min(640px,92vw)' });
-  setTimeout(()=>qs('#th-env-detail-close')?.addEventListener('click',closeModal2),40);
-}
-
-async function openEnvPreviewModal(presetName: string): Promise<void> {
-  const userInput = (await thPrompt({title:'预览发送内容',message:'输入 user_input（留空用空）'}) ?? '');
-  const text = previewGeneratePayload(presetName || getEnvLoadedPresetName() || '', userInput);
-  const h = `<div class="th-api-env-preview" style="padding:12px">
-    <div style="color:var(--tx2);font-size:12px;margin-bottom:8px;line-height:1.6">以下是将拼装发给 AI 的提示词（仅预览，不实际发送）。提示词预设为 <b>${esc(presetName||'酒馆当前加载预设')}</b>。</div>
-    <textarea class="th-edit-textarea" readonly style="min-height:320px;width:100%;font-family:ui-monospace,monospace;font-size:12px;resize:vertical">${esc(text)}</textarea>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
-      <button class="th-btn" id="th-env-preview-copy" type="button"><i class="fa-solid fa-copy"></i> 复制</button>
-      <button class="th-btn" id="th-env-preview-close" type="button">关闭</button>
-    </div>
-  </div>`;
-  openModal2('发送前预览', h, { maxWidth:'min(720px,94vw)' });
-  setTimeout(()=>{
-    qs('#th-env-preview-close')?.addEventListener('click',closeModal2);
-    qs('#th-env-preview-copy')?.addEventListener('click',()=>{
-      const ta=qs<HTMLTextAreaElement>('.th-api-env-preview textarea'); if(!ta) return;
-      try{ navigator.clipboard?.writeText(ta.value); toastr?.success?.('已复制到剪贴板'); }
-      catch(e){ ta.select(); __doc.execCommand?.('copy'); toastr?.info?.('已选中，Ctrl+C 复制'); }
-    });
-  },40);
-}
+// 登记到设置中心导航（lib/settings-center 的 registry，避免反向 import）
+registerCenterPage('api', openApiSettings);

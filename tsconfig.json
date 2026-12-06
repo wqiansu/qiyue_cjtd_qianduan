@@ -11,8 +11,8 @@
     ],
     "target": "ESNext",
     "module": "ESNext",
+    "rootDir": ".",
     "outDir": "dist",
-    "baseUrl": ".",
     "paths": {
       "@util/*": [
         "./util/*"
@@ -30,6 +30,7 @@
     "checkJs": false,
     "sourceMap": true,
     "skipLibCheck": true,
+    "ignoreDeprecations": "6.0",
     "strict": true,
     "jsx": "react-jsx",
     "noUnusedLocals": true,

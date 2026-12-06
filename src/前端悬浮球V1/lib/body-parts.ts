@@ -5,12 +5,6 @@ export const BODY_SLOTS = [
 ] as const;
 export type BodySlot = (typeof BODY_SLOTS)[number];
 
-/** 槽位中文名（浮窗标题用） */
-export const SLOT_LABEL: Record<BodySlot, string> = {
-  head: '头部', neck: '颈部', shoulder: '肩部', chest: '胸部', waist: '腰腹',
-  hip: '臀部', groin: '私处', leg: '腿部', foot: '足部', hand: '手部', arm: '手臂',
-};
-
 /** 层次：数字越小越外层，用于叠穿排序 */
 export const LAYER_ORDER = ['最外层', '外层', '中层', '内层', '贴身'] as const;
 export type PartLayer = (typeof LAYER_ORDER)[number];
@@ -37,6 +31,9 @@ const MORPHEMES: readonly (readonly [string, readonly BodySlot[]])[] = [
   ['下身', ['waist', 'leg']],
   ['上装', ['chest']],
   ['下装', ['waist', 'leg']],
+  ['外套', ['chest']],
+  ['内衣', ['chest']],
+  ['配饰', ['head']],
   // —— 具体部位（长词优先）——
   ['腰腹', ['waist']],
   ['大腿', ['leg']],
@@ -44,6 +41,7 @@ const MORPHEMES: readonly (readonly [string, readonly BodySlot[]])[] = [
   ['脚踝', ['foot']],
   ['手臂', ['arm']],
   ['手腕', ['hand']],
+  ['腕', ['hand']],
   ['头部', ['head']],
   ['面部', ['head']],
   ['耳', ['head']],
@@ -75,7 +73,7 @@ const MORPHEMES: readonly (readonly [string, readonly BodySlot[]])[] = [
 ];
 
 /** 复合部位分隔符：腿部与私处 / 腿部至脚部 / 颈部、胸口 */
-const SPLIT_RE = /[与至和及、\/+＋]|以及/g;
+const SPLIT_RE = /[与至和及、/+＋]|以及/g;
 
 /** 侧向 */
 export type PartSide = 'left' | 'right' | 'both';
@@ -140,10 +138,12 @@ export function parsePart(raw: unknown): ParsedPart {
     }
   }
 
-  // 2. 侧向
+  // 2. 侧向（同时含左右时保持 'both'，避免「左右手」「左右耳」误判为单侧）
   let side: PartSide = 'both';
-  if (/左/.test(body)) side = 'left';
-  else if (/右/.test(body)) side = 'right';
+  const hasLeft = /左/.test(body);
+  const hasRight = /右/.test(body);
+  if (hasLeft && !hasRight) side = 'left';
+  else if (hasRight && !hasLeft) side = 'right';
 
   // 3. 拆复合 → 逐段扫词素
   const segs = body.split(SPLIT_RE).map(s => s.trim()).filter(Boolean);

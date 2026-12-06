@@ -1,8 +1,11 @@
 import { esc, escAttr, qs } from '../../lib/dom-utils';
-import { openModal2 } from '../../status-bar-init';
+import { openModal2 } from '../../lib/status-bar-bridge';
 import { phoneShellHtml, startPhoneClock } from '../../lib/world/phone-shell';
 import { iconHtml } from '../../lib/icons';
-import { registerWorldApp } from '../../lib/world/world-store';
+import { backfeedToastText } from '../../lib/world/backfeed-kit';
+import { syncWorldAppView } from '../../lib/world/world-store';
+import { readUnifiedWorldTime } from '../../lib/world/world-clock';
+import { getMtSettings } from '../../lib/world/meituan-store';
 import { registerAutoAgent, shouldAutoTrigger } from '../../lib/world/auto-registry';
 import { getContact, listContactsForApp } from '../../lib/world/contacts';
 import { chatGenerate, readTavernFloors, parseLooseJson, getTavernFloorCount } from '../../lib/world/ai-chat';
@@ -10,11 +13,13 @@ import { thToast, thConfirm, thPrompt, thChoose } from '../../lib/world/ui-kit';
 import { getPromptText, listPromptTemplates, isPromptOverridden, buildCatWbContext, setPromptOverride, resetPrompt } from '../../lib/world/world-prompts';
 import { registerApiPlan, planCount, isFeatureOn } from '../../lib/world/api-plan';
 import { registerInjectPlan, addToStash } from '../../lib/world/inject-plan';
+import { buildEcoDirective, normEco, ecoValueText, ECO_SCALE_HINT } from '../../lib/world/eco-kit';
 import {
   bindWbSyncPanel, bindWbSyncPanelChange,
   apiPlanPanelHtml, bindApiPlanPanel, bindApiPlanPanelChange,
   injectPlanPanelHtml, bindInjectPlanPanel, bindInjectPlanPanelChange,
   aiPromptEditorHtml, bindAiPromptEditor,
+  confirmPromptDraftDiscard,
   catWbBindHtml, bindCatWbHost,
   appMemPanelHtml, bindAppMemPanel,
   promptWbBindHtml, bindPromptWbHost,
@@ -33,12 +38,13 @@ import {
   getNotes, getNote, addNotes, likeNote, deleteNote, clearAiNotes, FanNote,
   getRank, upsertRank,
   getUser, toggleCollect, toggleWant, checkIn, levelTitle, expToNext, addExp, setTasteTags,
-  getBuddies, addBuddy, removeBuddy, getQuests, addQuest, setQuestStatus, removeQuest,
+  getBuddies, addBuddy, removeBuddy, getQuests, addQuest, completeQuest, removeQuest,
   clearAll,
 } from '../../lib/world/fanfan-store';
 
 const RID = 'th-fan-root';
-const FAN_MODAL_MAXW = 'min(1120px,97vw)';
+const FAN_MODAL_MAXW = 'min(1120px,96vw)';
+let _inlineMode = false;   // 内嵌于美团「探店点评」时为 true：拆除第二层侧边栏与独立皮肤壳
 function rootEl(): HTMLElement | null { return qs<HTMLElement>('#' + RID); }
 
 // ==================== 主题 / 字体 ====================
@@ -76,18 +82,70 @@ function fanJailbreak(): string { return (getPromptText('fanfan.jailbreak') || '
 
 function ecoDirective(): string {
   const s = getFanSettings();
-  const lvl = (n: number, v0: string, v1: string, v2: string, v3: string, v4: string) =>
-    n < 40 ? v0 : n < 80 ? v1 : n < 120 ? v2 : n < 160 ? v3 : v4;
-  const lines = [
-    `· 探店活跃度：${lvl(s.ecoActivity, '冷清，店少笔记少、社区没什么人气', '正常，常见店与笔记都有', '热闹，新店与探店笔记不少', '相当热闹，新店频出、探店笔记刷屏', '非常热闹，开店潮+笔记刷屏+榜单频繁更新')}`,
-    `· 口碑真实度：${lvl(s.ecoTaste, '一片彩虹屁好评，几乎无差评（水军感）', '好评为主，偶有中评', '好评差评混杂，比较真实', '相当真实，踩雷差评不少、评分两极', '极真实，差评/翻车/踩雷频出，评分残酷两极分化')}`,
-    `· 网红炒作度：${lvl(s.ecoHype, '朴实无网红店、不排队', '偶有网红店', '网红打卡店常见、开始要排队', '炒作浓，网红店扎堆、排队夸张、滤镜感重', '炒作爆表：处处网红店、排队两小时、黄牛代排、滤镜与真实落差大')}`,
-    `· 口碑黑红度（避雷/挂店烈度 ⚠）：${lvl(s.ecoToxic, '零恶意，最多温和吐槽', '偶有避雷提醒', '有避雷帖与差评开撕', '黑红明显：挂店/塌房瓜/卫生翻车帖常见', '黑红拉满：挂店网暴、塌房大瓜、开撕对线激烈（仍锁在虚构娱乐、幸福的烦恼级，不致郁）')}`,
-    `· 色情度（露骨程度，作用于全 app 所有品类与内容——店铺/招牌菜/评价/探店笔记/榜单文案皆吃此阀，不局限于某一类）：${lvl(s.ecoErotic, '整体清水，最多暧昧双关，不出露骨表述', '偶有情趣/暧昧向的店与文案，含蓄点到', '情趣/双修向内容稳定存在，适度直白', '露骨内容活跃：情趣店/隐藏菜/包厢局与相关评价笔记直白大胆', '露骨爆表：全品类都可带情色浓度，情趣店铺满、菜品与文案极尽直白，尺度顶满（全女百合、虚构表演）')}`,
-    `· 肉欲度（肉体诱惑表现，作用于全 app——服务者/食客/探店博主的身材媚态、氛围笔触统一吃此阀，不局限于某一类）：${lvl(s.ecoCarnal, '克制点到为止，少身材诱惑', '略带肉感，偶有诱惑笔触', '适度肉感诱惑，身材姿态有撩拨', '肉欲张力强，身材曲线/媚态/氛围浓墨重彩', '肉欲拉满：极致身材呈现、诱惑姿态与暧昧氛围层层堆叠')}`,
-  ];
+  const body = buildEcoDirective([
+    {
+      label: '探店活跃度', value: s.ecoActivity, fallback: 55,
+      levels: [
+        '冷清，店少笔记少、社区人气淡',
+        '正常平稳，常见门店与笔记齐全',
+        '热闹活跃，新店与探店笔记常见',
+        '相当热闹，新店频出、探店笔记刷屏',
+        '开店潮涌现，探店笔记与榜单高频刷新',
+      ],
+    },
+    {
+      label: '口碑真实度', value: s.ecoTaste, fallback: 55,
+      levels: [
+        '一片好评滤镜，几乎无差评',
+        '好评为主，偶见温和中评',
+        '好评差评混杂，真实度均衡',
+        '踩雷差评不少，评分明显分化',
+        '极度真实，翻车踩雷与犀利差评频出、评分两极',
+      ],
+    },
+    {
+      label: '网红炒作度', value: s.ecoHype, fallback: 45,
+      levels: [
+        '朴实踏实，无网红店也不排队',
+        '偶有网红打卡店',
+        '网红打卡店常见，热门店需排队',
+        '炒作明显，网红店扎堆、排队夸张、滤镜感重',
+        '网红炒作拉满，处处大排长龙、营销与实物落差明显',
+      ],
+    },
+    {
+      label: '口碑黑红度', value: s.ecoToxic, fallback: 30,
+      levels: [
+        '零恶意，最多温和吐槽',
+        '偶有避雷提醒',
+        '避雷帖与差评争论常见',
+        '黑红明显，挂店、卫生翻车与塌房瓜频出',
+        '黑红拉满，挂店争吵、塌房大瓜与评论开撕激烈',
+      ],
+    },
+    {
+      label: '色情度', value: _inlineMode ? getMtSettings().ecoErotic : s.ecoErotic, fallback: 25,
+      levels: [
+        '整体清水，不含露骨或成人暗示',
+        '偶有含蓄暧昧的情趣向店名或文案',
+        '情趣与私密包厢向内容稳定存在',
+        '露骨内容活跃，隐藏菜、包厢局与探店文案直白大胆',
+        '情色尺度拉满，全品类可带露骨情趣风味且文案直白',
+      ],
+    },
+    {
+      label: '肉欲度', value: _inlineMode ? getMtSettings().ecoCarnal : s.ecoCarnal, fallback: 25,
+      levels: [
+        '克制朴素，少身材诱惑描写',
+        '略带肉感，偶有轻度撩拨笔触',
+        '适度肉感诱惑，侍者与食客姿态有撩拨感',
+        '肉欲张力强，身材曲线、媚态与暧昧氛围浓墨重彩',
+        '肉欲氛围极致浓烈，身材呈现与挑逗细节层层堆叠',
+      ],
+    },
+  ]);
   const tpl = getPromptText('fanfan.frag.eco');
-  return (tpl && tpl.indexOf('{{lines}}') >= 0) ? tpl.replace('{{lines}}', lines.join('\n')) : lines.join('\n');
+  return (tpl && tpl.indexOf('{{lines}}') >= 0) ? tpl.replace('{{lines}}', body) : body;
 }
 
 // 世界信息块（最近正文 + 世界态当季，供生成对齐时节）
@@ -146,12 +204,12 @@ function castLine(): string {
 // PLACEHOLDER_FAN_GEN
 // ==================== AI 生成 ====================
 // 铺店：mode 增量/覆盖。cat 空=综合。
-async function aiPopulate(cat: string, mode: 'incremental' | 'overwrite'): Promise<void> {
-  if (_busy) { thToast('正在生成，请稍候', 'warn'); return; }
-  if (!isFeatureOn('fanfan', 'populate')) { thToast('「铺店」产出项已在设置·API利用里关闭', 'warn'); return; }
+async function aiPopulate(cat: string, mode: 'incremental' | 'overwrite'): Promise<boolean> {
+  if (_busy) { thToast('正在生成，请稍候', 'warn'); return false; }
+  if (!isFeatureOn('fanfan', 'populate')) { thToast('「铺店」产出项已在设置·API利用里关闭', 'warn'); return false; }
   if (mode === 'overwrite') {
     const ok = await thConfirm({ title: '覆盖刷新', message: `清掉${cat ? '「' + cat + '」' : ''}AI 铺的路人店后重新铺一批？（保留你收藏/想吃/打卡过的、角色开的、绑世界书的店）`, confirmText: '覆盖刷新', danger: true });
-    if (!ok) return;
+    if (!ok) return false;
   }
   _busy = true; render();
   try {
@@ -164,13 +222,14 @@ async function aiPopulate(cat: string, mode: 'incremental' | 'overwrite'): Promi
       .replace(/\{\{\s*catWb\s*\}\}/g, catWb || '（未绑定专属设定，按世界观常识发挥）')
       .replace(/\{\{\s*eco\s*\}\}/g, ecoDirective())
       .replace(/\{\{\s*count\s*\}\}/g, String(count));
-    const raw = await chatGenerate({ system, user: `请刷新「${cat || '综合'}」的探店流，只输出 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: fanJailbreak(), appId: 'fanfan', promptId: 'fanfan.populate' });
+    const raw = await chatGenerate({ system, user: `请刷新「${cat || '综合'}」的探店流，直接输出纯 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: fanJailbreak(), appId: 'fanfan', promptId: 'fanfan.populate' });
     const arr = parseLooseJson(raw);
-    if (!Array.isArray(arr) || !arr.length) { thToast('没有生成有效店铺', 'error'); return; }
+    if (!Array.isArray(arr) || !arr.length) { thToast('没有生成有效店铺', 'error'); return false; }
     if (mode === 'overwrite') clearAiShops(cat || undefined);
-    addShops(arr as Partial<FanShop>[], cat || (arr[0]?.cat || '仙膳正餐'), { isAi: true });
-    thToast(`已铺 ${arr.length} 家店`, 'success');
-  } catch (err) { thToast('铺店失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
+    const added = addShops(arr as Partial<FanShop>[], cat || (arr[0]?.cat || '仙膳正餐'), { isAi: true });
+    thToast(`已铺 ${added.length} 家店`, 'success');
+    return added.length > 0;
+  } catch (err) { thToast('铺店失败：' + (err instanceof Error ? err.message : String(err)), 'error'); return false; }
   finally { _busy = false; render(); }
 }
 
@@ -187,7 +246,7 @@ async function aiReviews(shopId: string, mode: 'incremental' | 'overwrite'): Pro
       .replace(/\{\{\s*worldBlock\s*\}\}/g, worldBlock())
       .replace(/\{\{\s*eco\s*\}\}/g, ecoDirective())
       .replace(/\{\{\s*count\s*\}\}/g, String(count));
-    const raw = await chatGenerate({ system, user: `为「${s.name}」生成 ${count} 条评价，只输出 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: fanJailbreak(), appId: 'fanfan', promptId: 'fanfan.reviews' });
+    const raw = await chatGenerate({ system, user: `为「${s.name}」生成 ${count} 条评价，直接输出纯 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: fanJailbreak(), appId: 'fanfan', promptId: 'fanfan.reviews' });
     const arr = parseLooseJson(raw);
     if (!Array.isArray(arr) || !arr.length) { thToast('没有生成有效评价', 'error'); return; }
     if (mode === 'overwrite') clearAiReviews(shopId);
@@ -210,7 +269,7 @@ async function aiNotes(mode: 'incremental' | 'overwrite'): Promise<void> {
       .replace(/\{\{\s*worldBlock\s*\}\}/g, worldBlock('【可关联的店】' + shopList + '\n【探店博主可用真名】' + castLine()))
       .replace(/\{\{\s*eco\s*\}\}/g, ecoDirective())
       .replace(/\{\{\s*count\s*\}\}/g, String(count));
-    const raw = await chatGenerate({ system, user: `生成 ${count} 篇探店笔记，只输出 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: fanJailbreak(), appId: 'fanfan', promptId: 'fanfan.note' });
+    const raw = await chatGenerate({ system, user: `生成 ${count} 篇探店笔记，直接输出纯 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: fanJailbreak(), appId: 'fanfan', promptId: 'fanfan.note' });
     const arr = parseLooseJson(raw);
     if (!Array.isArray(arr) || !arr.length) { thToast('没有生成有效笔记', 'error'); return; }
     if (mode === 'overwrite') clearAiNotes();
@@ -236,7 +295,7 @@ async function aiRank(kind: string): Promise<void> {
       .replace(/\{\{\s*shops\s*\}\}/g, shopLines)
       .replace(/\{\{\s*worldBlock\s*\}\}/g, worldBlock())
       .replace(/\{\{\s*count\s*\}\}/g, String(count));
-    const raw = await chatGenerate({ system, user: `评出「${meta.title}」，只输出 JSON 对象。`, aiPresetName: undefined, shouldStream: false, jailbreak: fanJailbreak(), appId: 'fanfan', promptId: 'fanfan.rank' });
+    const raw = await chatGenerate({ system, user: `评出「${meta.title}」，直接输出纯 JSON 对象。`, aiPresetName: undefined, shouldStream: false, jailbreak: fanJailbreak(), appId: 'fanfan', promptId: 'fanfan.rank' });
     const obj = parseLooseJson(raw);
     const entries = Array.isArray(obj?.entries) ? obj.entries : [];
     if (!entries.length) { thToast('没有生成有效榜单', 'error'); return; }
@@ -264,7 +323,7 @@ async function aiMenu(shopId: string): Promise<void> {
       .replace(/\{\{\s*catWb\s*\}\}/g, catWb || '（无专属设定，按世界观发挥）')
       .replace(/\{\{\s*count\s*\}\}/g, String(dishCount))
       .replace(/\{\{\s*eco\s*\}\}/g, ecoDirective());
-    const raw = await chatGenerate({ system, user: `为「${s.name}」配招牌菜单（约 ${dishCount} 道），只输出 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: fanJailbreak(), appId: 'fanfan', promptId: 'fanfan.menu' });
+    const raw = await chatGenerate({ system, user: `为「${s.name}」配招牌菜单（约 ${dishCount} 道），直接输出纯 JSON 数组。`, aiPresetName: undefined, shouldStream: false, jailbreak: fanJailbreak(), appId: 'fanfan', promptId: 'fanfan.menu' });
     const arr = parseLooseJson(raw);
     if (!Array.isArray(arr) || !arr.length) { thToast('没有生成有效菜单', 'error'); return; }
     updateShop(shopId, { dishes: arr.map((d: any) => ({ name: d.name || '菜', price: typeof d.price === 'number' ? d.price : 38, signature: d.signature, spicy: d.spicy, imgDesc: d.imgDesc })) });
@@ -301,6 +360,7 @@ function addBuddyFromContact(contactId: string): void {
 // C·派探店试吃任务
 async function aiQuests(): Promise<void> {
   if (_busy) { thToast('正在生成，请稍候', 'warn'); return; }
+  if (!isFeatureOn('fanfan', 'quest')) { thToast('「探店试吃任务」已在设置·API利用里关闭', 'warn'); return; }
   _busy = true; render();
   try {
     const shopLines = getShops().slice(0, 20).map(s => `${s.name}(${s.cat})`).join('、') || '（不限店）';
@@ -308,24 +368,44 @@ async function aiQuests(): Promise<void> {
       .replace(/\{\{\s*shops\s*\}\}/g, shopLines)
       .replace(/\{\{\s*worldBlock\s*\}\}/g, worldBlock())
       .replace(/\{\{\s*count\s*\}\}/g, '3');
-    const raw = await chatGenerate({ system, user: '派 3 个探店试吃任务，只输出 JSON 数组。', aiPresetName: undefined, shouldStream: false, jailbreak: fanJailbreak(), appId: 'fanfan', promptId: 'fanfan.quest' });
+    const raw = await chatGenerate({ system, user: '派 3 个探店试吃任务，直接输出纯 JSON 数组。', aiPresetName: undefined, shouldStream: false, jailbreak: fanJailbreak(), appId: 'fanfan', promptId: 'fanfan.quest', actionId: 'fanfan.quest' });
     const arr = parseLooseJson(raw);
     if (!Array.isArray(arr) || !arr.length) { thToast('没有派出任务', 'error'); return; }
-    arr.slice(0, 5).forEach((q: any) => { const hit = getShops().find(s => s.name === q.shopName); addQuest({ shopId: hit?.id, shopName: q.shopName || '不限店', task: q.task || '去探店', reward: q.reward || '探店经验' }); });
-    thToast(`派了 ${Math.min(arr.length, 5)} 个试吃任务`, 'success');
+    const before = new Set(getQuests().map(q => q.id));
+    // 同一响应里可能重复返回同一任务；addQuest 会复用已有记录的 id，
+    // 仅比较生成前的快照会把第二次复用误报为新增。
+    const seenIds = new Set(before);
+    let accepted = 0;
+    let duplicates = 0;
+    arr.slice(0, 5).forEach((q: any) => {
+      const hit = getShops().find(s => s.name === q.shopName);
+      const created = addQuest({ shopId: hit?.id, shopName: q.shopName || '不限店', task: q.task || '去探店', reward: q.reward || '探店经验' });
+      if (seenIds.has(created.id)) duplicates++;
+      else { accepted++; seenIds.add(created.id); }
+    });
+    if (!accepted && duplicates) { thToast(`返回 ${duplicates} 个任务均已存在，未重复添加`, 'warn'); return; }
+    thToast(`新增 ${accepted} 个试吃任务${duplicates ? `，跳过 ${duplicates} 个重复任务` : ''}`, 'success');
   } catch (err) { thToast('派任务失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
   finally { _busy = false; render(); }
 }
 
 // ---- 跨 app 联动 ----
-// 去美团下单：把这家店塞进美团（复用美团开单）。美团 store 用 addShops，这里通过 window 桥调用。
+// 去美团下单：把这家店（名/品类/人均/特色菜）直接带进美团并打开其门店页。
 function goMeituan(shopId: string): void {
   const s = getShop(shopId); if (!s) return;
   try {
     const api = (window as any).__th_world_meituan__;
     if (api && typeof api.openMeituan === 'function') {
-      api.openMeituan();
-      thToast(`已跳转美团，去下单「${s.name}」`, 'success');
+      api.openMeituan({
+        name: s.name,
+        cat: s.cat,
+        rating: s.rating,
+        perCap: s.perCap,
+        district: s.district,
+        blurb: s.blurb,
+        dishes: s.dishes,
+      });
+      thToast(`已跳转美团，打开「${s.name}」`, 'success');
     } else { thToast('美团未就绪', 'warn'); }
   } catch (e) { void e; thToast('跳转美团失败', 'error'); }
 }
@@ -373,7 +453,7 @@ function shopCardHtml(s: FanShop): string {
     s.collected ? `<span class="thw-fan-badge col">${iconHtml('fa-bookmark')}收藏</span>` : '',
     s.checkedIn ? `<span class="thw-fan-badge chk">${iconHtml('fa-circle-check')}打卡</span>` : '',
   ].filter(Boolean).join('');
-  const queue = s.queue ? `<span class="thw-fan-queue">${iconHtml('fa-hourglass-half')} 排队${s.queue}桌${s.heatTrend && s.heatTrend !== '稳' ? '·热度' + s.heatTrend : ''}</span>` : '';
+  const queue = s.queue ? `<span class="thw-fan-queue">${iconHtml('fa-hourglass-half')} 排队${esc(s.queue)}桌${s.heatTrend && s.heatTrend !== '稳' ? '·热度' + esc(s.heatTrend) : ''}</span>` : '';
   return `<button class="thw-fan-scard${sel ? ' on' : ''}" data-fan-shop="${esc(s.id)}" type="button">
     <div class="thw-fan-scard-cover">${iconHtml('fa-utensils')}${s.coverDesc ? `<span class="thw-fan-cover-desc">${esc(s.coverDesc)}</span>` : ''}</div>
     <div class="thw-fan-scard-body">
@@ -391,7 +471,7 @@ function tabTopbar(tab: Tab): string {
   const title = TABS.find(t => t.id === tab)?.label || '';
   let ops = '';
   if (tab === 'shops') {
-    ops = `<button class="thw-btn thw-btn-mini" data-fan-refresh type="button" ${_busy ? 'disabled' : ''} title="增量刷一批新店${_cat ? '（' + _cat + '）' : ''}">${_busy ? iconHtml('fa-spinner') : iconHtml('fa-rotate')} 刷新${_cat ? esc(_cat) : ''}</button>
+    ops = `<button class="thw-btn thw-btn-mini" data-fan-refresh type="button" ${_busy ? 'disabled' : ''} title="增量刷一批新店${_cat ? '（' + escAttr(_cat) + '）' : ''}">${_busy ? iconHtml('fa-spinner') : iconHtml('fa-rotate')} 刷新${_cat ? esc(_cat) : ''}</button>
       <button class="thw-btn thw-btn-mini" data-fan-refresh-ow type="button" ${_busy ? 'disabled' : ''} title="清路人店后重铺（保留收藏/打卡/角色/绑书的）">${iconHtml('fa-eraser')} 覆盖刷新</button>`;
   } else if (tab === 'ranks') {
     ops = `<button class="thw-btn thw-btn-mini" data-fan-rank-all type="button" ${_busy ? 'disabled' : ''} title="一键刷新必吃/新店/人气三榜">${_busy ? iconHtml('fa-spinner') : iconHtml('fa-rotate')} 刷新全部榜单</button>`;
@@ -464,7 +544,7 @@ function mineTabHtml(): string {
   const shopMini = (s: FanShop) => `<button class="thw-fan-mini-shop" data-fan-shop="${esc(s.id)}" type="button">${iconHtml('fa-utensils')} ${esc(s.name)} <small>${stars(s.rating)}</small></button>`;
   const checkins = u.checkins.slice(0, 20).map(c => `<div class="thw-fan-checkin"><span class="thw-fan-checkin-dot"></span><div><b>${esc(c.shopName)}</b>${c.note ? ` — ${esc(c.note)}` : ''}<small>${new Date(c.ts).toLocaleDateString()}</small></div></div>`).join('') || '<div class="thw-fan-dim">还没有打卡足迹，去店里「打卡」吧</div>';
   const buddies = getBuddies();
-  const buddyList = buddies.length ? buddies.map(b => `<div class="thw-fan-buddy"><div class="thw-fan-buddy-mid"><b>${esc(b.name)}</b>${b.taste ? `<small>${esc(b.taste)}</small>` : ''}${b.pitch ? `<div class="thw-fan-buddy-pitch">「${esc(b.pitch)}」</div>` : ''}</div><div class="thw-fan-buddy-ops"><button class="thw-iconbtn" data-fan-buddy-del="${esc(b.id)}" type="button">${iconHtml('fa-xmark')}</button></div></div>`).join('') : '<div class="thw-fan-dim">点下方找几位饭搭子</div>';
+  const buddyList = buddies.length ? buddies.map(b => `<div class="thw-fan-buddy"><div class="thw-fan-buddy-mid"><b>${esc(b.name)}</b>${b.taste ? `<small>${esc(b.taste)}</small>` : ''}${b.pitch ? `<div class="thw-fan-buddy-pitch">「${esc(b.pitch)}」</div>` : ''}</div><div class="thw-fan-buddy-ops"><button class="thw-btn thw-btn-mini" data-fan-buddy-invite="${esc(b.id)}" type="button" title="发微信约饭并记入世界日历">${iconHtml('fa-calendar-days')} 约饭</button><button class="thw-iconbtn" data-fan-buddy-del="${esc(b.id)}" type="button">${iconHtml('fa-xmark')}</button></div></div>`).join('') : '<div class="thw-fan-dim">点下方找几位饭搭子</div>';
   const quests = getQuests();
   const questList = quests.length ? quests.map(q => `<div class="thw-fan-quest th-q-${q.status}"><div class="thw-fan-quest-mid"><b>${esc(q.shopName)}</b><small>${esc(q.task)}</small><span class="thw-fan-quest-reward">${iconHtml('fa-gift')} ${esc(q.reward)}</span></div><div class="thw-fan-quest-ops">${q.status !== 'done' ? `<button class="thw-btn thw-btn-mini" data-fan-quest-done="${esc(q.id)}" type="button">${iconHtml('fa-check')}完成</button>` : `<span class="thw-fan-quest-tag">已完成</span>`}<button class="thw-iconbtn" data-fan-quest-del="${esc(q.id)}" type="button">${iconHtml('fa-xmark')}</button></div></div>`).join('') : '<div class="thw-fan-dim">点下方派探店试吃任务</div>';
   return `<div class="thw-content thw-fan-content">
@@ -499,7 +579,7 @@ function dimBar(label: string, v: number): string {
   return `<div class="thw-fan-dim-row"><span>${label}</span><span class="thw-fan-dim-bar"><span style="width:${Math.min(100, v / 5 * 100)}%"></span></span><b>${v.toFixed(1)}</b></div>`;
 }
 function reviewCardHtml(r: FanReview): string {
-  const tri = (r.env || r.taste || r.service) ? `<span class="thw-fan-rv-tri">环境${r.env ?? '-'}·口味${r.taste ?? '-'}·服务${r.service ?? '-'}</span>` : '';
+  const tri = (r.env || r.taste || r.service) ? `<span class="thw-fan-rv-tri">环境${esc(r.env ?? '-')}·口味${esc(r.taste ?? '-')}·服务${esc(r.service ?? '-')}</span>` : '';
   return `<div class="thw-fan-rv${r.toxic ? ' toxic' : ''}">
     <div class="thw-fan-rv-head"><span class="thw-fan-rv-author">${esc(r.author)}${r.certified ? ` <span class="thw-fan-cert">${iconHtml('fa-certificate')}达人</span>` : ''}</span><span class="thw-fan-rv-rate">${stars(r.rating)}</span></div>
     ${tri}
@@ -545,7 +625,7 @@ function shopDetailHtml(id: string): string {
       <button class="thw-btn thw-btn-mini" data-fan-review-mine="${esc(s.id)}" type="button">${iconHtml('fa-pen')} 写点评</button>
       <button class="thw-btn thw-btn-mini" data-fan-note-shop="${esc(s.id)}" type="button">${iconHtml('fa-camera')} 发探店</button>
       <button class="thw-btn thw-btn-mini${s.checkedIn ? ' on' : ''}" data-fan-checkin="${esc(s.id)}" type="button">${iconHtml('fa-location-crosshairs')} 打卡</button>
-      <button class="thw-btn thw-btn-mini" data-fan-inject-shop="${esc(s.id)}" type="button" title="加入注入暂存夹">${iconHtml('fa-syringe')} 加注入</button>
+      <button class="thw-btn thw-btn-mini" data-fan-inject-shop="${esc(s.id)}" type="button" title="带回主聊">${iconHtml('fa-syringe')} 带回主聊</button>
       <button class="thw-btn-primary thw-btn-mini" data-fan-meituan="${esc(s.id)}" type="button" title="去美团下单（交易闭环交给美团）">${iconHtml('fa-bowl-food')} 去美团下单</button>
     </div>
   </div>`;
@@ -557,7 +637,7 @@ function noteDetailHtml(id: string): string {
   if (!n) return `<div class="thw-inspector thw-fan-inspector"><div class="thw-inspector-empty">${iconHtml('fa-image')}<div>笔记不存在</div></div></div>`;
   return `<div class="thw-inspector thw-fan-inspector">
     <div class="thw-inspector-head"><button class="thw-iconbtn" data-fan-detail-back type="button" title="返回列表">${iconHtml('fa-arrow-left')}</button><span class="thw-inspector-title">探店笔记</span><span class="thw-topbar-spacer"></span>
-      <button class="thw-iconbtn" data-fan-note-inject="${esc(n.id)}" type="button" title="加入注入暂存夹">${iconHtml('fa-syringe')}</button>
+      <button class="thw-iconbtn" data-fan-note-inject="${esc(n.id)}" type="button" title="带回主聊">${iconHtml('fa-syringe')}</button>
       <button class="thw-iconbtn" data-fan-note-del="${esc(n.id)}" type="button">${iconHtml('fa-trash')}</button>
     </div>
     <div class="thw-fan-detail-scroll">
@@ -588,8 +668,9 @@ function switchRow(label: string, hint: string, cls: string, on: boolean, disabl
     <span class="thw-switch"><input type="checkbox" class="${cls}" ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''}><span class="thw-switch-track"></span></span></label>`;
 }
 function sliderRow(label: string, hint: string, cls: string, val: number): string {
-  return `<div class="thw-field"><div class="thw-flabel">${label} <b class="thw-fan-slider-val">${val}</b></div>
-    <input type="range" min="0" max="200" step="5" class="thw-fan-slider ${cls}" value="${val}">
+  const v = normEco(val);
+  return `<div class="thw-field"><div class="thw-flabel">${label} <b class="thw-fan-slider-val">${ecoValueText(v)}</b></div>
+    <input type="range" min="0" max="100" step="5" class="thw-fan-slider ${cls}" value="${v}">
     ${hint ? `<div class="thw-set-hint">${hint}</div>` : ''}</div>`;
 }
 function settingsHtml(): string {
@@ -623,6 +704,7 @@ function settingsDetailHtml(): string {
   if (_setCat === 'inject') {
     return `<div class="thw-sec"><div class="thw-sec-head"><span class="thw-sec-title">${iconHtml('fa-syringe')} 注入正文</span></div>
       <div class="thw-set-hint">饭饭独立于正文，但可把口碑焦点店/我的探店足迹/某店评价切片自由注入世界书或输入框，实现联动。默认全关，按需勾选去向。</div>
+      ${switchRow('启用同步', '总开关：关闭后任何「同步到世界书」都不会发生', 'thw-fan-cfg-sync', s.syncEnabled)}
       ${injectPlanPanelHtml('fanfan')}</div>`;
   }
   if (_setCat === 'api') {
@@ -631,13 +713,13 @@ function settingsDetailHtml(): string {
   }
   if (_setCat === 'eco') {
     return `<div class="thw-sec"><div class="thw-sec-head"><span class="thw-sec-title">探店生态浓度</span></div>
-      <div class="thw-set-hint">调节饭饭本地生态的「气氛」，生成时通用化读取（不写死提示词）。0-100 常规，100-200 逐档加码。</div>
-      ${sliderRow('探店活跃度', '越高越多新店/笔记/榜单刷新', 'thw-fan-eco-activity', s.ecoActivity)}
-      ${sliderRow('口碑真实度', '越高差评/踩雷/翻车越真实（低=一片好评水军感）', 'thw-fan-eco-taste', s.ecoTaste)}
-      ${sliderRow('网红炒作度', '越高网红店/排队/滤镜落差越夸张', 'thw-fan-eco-hype', s.ecoHype)}
-      ${sliderRow('口碑黑红度（避雷/挂店烈度 ⚠）', '基调阀：低=温和吐槽零恶意；越高挂店/塌房瓜/开撕越激烈（仍锁虚构娱乐、幸福的烦恼级）', 'thw-fan-eco-toxic', s.ecoToxic)}
-      ${sliderRow('色情度（露骨程度）', '作用于全 app 所有品类与内容（店/菜/评价/笔记/榜单文案）——越高越直白露骨（全女百合GL）', 'thw-fan-eco-erotic', s.ecoErotic)}
-      ${sliderRow('肉欲度（肉体诱惑表现）', '作用于全 app——越高身材/媚态/暧昧氛围越浓', 'thw-fan-eco-carnal', s.ecoCarnal)}
+      <div class="thw-set-hint">${ECO_SCALE_HINT} · 对铺店、评价、探店笔记与榜单全部实时生效。</div>
+      ${sliderRow('探店活跃度', '低=店少冷清 · 高=新店与探店笔记刷屏', 'thw-fan-eco-activity', s.ecoActivity)}
+      ${sliderRow('口碑真实度', '低=一片好评水军感 · 高=差评踩雷真实分化', 'thw-fan-eco-taste', s.ecoTaste)}
+      ${sliderRow('网红炒作度', '低=朴实不排队 · 高=网红打卡排队落差大', 'thw-fan-eco-hype', s.ecoHype)}
+      ${sliderRow('口碑黑红度', '低=温和吐槽 · 高=挂店塌房瓜与开撕激烈', 'thw-fan-eco-toxic', s.ecoToxic)}
+      ${sliderRow('色情度', '低=整体清水含蓄 · 高=隐藏菜包厢局文案直白露骨', 'thw-fan-eco-erotic', s.ecoErotic)}
+      ${sliderRow('肉欲度', '低=克制朴素 · 高=身材媚态与暧昧氛围浓墨重彩', 'thw-fan-eco-carnal', s.ecoCarnal)}
     </div>`;
   }
   if (_setCat === 'cats') {
@@ -690,12 +772,33 @@ function promptEditViewHtml(id: string): string {
     </div>
   </div>`;
 }
+// 原生顶部子 Tab 栏（嵌入美团「探店点评」时取代第二层侧边栏，彻底告别双壳套娃）
+function inlineSubNavHtml(): string {
+  const u = getUser();
+  const noteCount = getNotes().length;
+  const mineN = u.collects.length + u.wantList.length;
+  const tabBtn = (tab: Tab, icon: string, label: string, badge?: string) => {
+    const on = curTab() === tab;
+    return `<button class="thw-btn thw-btn-mini${on ? ' thw-btn-primary' : ''}" data-fan-tab="${tab}" type="button">${iconHtml(icon)} ${esc(label)}${badge ? ` <small>(${badge})</small>` : ''}</button>`;
+  };
+  return `<div class="thw-fan-inline-nav" style="display:flex;align-items:center;gap:6px;padding:8px 14px;border-bottom:1px solid var(--pw-border,#ead8e0);background:rgba(255,255,255,.72);flex-wrap:wrap">
+    <span style="font-weight:700;font-size:13px;color:var(--pw-accent-strong,#b4426d);margin-right:4px">${iconHtml('fa-bowl-rice')} 探店点评</span>
+    ${tabBtn('shops', 'fa-store', '附近好店')}
+    ${tabBtn('ranks', 'fa-trophy', '口碑榜单')}
+    ${tabBtn('notes', 'fa-images', '探店笔记', noteCount ? String(noteCount) : '')}
+    ${tabBtn('mine', 'fa-user', '我的食客', mineN ? String(mineN) : '')}
+    <span style="flex:1"></span>
+    <span style="font-size:11.5px;opacity:.7">Lv.${u.level} ${esc(levelTitle(u.level))}</span>
+    <button class="thw-btn thw-btn-mini${_view.name === 'settings' ? ' thw-btn-primary' : ''}" data-fan-settings type="button" title="探店点评设置">${iconHtml('fa-sliders')} 探店设置</button>
+  </div>`;
+}
 // PLACEHOLDER_FAN_RENDER
 // ==================== 渲染 ====================
 function render(): void {
   const root = rootEl(); if (!root) return;
+  syncWorldAppView('fanfan', { view: _view, prompt: _promptEditId });
   const s = getFanSettings();
-  let content = ''; let inspector = '';
+  let content: string; let inspector = '';
   if (_promptEditId) { content = promptEditViewHtml(_promptEditId); }
   else if (_view.name === 'settings') { content = settingsHtml(); }
   else if (_view.name === 'shop') {
@@ -712,10 +815,18 @@ function render(): void {
     content = tab === 'shops' ? shopsTabHtml() : tab === 'ranks' ? ranksTabHtml() : tab === 'notes' ? notesTabHtml() : mineTabHtml();
   }
   const hasDetail = (_view.name === 'shop' || _view.name === 'note') ? ' thw-fan-hasdetail' : '';
-  const themeCls = `thw-fan-theme-${s.theme || 'tomato'} thw-fan-font-${s.font || 'system'}`;
-  root.innerHTML = `<div class="thw-app thw-fan-app2 ${themeCls}${hasDetail}">
-    <div class="thw-body">${sidebarHtml()}${content}${inspector}</div>
-  </div>`;
+  if (_inlineMode) {
+    // 嵌入美团时：无第二层侧边栏、无独立皮肤覆写，完全融入美团玫瑰瓷主题
+    root.innerHTML = `<div class="thw-app thw-fan-app2 thw-fan-inline${hasDetail}" style="display:flex;flex-direction:column;height:100%">
+      ${inlineSubNavHtml()}
+      <div class="thw-body" style="flex:1;min-height:0">${content}${inspector}</div>
+    </div>`;
+  } else {
+    const themeCls = `thw-fan-theme-${s.theme || 'tomato'} thw-fan-font-${s.font || 'system'}`;
+    root.innerHTML = `<div class="thw-app thw-fan-app2 ${themeCls}${hasDetail}">
+      <div class="thw-body">${sidebarHtml()}${content}${inspector}</div>
+    </div>`;
+  }
   // 绑定命令式子组件
   if (_view.name === 'settings' && !_promptEditId) {
     if (_setCat === 'context' && isWorldbookAvailable()) {
@@ -727,7 +838,10 @@ function render(): void {
   if (_promptEditId) { const scope = root.querySelector('.thw-content') as HTMLElement | null; if (scope) bindPromptWbHost(scope); }
 }
 
-function goTab(tab: Tab): void { _view = { name: 'tab', tab }; _promptEditId = null; render(); }
+function goTab(tab: Tab): void {
+  if (_promptEditId && !confirmPromptDraftDiscard(rootEl(), _promptEditId, '.thw-fan-pe-text')) return;
+  _view = { name: 'tab', tab }; _promptEditId = null; render();
+}
 
 // ==================== 事件 ====================
 function bindRoot(): void {
@@ -735,6 +849,21 @@ function bindRoot(): void {
   (root as any)._fanBound = true;
   root.addEventListener('click', (e) => { void onClick(e); });
   root.addEventListener('change', (e) => onChange(e));
+  root.addEventListener('input', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.classList?.contains('thw-fan-slider')) {
+      const lbl = t.parentElement?.querySelector('.thw-fan-slider-val');
+      if (lbl) lbl.textContent = (t as HTMLInputElement).value;
+    }
+  });
+  root.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key !== 'Enter') return;
+    const t = e.target as HTMLElement;
+    if (t.classList?.contains('thw-fan-cmt-in')) {
+      e.preventDefault();
+      (root.querySelector('[data-fan-cmt-send]') as HTMLElement | null)?.click();
+    }
+  });
 }
 
 async function onClick(e: Event): Promise<void> {
@@ -742,7 +871,7 @@ async function onClick(e: Event): Promise<void> {
   // 导航
   const tabBtn = t.closest('[data-fan-tab]') as HTMLElement | null;
   if (tabBtn) { goTab(tabBtn.getAttribute('data-fan-tab') as Tab); return; }
-  if (t.closest('[data-fan-settings]')) { _view = { name: 'settings' }; _setCat = 'context'; _promptEditId = null; render(); return; }
+  if (t.closest('[data-fan-settings]')) { if (_promptEditId && !confirmPromptDraftDiscard(rootEl(), _promptEditId, '.thw-fan-pe-text')) return; _view = { name: 'settings' }; _setCat = 'context'; _promptEditId = null; render(); return; }
   const catChip = t.closest('[data-fan-cat]') as HTMLElement | null;
   if (catChip && catChip.hasAttribute('data-fan-cat')) { _cat = catChip.getAttribute('data-fan-cat') || ''; _view = { name: 'tab', tab: 'shops' }; render(); return; }
   // 店铺流刷新（跟随当前品类）
@@ -763,7 +892,7 @@ async function onClick(e: Event): Promise<void> {
   if (noteOpen && !t.closest('[data-fan-note-like]')) { _view = { name: 'note', id: noteOpen.getAttribute('data-fan-note') || '' }; render(); return; }
   if (t.closest('[data-fan-note-del]')) { const id = (t.closest('[data-fan-note-del]') as HTMLElement).getAttribute('data-fan-note-del') || ''; deleteNote(id); _view = { name: 'tab', tab: 'notes' }; render(); return; }
   const noteInj = t.closest('[data-fan-note-inject]') as HTMLElement | null;
-  if (noteInj) { const n = getNote(noteInj.getAttribute('data-fan-note-inject') || ''); if (n) { addToStash('fanfan', `探店笔记·${n.title}`, `${n.author}：${n.content}`); thToast('已加入注入暂存夹', 'success'); } return; }
+  if (noteInj) { const n = getNote(noteInj.getAttribute('data-fan-note-inject') || ''); if (n) { addToStash('fanfan', `探店笔记·${n.title}`, `${n.author}：${n.content}`); thToast(backfeedToastText(n.title), 'success'); } return; }
   if (await onShopClick(t)) return;
   if (await onMineClick(t)) return;
   if (await onSettingsClick(t)) return;
@@ -822,7 +951,7 @@ async function onShopClick(t: HTMLElement): Promise<boolean> {
   const noteShop = t.closest('[data-fan-note-shop]') as HTMLElement | null;
   if (noteShop) { const s = getShop(noteShop.getAttribute('data-fan-note-shop') || ''); void writeNote(s); return true; }
   const inj = t.closest('[data-fan-inject-shop]') as HTMLElement | null;
-  if (inj) { const s = getShop(inj.getAttribute('data-fan-inject-shop') || ''); if (s) { addToStash('fanfan', `探店·${s.name}`, fanShopInjectLine(s).replace(/^·\s*/, '')); thToast('已加入注入暂存夹', 'success'); } return true; }
+  if (inj) { const s = getShop(inj.getAttribute('data-fan-inject-shop') || ''); if (s) { addToStash('fanfan', `探店·${s.name}`, fanShopInjectLine(s).replace(/^·\s*/, '')); thToast(backfeedToastText(s.name), 'success'); } return true; }
   const mt = t.closest('[data-fan-meituan]') as HTMLElement | null;
   if (mt) { goMeituan(mt.getAttribute('data-fan-meituan') || ''); return true; }
   return false;
@@ -833,10 +962,50 @@ async function onMineClick(t: HTMLElement): Promise<boolean> {
   if (t.closest('[data-fan-quest-find]')) { void aiQuests(); return true; }
   const ctPick = t.closest('[data-fan-ct-pick]') as HTMLElement | null;
   if (ctPick) { addBuddyFromContact(ctPick.getAttribute('data-fan-ct-pick') || ''); return true; }
+  const bInv = t.closest('[data-fan-buddy-invite]') as HTMLElement | null;
+  if (bInv) {
+    const buddy = getBuddies().find(x => x.id === bInv.getAttribute('data-fan-buddy-invite'));
+    if (buddy) {
+      const topShop = getShops()[0]?.name || '附近口碑好店';
+      const place = await thPrompt({ title: `约 ${buddy.name} 一起吃饭`, message: '输入想去的店名与约饭时间（将同时推送微信约局并记入世界日历）：', value: `今晚 19:00 · ${topShop}` });
+      if (place != null && String(place).trim()) {
+        const text = String(place).trim();
+        try {
+          (window as any).__th_world_wechat__?.pushContactMessage?.({
+            contactId: buddy.ref || undefined,
+            name: buddy.name,
+            sender: 'me',
+            sourceRef: 'fanfan:buddy:' + buddy.id,
+            persona: '美团·探店饭搭子',
+            text: `【约饭邀请】约你一起去探店吃饭：${text}，有空一起吗？`,
+          });
+        } catch { /* ignore */ }
+        try {
+          const u = readUnifiedWorldTime();
+          const mm = String(u.date || '').match(/(\d{3,4})\D+(\d{1,2})\D+(\d{1,2})/);
+          const now = new Date();
+          const dateKey = mm
+            ? `${mm[1].padStart(4, '0')}-${mm[2].padStart(2, '0')}-${mm[3].padStart(2, '0')}`
+            : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+          (window as any).__th_world_cal__?.calPushEvent?.({
+            dateKey, title: `与 ${buddy.name} 约饭：${text}`, time: '19:00', type: 'tryst',
+            sourceApp: 'meituan', sourceLabel: '美团·探店约饭', note: '来自美团·探店饭搭子约局',
+          });
+        } catch { /* ignore */ }
+        thToast(`已向 ${buddy.name} 发送微信约饭并记入世界日历`, 'success');
+      }
+    }
+    return true;
+  }
   const bd = t.closest('[data-fan-buddy-del]') as HTMLElement | null;
   if (bd) { removeBuddy(bd.getAttribute('data-fan-buddy-del') || ''); render(); return true; }
   const qDone = t.closest('[data-fan-quest-done]') as HTMLElement | null;
-  if (qDone) { setQuestStatus(qDone.getAttribute('data-fan-quest-done') || '', 'done'); addExp(20); render(); thToast('任务完成 +20 经验', 'success'); return true; }
+  if (qDone) {
+    const result = completeQuest(qDone.getAttribute('data-fan-quest-done') || '');
+    render();
+    thToast(result.changed ? `任务完成 +20 经验${result.leveledUp ? '，升级啦！' : ''}` : '这个任务已经完成', result.changed ? 'success' : 'info');
+    return true;
+  }
   const qDel = t.closest('[data-fan-quest-del]') as HTMLElement | null;
   if (qDel) { removeQuest(qDel.getAttribute('data-fan-quest-del') || ''); render(); return true; }
   if (t.closest('[data-fan-taste-edit]')) {
@@ -850,13 +1019,13 @@ async function onMineClick(t: HTMLElement): Promise<boolean> {
 // PLACEHOLDER_FAN_CLICK3
 async function onSettingsClick(t: HTMLElement): Promise<boolean> {
   // 提示词编辑页
-  if (t.closest('[data-fan-pe-close]')) { _promptEditId = null; render(); return true; }
+  if (t.closest('[data-fan-pe-close]')) { if (!confirmPromptDraftDiscard(rootEl(), _promptEditId || '', '.thw-fan-pe-text')) return true; _promptEditId = null; render(); return true; }
   if (t.closest('[data-fan-pe-save]')) {
     const ta = rootEl()?.querySelector('.thw-fan-pe-text') as HTMLTextAreaElement | null;
-    if (ta && _promptEditId) { setPromptOverride(_promptEditId, ta.value); thToast('已保存', 'success'); _promptEditId = null; render(); }
+    if (ta && _promptEditId) { if (!ta.value.trim()) { thToast('提示词不能为空；需要默认内容时请点恢复默认', 'warn'); return true; } setPromptOverride(_promptEditId, ta.value); thToast('已保存', 'success'); _promptEditId = null; render(); }
     return true;
   }
-  if (t.closest('[data-fan-pe-reset]')) { if (_promptEditId) { resetPrompt(_promptEditId); thToast('已恢复默认', 'success'); render(); } return true; }
+  if (t.closest('[data-fan-pe-reset]')) { if (_promptEditId && !confirmPromptDraftDiscard(rootEl(), _promptEditId, '.thw-fan-pe-text')) return true; if (_promptEditId) { resetPrompt(_promptEditId); thToast('已恢复默认', 'success'); render(); } return true; }
   if (_promptEditId && bindAiPromptEditor({ target: t } as unknown as Event, () => (rootEl()?.querySelector('.thw-fan-pe-text') as HTMLTextAreaElement)?.value || '', (txt) => { const ta = rootEl()?.querySelector('.thw-fan-pe-text') as HTMLTextAreaElement | null; if (ta) ta.value = txt; })) return true;
   // 设置分类切换（局部刷新右侧 detail）
   const setcat = t.closest('[data-fan-setcat]') as HTMLElement | null;
@@ -915,14 +1084,15 @@ function onChange(e: Event): void {
   if (t.closest('[data-wbsync-app]') && bindWbSyncPanelChange(e)) return;
   // 生态滑块实时标签 + 存
   if (t.classList.contains('thw-fan-slider')) {
-    const val = Number((t as HTMLInputElement).value);
-    const lbl = t.parentElement?.querySelector('.thw-fan-slider-val'); if (lbl) lbl.textContent = String(val);
+    const val = normEco((t as HTMLInputElement).value);
+    const lbl = t.parentElement?.querySelector('.thw-fan-slider-val'); if (lbl) lbl.textContent = ecoValueText(val);
     const map: Record<string, keyof FanSettings> = { 'thw-fan-eco-activity': 'ecoActivity', 'thw-fan-eco-taste': 'ecoTaste', 'thw-fan-eco-hype': 'ecoHype', 'thw-fan-eco-toxic': 'ecoToxic', 'thw-fan-eco-erotic': 'ecoErotic', 'thw-fan-eco-carnal': 'ecoCarnal' };
     for (const cls of Object.keys(map)) if (t.classList.contains(cls)) { updateFanSettings({ [map[cls]]: val } as Partial<FanSettings>); return; }
     return;
   }
   if (t.classList.contains('thw-fan-cfg-floors')) { updateFanSettings({ useFloors: (t as HTMLInputElement).checked }); return; }
   if (t.classList.contains('thw-fan-cfg-floorcount')) { updateFanSettings({ floorCount: Math.max(0, Number((t as HTMLInputElement).value) || 0) }); return; }
+  if (t.classList.contains('thw-fan-cfg-sync')) { updateFanSettings({ syncEnabled: (t as HTMLInputElement).checked }); return; }
   // 自动触发开关/间隔
   if (t.classList.contains('thw-fan-cfg-autoen')) { const on = (t as HTMLInputElement).checked; updateFanSettings({ autoInterval: on ? (_lastFanAuto > 0 ? _lastFanAuto : 20) : 0 }); render(); return; }
   if (t.classList.contains('thw-fan-cfg-auto')) { const n = Math.max(1, Math.min(200, Number((t as HTMLInputElement).value) || 1)); _lastFanAuto = n; updateFanSettings({ autoInterval: n }); return; }
@@ -941,28 +1111,35 @@ function maybeAutoTrigger(): void {
   if (!s.autoInterval || s.autoInterval <= 0) return;
   const cur = getTavernFloorCount();
   const last = s.lastFloor || 0;
-  if (cur - last >= s.autoInterval) { updateFanSettings({ lastFloor: cur }); void aiPopulate('', 'incremental'); }
+  if (cur - last >= s.autoInterval) { void aiPopulate('', 'incremental').then(ok => { if (ok) updateFanSettings({ lastFloor: cur }); }); }
 }
-function openApp(): void {
-  openModal2(`${iconHtml('fa-bowl-rice')} 饭饭`, phoneShellHtml({ rid: RID, appClass: 'th-fan' }), {
-    maxWidth: FAN_MODAL_MAXW, reset: true, revive: openApp, phone: true,
+export function mountFanfanInline(): void {
+  _inlineMode = true;
+  _view = { name: 'tab', tab: 'shops' };
+  _promptEditId = null;
+  bindRoot();
+  render();
+  maybeAutoTrigger();
+}
+export function openFanfan(): void {
+  const mt = (window as any).__th_world_meituan__;
+  if (mt?.openMeituanExplore) { mt.openMeituanExplore(); return; }
+  _inlineMode = false;
+  _view = { name: 'tab', tab: 'shops' }; _promptEditId = null;
+  openModal2(`${iconHtml('fa-bowl-rice')} 美团·探店点评`, phoneShellHtml({ rid: RID, appClass: 'th-fan' }), {
+    maxWidth: FAN_MODAL_MAXW, reset: true, revive: openFanfan, phone: true,
   });
   startPhoneClock();
   bindRoot();
   render();
   maybeAutoTrigger();
 }
-export function openFanfan(): void { _view = { name: 'tab', tab: 'shops' }; _promptEditId = null; openApp(); }
 
-registerWorldApp({
-  id: 'fanfan', name: '饭饭', icon: 'fa-bowl-rice',
-  accent: 'linear-gradient(135deg,#f97316,#fb7185)', order: 120, open: openFanfan,
-  wbKeys: () => { try { return getFanSettings().worldbookEntryKeys || []; } catch (e) { void e; return []; } },
-});
+// 饭饭已彻底并入美团「探店点评」页签，不再作为独立 App 注册到桌面。
 
 // 自动触发登记
 registerAutoAgent({
-  id: 'fanfan', name: '饭饭', icon: 'fa-bowl-rice', desc: '每 N 楼自动铺一批店',
+  id: 'fanfan', name: '美团·探店点评', icon: 'fa-bowl-rice', desc: '每 N 楼自动铺一批探店好店',
   getInterval: () => { try { return getFanSettings().autoInterval || 0; } catch (e) { void e; return 0; } },
   setInterval: (n) => { if (n > 0) _lastFanAuto = n; updateFanSettings({ autoInterval: n }); },
   getLastFloor: () => { try { return getFanSettings().lastFloor || 0; } catch (e) { void e; return 0; } },
@@ -971,13 +1148,14 @@ registerAutoAgent({
 
 // API 利用
 registerApiPlan({
-  appId: 'fanfan', appName: '饭饭',
+  appId: 'fanfan', appName: '美团·探店点评',
   features: [
     { id: 'populate', name: '铺店（探店流）', desc: '刷新时一口气生成一批店，养出本地探店生态。', defaultOn: true, standalone: false },
     { id: 'reviews', name: '生成食客评价', desc: '为店生成三维评分 + 立场混杂的评价。', defaultOn: true, standalone: false },
     { id: 'note', name: '生成探店笔记', desc: '铺一批种草/避雷图文笔记养社区。', defaultOn: true, standalone: false },
     { id: 'rank', name: '生成榜单', desc: '据现有店评出必吃/新店/人气榜。', defaultOn: true, standalone: false },
     { id: 'menu', name: '生成店铺菜单', desc: '为店（重）配一份招牌菜单。', defaultOn: true, standalone: false },
+    { id: 'quest', name: '探店试吃任务', desc: '根据现有店铺派发可执行的探店与试吃任务。', defaultOn: true, standalone: false },
     { id: 'syncWb', name: '口碑同步世界书', desc: '把口碑焦点/探店足迹写进角色卡世界书，正文可读。', defaultOn: false, standalone: false },
   ],
   counts: [
@@ -990,14 +1168,14 @@ registerApiPlan({
 
 // 注入片段（默认全关，封套包裹，按需勾选）
 registerInjectPlan({
-  appId: 'fanfan', appName: '饭饭',
-  wbGate: () => getFanSettings().syncEnabled === true,   // 世界书注入总闸（=设置里「同步到世界书」，默认关）
+  appId: 'fanfan', appName: '美团·探店点评',
+  wbGate: () => getFanSettings().syncEnabled === true && isFeatureOn('fanfan', 'syncWb'),   // 世界书注入总闸（设置 + API 利用，默认关）
   segments: [
     {
       id: 'hotshops', name: '本地口碑焦点店', kind: 'fact',
       desc: '把当前榜单/爆店的口碑焦点注入正文，作为「这一带最近在火什么店」的背景（含品类/商圈/评分/人均/招牌菜/口碑/排队，信息完整避免正文再瞎编）。',
-      module: '口碑榜单', what: '饭饭上当前最火/最能打的几家店与其完整口碑档案',
-      guide: '后文怎么体现：当剧情自然触及吃饭/约饭时，可让角色提及这些正当红的店与口碑，作为本地生活背景。店的品类/招牌菜/人均/口碑已给全，请严格照此描述，别新编店名或菜。',
+      module: '口碑榜单', what: '本地当前高热度店铺及其品类、招牌菜、人均与口碑档案。',
+      guide: '剧情涉及聚餐或约饭时直接沿用已给店名、招牌菜与口碑，不另编新店名。',
       build: () => {
         const hot = getShops().filter(s => s.hot).slice(0, 6);
         const list = hot.length ? hot : getShops().slice(0, 6);
@@ -1009,8 +1187,8 @@ registerInjectPlan({
     {
       id: 'mynotes', name: '我的探店足迹/想吃', kind: 'state',
       desc: '把「我」当下的收藏/想吃/最近打卡注入正文，让角色知道我最近惦记着哪些店。',
-      module: '我的', what: '玩家在饭饭里的收藏、想吃清单与最近打卡足迹',
-      guide: '后文怎么体现：让角色知道「我」最近对哪些店感兴趣、去过哪，可据此邀约、调侃或投其所好。',
+      module: '我的', what: '本地探店的收藏、想吃清单与近期打卡足迹。',
+      guide: '涉及饮食偏好或约饭提议时与清单呼应。',
       build: () => {
         const u = getUser();
         const wants = u.wantList.map(id => getShop(id)?.name).filter(Boolean).slice(0, 6);
@@ -1025,8 +1203,8 @@ registerInjectPlan({
     {
       id: 'reviews', name: '某店的民间口碑', kind: 'fact',
       desc: '把当前查看的店的食客评价切片注入正文，作为这家店的民间口碑。',
-      module: '店铺详情', what: '当前打开的店铺的若干条食客真实评价（口碑切片）',
-      guide: '后文怎么体现：把这些当作这家店在食客间的真实口碑，角色去吃或提起时可与之呼应。',
+      module: '店铺详情', what: '选定店铺的食客公开评价切片。',
+      guide: '提起或前往该店时与食客口碑保持一致。',
       scope: { label: '选择要注入口碑的店', list: () => getShops().filter(s => getReviews(s.id).length).slice(0, 20).map(s => ({ id: s.id, label: s.name, hint: `${getReviews(s.id).length}条评价` })) },
       build: (scopeIds) => {
         const shops = getShops().filter(s => getReviews(s.id).length);
