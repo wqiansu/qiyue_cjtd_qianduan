@@ -1,5 +1,5 @@
 // wechat-views.ts — 微信详情抽屉、联系人/群资料、朋友圈与钱包主舞台纯渲染模块
-import { esc } from '../../lib/dom-utils';
+import { esc, safeImgUrl } from '../../lib/dom-utils';
 import { iconHtml } from '../../lib/icons';
 import { getContacts, getContact, type WorldContact } from '../../lib/world/contacts';
 import { parseWbEntryKey, listWorldbookNames } from '../../lib/world/worldbook';
@@ -130,7 +130,8 @@ function momentCardHtml(moOrId: string | ReturnType<typeof listMoments>[number],
   const avatarOf = (id: string) => cx ? (id === 'me' ? cx.meAvatar : ctxAvatar(cx, id)) : contactAvatar(id);
   const likeNames = mo.likes.map(nameOf).join('、');
   const comments = mo.comments.map(cm => `<div class="thw-wx-mo-cm"><b>${esc(nameOf(cm.authorId))}</b>${cm.replyToName ? ` <span class="thw-wx-mo-cm-reply">回复 ${esc(cm.replyToName)}</span>` : ''}：${esc(cm.text)}</div>`).join('');
-  const img = mo.imageUrl ? `<img class="thw-wx-mo-img" src="${esc(mo.imageUrl)}" alt="配图">` : '';
+  const safeMoImg = safeImgUrl(mo.imageUrl);
+  const img = safeMoImg ? `<img class="thw-wx-mo-img" src="${esc(safeMoImg)}" alt="配图">` : '';
   return `<div class="thw-card thw-wx-mo thw-rise" data-wx-mo="${esc(mo.id)}">
     <div class="thw-wx-mo-head">${avatarOf(mo.authorId)}<span class="thw-wx-mo-author">${esc(nameOf(mo.authorId))}</span><span class="thw-wx-mo-time">${timeLabel(mo.ts)}</span></div>
     <div class="thw-wx-mo-text">${esc(mo.text).replace(/\n/g, '<br>')}</div>

@@ -283,8 +283,9 @@ export function readUnifiedWorldTime(): UnifiedWorldTime {
   const latest = getWorldClock();
   const fallbackDate = `${latest.era ? latest.era + latest.year + '年' : latest.year + '年'}${latest.month}月${latest.day}日`;
   const fallbackTime = `${pad2(latest.hour)}:${pad2(latest.minute)}`;
-  const date = mvuDate || fallbackDate;
-  const time = mvuTime || fallbackTime;
+  const useMvu = !!(latest.autoReadFloor && (mvuDate || mvuTime));
+  const date = useMvu ? (mvuDate || fallbackDate) : fallbackDate;
+  const time = useMvu ? (mvuTime || fallbackTime) : fallbackTime;
   const phase = dayPhaseOf(latest.hour);
   return {
     date,
@@ -293,7 +294,7 @@ export function readUnifiedWorldTime(): UnifiedWorldTime {
     phaseLabel: DAY_PHASE_LABEL[phase],
     weather,
     location,
-    source: (mvuDate || mvuTime) ? 'mvu' : 'clock',
+    source: useMvu ? 'mvu' : 'clock',
   };
 }
 

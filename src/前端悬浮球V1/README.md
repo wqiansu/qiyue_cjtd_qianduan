@@ -9,8 +9,8 @@
 
 - **世界观**：现代仙侠 × 高维仙宫 × 日式校园恋爱喜剧的全女性百合日常单元剧（设定原文在 `角色卡工作室/此间天地/世界书/`，非本目录）。
 - **两大部件**：
-  1. **状态栏**（悬浮球展开的窗口）—— 读角色卡 MVU 变量，可视化主角/NPC 的属性、状态、穿着、物品、技能、世界信息；带就地编辑 + 变量审核 + 世界书资产管理（顶栏已收敛为资产总览、变量审核、注入台、世界终端与系统菜单）。
-  2. **PC 世界终端**（顶栏「世界」按钮 → 统一世界桌面）—— 收敛为 **15 个零重叠核心应用**（桌面采用 3 张满宽对称 Bento 分组卡片呈现：核心仿真·私密通讯 4 + 公共舆论·影音直播 4 / 生活与创作·平行视界 7；原微博/最右融入世界论坛，饭饭原生内嵌于美团「探店点评」，喜马拉雅原生内嵌于糖心「听书·哄睡」），各自用 AI 生成内容，走世界书同步或「主聊·持续」`<world_extra>` 楼层卡反哺正文。
+  1. **状态栏**（悬浮球展开的窗口）—— 读角色卡 MVU 变量，可视化主角/NPC 的属性、状态、穿着、物品、技能、世界信息；带就地编辑 + 变量审核 + **云海舆图**（四层交互地图）+ 世界书资产管理 + **顶栏 SFW / NSFW 一键切换与受控范围编辑器**（`modules/nsfw-toggle.ts`）+ 注入台 + 世界终端 + 系统菜单。
+  2. **PC 世界终端**（顶栏「世界」按钮 → 樱瓷画境活态平板桌面）—— 左侧活态时空/钱包/舆图/世界脉动与暗账小组件 + 右侧 3 组 Bento 宫格（**15 个零重叠核心应用**）+ 底部轻悬浮 Dock（原微博/最右融入世界论坛，饭饭原生内嵌于美团「探店点评」，喜马拉雅原生内嵌于糖心「听书·哄睡」）；《此间天地V2》角色卡首次打开自动完成世界书映射、33 位仙主通讯录、33 单聊 + 7 群聊与日历/地点初始化（`lib/world/cijian-v2-seed.ts`），同时严格隔离非此间天地角色卡。
 
 ## 工程类型（重要）
 
@@ -55,7 +55,7 @@ src/前端悬浮球V1/
 ├── index.ts               # 脚本入口：$(()=>{ createApp(Shell) 挂到 parent.body + teleportStyle })
 ├── Shell.vue              # 悬浮球 + 可拖拽缩放窗口外壳（唯一的 Vue 组件）；内部宿主一个 div 交给命令式状态栏
 ├── status-bar.html        # 状态栏静态骨架（?raw 导入，抽 <body> 注入）
-├── styles/                # 7 层模块化粉白护目 CSS（01-legacy-base → 07-appearance-bindings，由 index.ts 按序引入）
+├── styles/                # 8 层模块化樱瓷粉白 CSS（01-legacy-base → 06-world-apps → 08-sakura-tablet-evolution → 07-appearance-bindings，由 index.ts 按序引入）
 ├── status-bar-init.ts     # 状态栏主调度：渲染主角/NPC/世界信息 + 编辑模式 + 弹窗系统 openModal/openModal2 + 顶层 export
 ├── lib/                   # 数据层 / 工具（不碰 DOM 的纯逻辑优先放这）
 │   ├── tavern-api.ts      # 酒馆助手 API 封装：window 优先 → getRoot()(=parent) 兜底；getMvu/safeGetVariables/世界书…
@@ -71,18 +71,18 @@ src/前端悬浮球V1/
     └── world/             # ★ 15 个桌面收敛核心应用（+ 内嵌子模块 fanfan/xmly，各自 registerWorldApp 自注册）
 ```
 
-## 两套隔离的API与提示词作用域
+## 主面板与世界套件的 API / 提示词作用域
 
-主面板与世界套件继续分别配置API、任务和局部提示词；只共享集中编辑的公共身份/语言段。
+API 预设在主面板与世界套件之间双向镜像同步（保留 4H / 推理 / Schema / Proxy 扩展字段），而提示词编排作用域保持独立，只共享集中编辑的公共身份/语言段。
 
 | | 主面板 | 世界套件 |
 |---|---|---|
-| API预设 | `_th_api_presets_v1` | `_th_world_api_*` |
-| 编排作用域/键 | summary / `_th_prompt_composer_v1_summary` | world / `_th_prompt_composer_v1_world` |
+| API 预设（双向镜像） | `_th_api_presets_v1` | `_th_world_api_*` |
+| 编排作用域/键 | summary / `_th_prompt_composer_v2_summary` | world / `_th_prompt_composer_v2_world` |
 | 业务生成入口 | `modules/ai-summarize.ts` | `lib/world/ai-chat.ts` 的 chatGenerate |
-| 校验 | summary.extract六kind | actionId对应全部已注册业务契约（`action-contracts.ts`） |
+| 校验 | summary.extract 六 kind | actionId 对应全部已注册业务契约（`action-contracts.ts`） |
 
-共享段使用 `_th_prompt_composer_v1_shared`，从独立入口保存、导入和导出。summary/world 保存不会覆盖共享段；公共身份和语言段只从当前分段编排入口读取。
+共享段使用 `_th_prompt_composer_v2_shared`，从独立入口保存、导入和导出。summary/world 保存不会覆盖共享段；公共身份和语言段只从当前分段编排入口读取。
 
 ## 状态栏（读角色卡变量 → 可视化）
 
@@ -120,7 +120,9 @@ src/前端悬浮球V1/
 | `prompt-kit.ts` | 应用前置边界工厂（`buildJailbreak`）+ 写作质感块；身份由编排器统一 |
 | `worldbook.ts` | 世界书读写 `listWorldbookEntries`/`buildInjectFromKeys`/`resolveWbRefsByName`；条目 key = `book::entry` |
 | `wb-picker.ts` | 世界书条目**复选**器（长期要求：一律复选，不单选） |
-| `inject-plan.ts` | 注入系统与统一注入台：片段化 `registerInjectPlan` + 封套 + 三种去向（`主聊·持续` 写世界书 / 注入输入框 / 楼层尾 `<world_extra>` 卡片） |
+| `inject-plan.ts` | 注入系统与统一注入台：片段化 `registerInjectPlan` + 封套 + 五种去向（`主聊·持续` persist / `写入世界书` worldbook / `写入输入框` floor / `下一次生成参考` request / `嵌入上一楼` `<world_extra>` 楼层尾卡） |
+| `cijian-v2-seed.ts` | 《此间天地V2》专属角色卡默认世界书绑定、33 位仙主档案与 7 群聊、日历/地点幂等初始化（非此间天地卡自动跳过） |
+| `cloud-sync.ts` | 跨设备聊天级变量云存档（仅写酒馆 `type: 'chat'` 变量，不触碰 MVU `stat_data`） |
 | `wb-sync.ts` | app 信息回写角色卡主世界书（强制禁递归 prevent_incoming/outgoing） |
 | `api-plan.ts` / `world-api.ts` | 套件独立 API 预设 + 每 app 批量额度 |
 | `memory.ts` | 三层压缩记忆 + 角色记忆池（按 contactId 跨 app 共享） |
@@ -147,7 +149,7 @@ src/前端悬浮球V1/
 - **命令式 innerHTML + 弹窗 `openModal2`，不引 Vue**（唯一 Vue 是 `Shell.vue` 外壳）。弹窗堆叠用 **revive 回调重渲染**（innerHTML 快照会丢事件监听）。
 - **二级弹窗 portal 到 body**：世界壳等 `.th-modal-overlay-2` 在 setup 时被移出 wrapper、挂到 parent body，以逃出层叠上下文。查壳自身用 `qs2()`，查壳内内容用 `qs()`。
 - **图标**：新增 `fa-*` 类名要在 `icons.ts` 登记（import Lucide PascalCase 名 + ICONS 表加 kebab key），否则渲染成白方块。交付前跑图标自检 `python scripts/scan_icons.py`（项目根执行）。
-- **单主题**：只有「糖果粉」，**不加 dark mode**。**PC 端设计，不做移动端/响应式**。
+- **主题与外观**：樱瓷粉白基调提供 4 档平板氛围主题（糖果粉 / 樱雾紫 / 青瓷玉 / 晨曦杏）与自定义桌面壁纸，配合 `07-appearance-bindings.css` 动态调色板；**不做 dark mode，按 PC 端设计**。
 - **CJK 在 Edit 工具里匹配脆弱** → 用 ASCII 锚点编辑；Write/Edit 超 50 行分段写。
 
 ## 提示词长期要求

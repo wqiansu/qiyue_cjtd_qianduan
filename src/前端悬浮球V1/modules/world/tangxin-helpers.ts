@@ -151,8 +151,7 @@ export function applyTangxinTheme(): void {
       worldRuntime.host.addCleanup(() => { try { docW.getElementById('th-my-theme')?.remove(); } catch { /* ignore */ } });
     }
     const s = getSettings();
-    const rawBg = String(s.bg || '').trim();
-    const safeBg = /^(?:https?:\/\/|data:image\/|\/|\.\.?\/)/i.test(rawBg) ? rawBg.replace(/['"()\\;\r\n<>}]/g, '') : '';
+    const safeBg = safeCssUrl(s.bg || '');
     const bg = safeBg ? `.thw-my-app .thw-my-feed{background-image:linear-gradient(180deg,rgba(10,8,14,0.5),rgba(10,8,14,0.72)),url('${safeBg}')!important;background-size:cover!important;background-position:center!important;}` : '';
     // --thw-accent 被大量选择器当「浅底上的文字色」用，故取「深玫瑰墨」(accent 渐变压深保证浅底可读)，
     // 渐变仍走 --my-grad-a/-b 保持甜美；--thw-accent-ink 再压一档供通用组件用。

@@ -1603,7 +1603,14 @@ function bindEvents() {
   __doc.addEventListener('keydown',(e:KeyboardEvent)=>{
     if (e.defaultPrevented || __doc.querySelector('.th-dlg-overlay:not([aria-hidden="true"])') || __doc.querySelector('.th-review-edit-modal')) return;
     if (_modal2OverlayVisible()) {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeModal2(); return; }
+      if (e.key === 'Escape') {
+        // 地图内的子抽屉/L3 地点卡优先消费 Esc，避免捕获阶段直接关闭整张云海舆图
+        const mapSubClose = qs2<HTMLElement>('[data-thm-set]:not([hidden]) [data-cfg-act="close"], [data-thm-books]:not([hidden]) [data-bk="close"], [data-thm-l3].show [data-l3-act="close"]');
+        e.preventDefault(); e.stopPropagation();
+        if (mapSubClose) { mapSubClose.click(); return; }
+        closeModal2();
+        return;
+      }
       if (e.key === 'Tab') {
         const modal = qs2<HTMLElement>('.th-modal-2');
         const items = Array.from(modal?.querySelectorAll<HTMLElement>(MODAL_FOCUSABLE) || []).filter(el => el.getClientRects().length && !el.closest('[hidden],[inert]'));

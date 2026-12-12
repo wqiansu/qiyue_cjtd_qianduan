@@ -1,5 +1,5 @@
 // evolution-views.ts — 世界演化视图与浮层表单纯渲染模块
-import { esc } from '../../lib/dom-utils';
+import { esc, safeCssUrl } from '../../lib/dom-utils';
 import { iconHtml } from '../../lib/icons';
 import { getRoot } from '../../lib/tavern-api';
 import { wbEntryKey, parseWbEntryKey, loadEntriesCached } from '../../lib/world/worldbook';
@@ -16,6 +16,7 @@ import {
   getWorldClock, formatWorldClock, dayPhaseOf, DAY_PHASE_LABEL, seasonOf, numToCn,
 } from '../../lib/world/world-clock';
 import { festivalsInWindow, semesterOf } from '../../lib/world/festival-table';
+import { getActiveWorldPackId } from '../../lib/world/world-pack';
 import { renderRelationshipConstellationSvg, renderStageStepperHtml } from './evolution-visuals';
 
 function currentFloorCount(): number {
@@ -38,7 +39,7 @@ function worldTimeLabel(): string {
   return formatWorldClock(c);
 }
 function avatarChip(name: string, url?: string, cls = ''): string {
-  const safe = url && /^https?:|^data:image\/|^\//.test(url) ? url.replace(/["'\\()]/g, '') : '';
+  const safe = safeCssUrl(url);
   return safe
     ? `<span class="th-evo-av ${cls}" style="background-image:url('${safe}')"></span>`
     : `<span class="th-evo-av ${cls}">${esc((name || '?').slice(0, 1))}</span>`;
@@ -358,14 +359,16 @@ export function renderWorldEventSheetHtml(id: string | undefined, weDraft: any):
 
 export function renderClockSheetHtml(): string {
   const c = getWorldClock();
-  const win = festivalsInWindow(c.month, c.day, 30);
+  const isFrostMoon = getActiveWorldPackId() === 'frost_moon';
+  const win = isFrostMoon ? festivalsInWindow(c.month, c.day, 30) : { today: [], windowed: [] };
   const todayLine = win.today.length ? win.today.map(f => `${f.title}（${f.category}）`).join('、') : '寻常的一天';
   const nearLine = win.windowed.slice(0, 6).map(w => `${numToCn(w.month)}月${numToCn(w.day)} ${esc(w.title)}<em>${w.offset > 0 ? '还有' + w.offset + '天' : Math.abs(w.offset) + '天前'}</em>`).join('');
+  const subParts = [esc(seasonOf(c.month)) + '季', isFrostMoon ? esc(semesterOf(c.month)) : '', esc(DAY_PHASE_LABEL[dayPhaseOf(c.hour)])].filter(Boolean).join(' · ');
   return `<div class="th-evo-form thw-evo-clocksheet">
     <div class="thw-evo-clockface">
       <div class="thw-evo-clockface-time">${esc(formatWorldClock(c))}</div>
-      <div class="thw-evo-clockface-sub">${esc(seasonOf(c.month))}季 · ${esc(semesterOf(c.month))} · ${esc(DAY_PHASE_LABEL[dayPhaseOf(c.hour)])}</div>
-      <div class="thw-evo-clockface-fest">${iconHtml('fa-star')} 今天：${esc(todayLine)}</div>
+      <div class="thw-evo-clockface-sub">${subParts}</div>
+      ${isFrostMoon ? `<div class="thw-evo-clockface-fest">${iconHtml('fa-star')} 今天：${esc(todayLine)}</div>` : ''}
     </div>
 
     <div class="th-evo-set-sec"><div class="th-evo-set-sec-h">${iconHtml('fa-forward')} 手动拨钟</div>

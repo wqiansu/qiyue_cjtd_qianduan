@@ -1,5 +1,5 @@
 // wechat-helpers.ts — 微信纯辅助函数、时间/亲密度指令与表情面板渲染
-import { esc, safeCssUrl } from '../../lib/dom-utils';
+import { esc, safeCssUrl, safeImgUrl } from '../../lib/dom-utils';
 import { getRoot } from '../../lib/tavern-api';
 import { iconHtml } from '../../lib/icons';
 import { getContact, type WorldContact } from '../../lib/world/contacts';
@@ -165,8 +165,9 @@ export function apiFeatureDirective(): string {
 // ==================== 表情面板 ====================
 // 310 个内置 + 玩家自定义，分 tab 浏览。分类元数据来自 lib/world/wx-stickers.ts。
 export function stickerCellHtml(st: WxSticker, del = false): string {
-  const body = st.url
-    ? `<img src="${esc(st.url)}" alt="${esc(st.name)}" loading="lazy">`
+  const safeUrl = safeImgUrl(st.url);
+  const body = safeUrl
+    ? `<img src="${esc(safeUrl)}" alt="${esc(st.name)}" loading="lazy">`
     : `<span class="thw-wx-st-emoji">${esc(st.name)}</span>`;
   // 一个 emoji 走大字号；梗图 / 颜文字这类长文本走小字号，否则会在格子里溢出。
   // 颜文字再宽一档（跨三格）：(ノಠ益ಠ)ノ彡┻━┻ 这种十几字符的，跨两格仍会被裁掉两头。

@@ -1,5 +1,5 @@
 // 多层交互地图:DOM/SVG 节点层 + 相机 + 当前位置。样式在 status-bar.css。
-import { esc, qs, qs2, __doc, __win } from '../../lib/dom-utils';
+import { esc, qs, qs2, safeImgUrl, __doc, __win } from '../../lib/dom-utils';
 import { openModal2, closeModal2, closeAllModal2, getUserKey, saveData, renderCurrent } from '../../lib/status-bar-bridge';
 import {
   openLocationsModal, parseManagedEntryName, safeRefreshManagedEntryStates,
@@ -16,19 +16,20 @@ import {
 } from '../../lib/world/map-geo';
 import { matchSeed } from '../../lib/world/map-seed';
 import { getMapLayout, saveCam, setPlacePos, clearPlacePos, getMapCfg, setMapCfg, setMapArt, clearMapArt, clearMapLog, artOf, logVisit, getMapLog, getCustomMapPlaces, addCustomMapPlace, removeCustomMapPlace, type MapCfg } from '../../lib/world/map-store';
-import { getPlaces, addPlace } from '../../lib/world/place-store';
+import { getPlaces, addPlace, removePlace } from '../../lib/world/place-store';
+import { getCurrentCardPrimaryWorldbook, wbEntryKey } from '../../lib/world/worldbook';
 import { runSinglePlaceAdvance } from './places-ui';
 import { getActiveWorldPack } from '../../lib/world/world-pack';
 import { fpsSample, degradeVerdict, MAX_TIER, STALL_DT } from '../../lib/world/map-degrade';
 import { tryGenImage } from '../../lib/world/media';
-import { renderMapSettingsHtml, renderMapBooksHtml, type MapLocEntry } from './map-books-settings-ui';
+import { renderMapSettingsHtml, renderMapBooksHtml, renderCustomPlacesHtml, type MapLocEntry } from './map-books-settings-ui';
 
 /* 13.4 文案唯一改口。⚠ 必须声明在所有消费点之前:`var` 提升只给名字不给值。
    表是可信源不是待办单 —— 未接的槽留着,别删。 */
 import {
   COPY, ALT_CN, ALT_ORDER, ALT_RBC, PHASES, winNow, paintColor, type MapRT,
   mkIcon, mapShellHtml, buildClouds, renderSea, renderGrid, renderDecor,
-  renderIsles, renderMini, syncMini, renderCart, renderPaths,
+  renderIsles, renderMini, syncMini, syncMiniCurrent, renderCart, renderPaths,
   wbReal, wbInfoOf, wbSwitchHtml, applyBookmarkStates, renderNodes, vw, vh_,
 } from './map-modal-svg';
 
@@ -105,6 +106,7 @@ function decorateCurrent(rt: MapRT): void {
     }
   }
   syncHere(rt);
+  syncMiniCurrent(rt);
 }
 /* 「你在这里」胶囊(9-B)。匹配不到 ⇒ 显示原文 + 不点亮任何节点 + 不报错。 */
 function syncHere(rt: MapRT): void {
@@ -607,6 +609,10 @@ function endNodeDrag(rt: MapRT): void {
   const p = nodeById(rt.nodeDrag.id);
   if (p) setPlacePos(p.full, p.x, p.y);
   rt.nodeDrag = null;
+  // 节点坐标变更后重绘连接道路与引导线，避免弧线锚点停留在旧位置
+  rt.gPaths.innerHTML = '';
+  rt.guideOf = {};
+  renderPaths(rt);
   refreshLOD(rt, true);
 }
 
@@ -751,9 +757,10 @@ function cardHtml(p: MapNode, cast: string[]): string {
         <span style="opacity:.78"><i class="fa-solid fa-location-dot"></i> 此地尚未纳入后台「地点演化」追踪</span>
         <button class="thm-btn" data-l3-place-track="1" type="button" style="font-size:11px;padding:2px 8px">加入地点演化</button>
       </div>`;
+  const safeArt = safeImgUrl(art);
   return `<div class="thm-l3-card" data-l3-card="1" style="--rg:${paintColor(p.rg)}">
-  <div class="thm-l3-art">${art ? `<img src="${esc(art)}" alt="">` : ''}</div>
-  ${art ? '' : `<div class="thm-l3-artnote">${esc(COPY.noArt)}</div>`}
+  <div class="thm-l3-art">${safeArt ? `<img src="${esc(safeArt)}" alt="">` : ''}</div>
+  ${safeArt ? '' : `<div class="thm-l3-artnote">${esc(COPY.noArt)}</div>`}
   <div class="thm-l3-head">
     <h3>${esc(p.full)}${p.aka ? `<span class="path"> 「${esc(p.aka)}」</span>` : ''}</h3>
     <span class="path">${esc(rg)} · ${esc(ALT_CN[p.alt] || p.alt)} · ${esc(PHASES[ph].n)}</span>
@@ -873,6 +880,7 @@ function sceneText(p: MapNode): string {
   return raw ? raw : `${PHASES[ph].n}。${p.env}`;
 }
 function openPlaceCard(rt: MapRT, p: MapNode): void {
+  if (rt.card?.typer) { __win.clearInterval(rt.card.typer); rt.card.typer = 0; }
   // 仅当点击的是主角当前所在地点时展示 MVU 在场角色，避免远方地点错显随行同伴
   const cast = rt.cur && p.id === rt.cur ? presentCast() : [];
   rt.card = { id: p.id, verb: '', obj: '', power: 1, typer: 0, cast, custom: false };
@@ -968,7 +976,8 @@ function onCardClick(rt: MapRT, t: HTMLElement): boolean {
   if (!c || !p) return false;
   if (t.closest('[data-l3-act="close"]')) { closePlaceCard(rt); return true; }
   if (t.closest('[data-l3-place-track="1"]')) {
-    addPlace(p.full, p.wb || undefined);
+    const wbKey = p.wb ? wbEntryKey(getCurrentCardPrimaryWorldbook(), p.wb) : undefined;
+    addPlace(p.full, wbKey);
     thToast(`已将「${p.full}」加入后台地点演化`, 'success');
     openPlaceCard(rt, p);
     return true;
@@ -1307,7 +1316,7 @@ function bindEvents(rt: MapRT): void {
     const p = matchNode(v);
     if (!p) { thToast(COPY.noResult, 'warn'); return; }
     if (rt.tagFilter) { rt.tagFilter = ''; applyFilter(rt); }
-    const act = rt.altFocus; if (act) setAltFocus(rt, '', false);
+    if (rt.altFocus) { rt.altFocus = ''; setAltFocus(rt, '', false); }
     flashNode(rt, p.id);
     centerOn(rt, p.x, p.y, Math.max(rt.cam.s, 1.25), 520);
     refreshTagPop(rt);
@@ -1417,37 +1426,8 @@ function openCustomPlacesPanel(rt: MapRT, isRefresh = false): void {
   const trackedPlaces = getPlaces();
   const trackedByName = new Map(trackedPlaces.map(p => [p.name, p]));
   const customList = getCustomMapPlaces();
-  const allNames = new Set<string>([...customList.map(c => c.name), ...trackedPlaces.map(p => p.name), ...managedLocs]);
-  const rows = [...allNames].map(name => {
-    const custom = customList.find(c => c.name === name);
-    const evo = trackedByName.get(name);
-    return `<div style="display:grid;gap:6px;padding:10px 12px;border-radius:12px;border:1px solid #f0dfe8;background:#fff">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <div><b>${esc(name)}</b>${custom?.region ? ` <span style="font-size:11px;opacity:.7">· ${esc(custom.region)}</span>` : ''}${evo ? ` <span style="font-size:11px;color:#b8435b;background:#fff0f4;padding:1px 6px;border-radius:999px">演化追踪中</span>` : ''}</div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
-          ${evo
-            ? `<button class="th-btn th-btn-mini" data-cp-run="${esc(name)}" type="button">单推近况</button>`
-            : `<button class="th-btn th-btn-mini" data-cp-track="${esc(name)}" type="button">加入演化</button>`}
-          ${custom ? `<button class="th-btn th-btn-mini" data-cp-del="${esc(custom.id)}" type="button" style="color:#c93d5a">删除</button>` : ''}
-        </div>
-      </div>
-      ${custom?.desc ? `<div style="font-size:12px;opacity:.82">${esc(custom.desc)}</div>` : ''}
-      ${evo?.busy ? `<div style="font-size:12px;color:#8a4054;background:#fff7fa;padding:6px 8px;border-radius:8px"><b>镜头外动静：</b>${esc(evo.busy)}${evo.mood ? ` · 氛围：${esc(evo.mood)}` : ''}</div>` : ''}
-    </div>`;
-  }).join('');
-  const html = `<div data-cp-root style="padding:16px;display:grid;gap:12px;max-height:74vh;overflow:auto">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-      <div>
-        <div style="font-size:14px;font-weight:700">当前世界观：${esc(pack.name)}</div>
-        <div style="font-size:12px;opacity:.76">${isFrostMoon ? '霜月仙宫模式已自带 202+ 画卷节点；此处可补充你的自定义地点或集中查看地点演化动静。' : '非霜月世界观下，系统自动聚合已绑定的地点资产与自定义节点，可直接纳入「地点演化」并追踪镜头外近况。'}</div>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="th-btn th-btn-mini" data-cp-back type="button">← 返回地图</button>
-        <button class="th-btn th-btn-mini th-btn-primary" data-cp-add type="button">＋ 新建自定义地点</button>
-      </div>
-    </div>
-    <div style="display:grid;gap:8px">${rows || '<div style="text-align:center;padding:24px;opacity:.65;font-size:13px">暂无自定义或世界书地点，点击右上角「新建自定义地点」添加。</div>'}</div>
-  </div>`;
+  const allNames = [...new Set<string>([...customList.map(c => c.name), ...trackedPlaces.map(p => p.name), ...managedLocs])];
+  const html = renderCustomPlacesHtml({ packName: pack.name, isFrostMoon, allNames, customList, trackedByName });
   openModal2('世界地点与自定义节点', html, { maxWidth: 'min(760px,94vw)', replace: isRefresh });
   setTimeout(() => {
     const box = qs2<HTMLElement>('[data-cp-root]');
@@ -1471,7 +1451,13 @@ function openCustomPlacesPanel(rt: MapRT, isRefresh = false): void {
       const delBtn = el.closest<HTMLElement>('[data-cp-del]');
       if (delBtn) {
         const id = delBtn.dataset.cpDel || '';
-        if (id) { removeCustomMapPlace(id); thToast('已删除自定义地点', 'success'); openCustomPlacesPanel(rt, true); }
+        const target = customList.find(c => c.id === id);
+        if (id) {
+          removeCustomMapPlace(id);
+          if (target && !managedLocs.includes(target.name)) removePlace(target.name);
+          thToast('已删除自定义地点', 'success');
+          openCustomPlacesPanel(rt, true);
+        }
         return;
       }
       const trkBtn = el.closest<HTMLElement>('[data-cp-track]');
@@ -1486,7 +1472,7 @@ function openCustomPlacesPanel(rt: MapRT, isRefresh = false): void {
         if (nm) {
           runBtn.setAttribute('disabled', 'disabled');
           runBtn.textContent = '推演中…';
-          void runSinglePlaceAdvance(nm).finally(() => openCustomPlacesPanel(rt, true));
+          void runSinglePlaceAdvance(nm).finally(() => { if (box.isConnected) openCustomPlacesPanel(rt, true); });
         }
       }
     });
@@ -1575,6 +1561,7 @@ function pickTag(rt: MapRT, tag: string): void {
   rt.tagFilter = rt.tagFilter === tag ? '' : tag;
   applyFilter(rt);
   rt.tagpop.hidden = true;
+  syncTopState(rt);
 }
 /* 压暗不带该标签的节点。只用 class 改 opacity,节点仍可点(dim 不改只读)。 */
 function applyFilter(rt: MapRT): void {
@@ -1752,7 +1739,14 @@ function bindSettings(rt: MapRT): void {
       const act = artBtn.dataset.art || '';
       if (act === 'url') void (async () => {
         const url = await thPrompt({ title: '贴立绘 URL', value: artOf(key) || '' });
-        if (url != null) { const v = url.trim(); if (v) setMapArt(key, v); }
+        if (url != null) {
+          const v = url.trim();
+          if (v) {
+            const safe = safeImgUrl(v);
+            if (!safe) { thToast('仅支持安全的图片链接（http/https/data:image）', 'warn'); return; }
+            setMapArt(key, safe);
+          }
+        }
         renderSettingsInto(rt);
       })();
       else if (act === 'gen') void (async () => {

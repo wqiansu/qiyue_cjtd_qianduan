@@ -1,5 +1,5 @@
 // managed-modal-helpers.ts — 从 managed-modal.ts 拆出的世界书识别、排序、折叠与双向关联纯辅助模块
-import { qs, qsa, escAttr } from '../lib/dom-utils';
+import { qsa } from '../lib/dom-utils';
 import { type ManagedKind, MANAGED_CFG, LINKS_KIND_FIELDS } from '../lib/config';
 import {
   type ManagedItemV2,
@@ -218,7 +218,7 @@ export async function disableAllManagedWorldbookEntries(kind:ManagedKind): Promi
 // ==================== 排序 + 最近 ====================
 const SORT_PREFS_KEY = '_th_managed_sort_prefs_v1';
 export type SortMode = 'az' | 'za' | 'recent' | 'tag';
-let currentSortMode: Record<ManagedKind, SortMode> = {} as any;
+const currentSortMode: Record<ManagedKind, SortMode> = {} as any;
 // mgSearchTimer kept local in managed-modal.ts
 
 export function loadSortMode(kind: ManagedKind): SortMode {
@@ -302,7 +302,10 @@ export function setAllBucketsCollapsed(kind: ManagedKind, value: boolean) {
 }
 
 function updateBucketVisual(tagName: string) {
-  const group = qs(`[data-bucket-tag="${escAttr(tagName)}"]`);
+  let group: HTMLElement | null = null;
+  for (const el of Array.from(qsa<HTMLElement>('[data-bucket-tag]'))) {
+    if (el.getAttribute('data-bucket-tag') === tagName) { group = el; break; }
+  }
   if (!group) return;
   const header = group.querySelector('.th-tag-group-header') as HTMLElement | null;
   const isCollapsed = !!getCurrentlyCollapsed()[tagName];

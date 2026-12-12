@@ -106,7 +106,7 @@ function escapeRawControlCharsInStrings(jsonText: string): string {
 
 /** 轻量宽容修复：处理 JSON 外部注释与裸键名（零依赖兜底）。 */
 function lenientRepairCandidate(jsonText: string): string {
-  let s = stripTrailingCommas(escapeRawControlCharsInStrings(jsonText));
+  const s = stripTrailingCommas(escapeRawControlCharsInStrings(jsonText));
   // 去掉字符串外部的 // 单行注释
   let out = '';
   let inStr = false;

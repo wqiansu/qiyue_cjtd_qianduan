@@ -268,6 +268,12 @@ export async function toggleNsfwMode(forceTarget?: boolean, explicitBook?: strin
       return before;
     }
     const targetEnabled = typeof forceTarget === 'boolean' ? forceTarget : before.enabledCount === 0;
+    // 若当前世界书尚未持久化受控范围（例如非此间天地卡首次走自动识别），在关闭前先固化范围，
+    // 防止全部关闭后 enabled 过滤变空、顶栏沦为「未设范围」而无法一键切回 NSFW。
+    const curStore = readScopeStore();
+    if (!Array.isArray(curStore[before.book]) && before.scope.length > 0) {
+      setNsfwToggleScope(before.book, before.scope);
+    }
     const scopeSet = new Set(before.scope);
     let touched = 0;
     let changed = 0;

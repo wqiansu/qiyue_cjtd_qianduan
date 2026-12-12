@@ -255,7 +255,7 @@ let _riderOrderId: string | null = null;      // 骑手对话浮层
 let _serviceShopId: string | null = null;     // 客服浮层
 let _setCat = 'context';                      // 设置分类
 let _catManageSection = 'food';               // 分类管理当前分区
-let _selDishCat: Record<string, string> = {}; // 商家详情：当前选中的菜单分类
+const _selDishCat: Record<string, string> = {}; // 商家详情：当前选中的菜单分类
 let _orderEdit = false;                        // 订单编辑态
 
 // ==================== 渲染 ====================
@@ -393,7 +393,7 @@ function browseHtml(): string {
   const sec = _view.name === 'browse' ? _view.section : 'nearby';
   const cat = _view.name === 'browse' ? _view.cat : undefined;
   const q = _view.name === 'browse' ? _view.q : undefined;
-  let shops = q ? searchShops(q) : getShops(sec, cat);
+  const shops = q ? searchShops(q) : getShops(sec, cat);
   if (_busy && !shops.length) return `<div class="thw-mt-content"><div class="thw-mt-loading">${iconHtml('fa-spinner')} 正在为你找店…</div></div>`;
   if (!shops.length) {
     return `<div class="thw-mt-content"><div class="thw-mt-empty">${iconHtml('fa-bowl-food')}<p>${q ? '没搜到相关商家' : '这一带还没逛过，点上方「刷新」让 AI 上架一批商家'}</p>

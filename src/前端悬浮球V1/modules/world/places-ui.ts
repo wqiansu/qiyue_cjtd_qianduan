@@ -342,59 +342,6 @@ export function placesSettingsClick(t: HTMLElement): boolean {
     });
     return true;
   }
-  if (t.closest('[data-lg-add]')) {
-    void (async () => {
-      const title = await thPrompt({ title: '新增时间暗账 · 事由名称', placeholder: '如：左肩剑伤 / 与云杪三日后赏雪之约 / 坊市月初开市' });
-      if (!title || !title.trim()) return;
-      const statusText = (await thPrompt({ title: '当前状态描述', value: '进行中', placeholder: '如：包扎休养中，不可提重物' })) || '进行中';
-      const kindRaw = (await thPrompt({ title: '类型（condition=持续状态 / promise=约定待办 / cycle=周期事项）', value: 'condition' })) || 'condition';
-      const kind: LedgerKind = kindRaw.trim() === 'promise' || kindRaw.trim() === 'cycle' ? (kindRaw.trim() as LedgerKind) : 'condition';
-      const daysRaw = await thPrompt({ title: kind === 'cycle' ? '周期天数（正整数，留空则不限）' : '预计到期天数（正整数，如 3，留空则仅计已历天数）', value: '' });
-      const days = Number(daysRaw);
-      const actorsRaw = await thPrompt({ title: '牵扯人物（顿号/逗号分隔，可留空）', value: '' });
-      const actors = (actorsRaw || '').split(/[、,，\s]+/).map(s => s.trim()).filter(Boolean);
-      addLedgerEntry({
-        title: title.trim(), kind, statusText: statusText.trim(), actors,
-        dueDays: kind !== 'cycle' && Number.isFinite(days) && days > 0 ? days : undefined,
-        cycleDays: kind === 'cycle' && Number.isFinite(days) && days > 0 ? days : undefined,
-      });
-      thToast('已登记时间暗账', 'success');
-      _requestRender();
-    })();
-    return true;
-  }
-  const lgResolve = t.closest('[data-lg-resolve]') as HTMLElement | null;
-  if (lgResolve) { resolveLedgerEntry(lgResolve.getAttribute('data-lg-resolve') || ''); thToast('已更新暗账状态', 'success'); _requestRender(); return true; }
-  const lgLock = t.closest('[data-lg-lock]') as HTMLElement | null;
-  if (lgLock) {
-    const id = lgLock.getAttribute('data-lg-lock') || '';
-    const hit = getLedgerEntries().find(x => x.id === id);
-    if (hit) { updateLedgerEntry(id, { locked: !hit.locked }); _requestRender(); }
-    return true;
-  }
-  const lgMute = t.closest('[data-lg-mute]') as HTMLElement | null;
-  if (lgMute) {
-    const id = lgMute.getAttribute('data-lg-mute') || '';
-    const hit = getLedgerEntries().find(x => x.id === id);
-    if (hit) { updateLedgerEntry(id, { muted: !hit.muted }); _requestRender(); }
-    return true;
-  }
-  const lgDel = t.closest('[data-lg-del]') as HTMLElement | null;
-  if (lgDel) { deleteLedgerEntry(lgDel.getAttribute('data-lg-del') || ''); _requestRender(); return true; }
-  if (t.closest('[data-lr-add]')) {
-    void (async () => {
-      const title = await thPrompt({ title: '新增风物冷知识 · 标题', placeholder: '如：南巷糖炒栗子摊 / 仙宗夜禁旧例' });
-      if (!title || !title.trim()) return;
-      const text = await thPrompt({ title: '简短描述（1~2 句）', multiline: true });
-      if (!text || !text.trim()) return;
-      addDashedLore({ title: title.trim(), text: text.trim() });
-      thToast('已记录风物冷知识', 'success');
-      _requestRender();
-    })();
-    return true;
-  }
-  const lrDel = t.closest('[data-lr-del]') as HTMLElement | null;
-  if (lrDel) { deleteDashedLore(lrDel.getAttribute('data-lr-del') || ''); _requestRender(); return true; }
   return false;
 }
 

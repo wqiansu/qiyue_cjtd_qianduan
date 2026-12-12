@@ -13,7 +13,7 @@
 .th-phone.th-phone-pad .th-phone-frame {
   padding: 10px 12px 13px;
   border-radius: 30px;
-  background: linear-gradient(155deg, rgba(255, 253, 254, 0.96) 0%, rgba(255, 243, 248, 0.94) 55%, rgba(246, 242, 255, 0.95) 100%);
+  background: var(--phone-frame, linear-gradient(155deg, rgba(255, 253, 254, 0.96) 0%, rgba(255, 243, 248, 0.94) 55%, rgba(246, 242, 255, 0.95) 100%));
   border: 1px solid rgba(255, 255, 255, 0.92);
   box-shadow:
     0 24px 64px rgba(138, 62, 102, 0.22),
@@ -33,14 +33,18 @@
 }
 
 .th-phone.th-phone-pad .th-phone-home {
-  bottom: 4px;
-  height: 4px;
+  height: 18px;
+  width: 100%;
+  background: transparent;
+}
+.th-phone.th-phone-pad .th-phone-home::before {
   width: 112px;
+  height: 4px;
   border-radius: 999px;
   background: rgba(186, 134, 164, 0.42);
   transition: background 0.18s ease, width 0.18s ease;
 }
-.th-phone.th-phone-pad .th-phone-home:hover {
+.th-phone.th-phone-pad .th-phone-home:hover::before {
   width: 132px;
   background: #ef6a80;
 }
@@ -201,6 +205,12 @@
   background-size: auto 72%;
   -webkit-mask-image: radial-gradient(72% 84% at 80% 78%, #000 38%, rgba(0, 0, 0, 0.68) 66%, transparent 95%);
   mask-image: radial-gradient(72% 84% at 80% 78%, #000 38%, rgba(0, 0, 0, 0.68) 66%, transparent 95%);
+}
+.th-phone.has-custom-wall .th-world-desktop.th-wd-v3::before {
+  background-position: center;
+  background-size: cover;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 .th-wd-stage {

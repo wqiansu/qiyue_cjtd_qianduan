@@ -179,7 +179,7 @@ export const CIJIAN_V2_APP_WB_ENTRIES: Record<string, string[]> = {
   bili: ['万花镜_偶像企划名录', '[地点]003镜花水月大舞台'],
   tangxin: ['NSFW档案', '[DLC]NSFW_总控与叙事节奏', '[地点]102万花灵欲阁'],
   xmly: ['NSFW档案', '[DLC]NSFW_总控与叙事节奏', '[DLC]NSFW套13_服装身体_ASMR'],
-  taobao: ['[DLC]云顶仙居_家', '[地点]005云端商业街', '[地点]028天衣云裳阙'],
+  taobao: ['[DLC]云顶仙居_家', '[地点]005云端商业街', '[地点]028云端高定秀场'],
   meituan: ['[DLC]云顶仙居_家', '[地点]002百味集市', '[地点]134灵石大超市'],
   fanfan: ['[地点]002百味集市', '[地点]034百味珍馐坊', '[地点]013云上茶庭', '[地点]066深夜解忧铺'],
   browser: ['万花镜_偶像企划名录', '[地点]010星海书库', '[地点]129灵网主基站塔'],
@@ -252,7 +252,7 @@ export const CIJIAN_V2_CAT_WB_ENTRIES: Record<string, Record<string, string[]>> 
     霜月周刊: ['万花镜_偶像企划名录', '[DLC]学年历与节庆'],
     结社与活动版: ['星见丘学院设定', '[地点]026灵网竞技中心'],
     集市与拼单区: ['[地点]005云端商业街', '[地点]134灵石大超市'],
-    风尚与美学版: ['[DLC]穿搭套1_普通穿搭生成规则', '[DLC]穿搭套2_款式总库', '[地点]028天衣云裳阙'],
+    风尚与美学版: ['[DLC]穿搭套1_普通穿搭生成规则', '[DLC]穿搭套2_款式总库', '[地点]028云端高定秀场'],
   },
   browser: {
     百科: ['[DLC]世界观设定（严肃版）', '[地点]010星海书库'],
@@ -291,12 +291,13 @@ const CIJIAN_V2_WEEK_TIMETABLE: readonly [number, string, string][] = [
 
 const DEFAULT_FORUM_KEYS = ['gossip', 'idol', 'paper', 'club', 'market', 'beauty'];
 
-// 旧版已改名/合并的蓝灯 NSFW 条目：升级时自动替换为新版条目名，避免老存档残留死键
-const LEGACY_REMOVED_NSFW_ENTRIES = new Set([
+// 旧版已改名/合并的条目：升级时自动淘汰，避免老存档残留死键
+const LEGACY_REMOVED_ENTRIES = new Set([
   '[DLC]NSFW_丝袜骚肉特写',
   '[DLC]NSFW_服装特写',
   '[DLC]NSFW_齁哦呻吟',
   '[DLC]NSFW_口部侍奉拟声与符号规范',
+  '[地点]028天衣云裳阙',
 ]);
 
 function mergeUniqueKeys(existing: string[] | undefined, additions: string[], replace: boolean, oldBook?: string): string[] {
@@ -312,7 +313,7 @@ function mergeUniqueKeys(existing: string[] | undefined, additions: string[], re
   for (const k of cur) {
     const parsed = parseWbEntryKey(k);
     const entry = parsed.entry || k;
-    if (LEGACY_REMOVED_NSFW_ENTRIES.has(entry)) continue;
+    if (LEGACY_REMOVED_ENTRIES.has(entry)) continue;
     seenEntries.add(entry);
     // 若角色卡世界书改名，将旧书名下的默认条目平滑迁到新书名
     if (oldBook && parsed.book === oldBook && addByEntry.has(entry)) {
@@ -332,7 +333,7 @@ function mergeUniqueKeys(existing: string[] | undefined, additions: string[], re
 }
 
 /** 检测当前宿主会话是否真的属于「此间天地V2」角色卡（只查当前卡真实绑定，绝不采信兜底书名，避免误污染其它无绑书卡） */
-function isCijianV2ActiveCard(): boolean {
+export function isCijianV2ActiveCard(): boolean {
   try {
     const win: any = typeof window !== 'undefined' ? window : null;
     const roots = [win, win?.parent, win?.top].filter(Boolean);
@@ -385,16 +386,18 @@ export type CijianSeedReport = {
 };
 
 type SeedMark = { version: number; book: string; at: number };
-const CURRENT_SEED_VERSION = 4;
+const CURRENT_SEED_VERSION = 5;
 
 /**
  * 幂等初始化「此间天地V2」默认绑定与活态生态。
  * - 默认首次打开世界时自动运行一次；老存档或切换角色卡世界书时可在「统一配置」中点一键同步；
- * - 默认严格保留用户的手动绑定（增量并集，绝不覆盖用户手动条目）。
+ * - 默认严格保留用户的手动绑定（增量并集，绝不覆盖用户手动条目）；
+ * - `wbOnly: true` 时仅重置 App / 分类 / 演化 / 宫殿 / 地点世界书映射，不改动世界观包、联系人、群聊或日历。
  */
-export function ensureCijianV2Defaults(opts?: { force?: boolean; resetWb?: boolean }): CijianSeedReport | null {
+export function ensureCijianV2Defaults(opts?: { force?: boolean; resetWb?: boolean; wbOnly?: boolean }): CijianSeedReport | null {
   const force = !!opts?.force;
   const resetWb = !!opts?.resetWb;
+  const wbOnly = !!opts?.wbOnly;
   const book = getCurrentCardPrimaryWorldbook();
   if (!force && !isCijianV2ActiveCard()) {
     return null;
@@ -418,22 +421,24 @@ export function ensureCijianV2Defaults(opts?: { force?: boolean; resetWb?: boole
     boardsAdded: 0,
   };
 
-  // 1. 世界观包默认指向霜月仙宫（若尚未显式切包或强制同步时）
-  try {
-    if (force || getActiveWorldPackId() === 'universal_fantasy') {
-      setActiveWorldPack('frost_moon');
-    }
-  } catch (e) { void e; }
+  // 1. 世界观包默认指向霜月仙宫（若尚未显式切包或强制同步时；仅重置世界书映射时不改包）
+  if (!wbOnly) {
+    try {
+      if (force || getActiveWorldPackId() === 'universal_fantasy') {
+        setActiveWorldPack('frost_moon');
+      }
+    } catch (e) { void e; }
 
-  // 2. 世界时钟默认起点（仅在未初始化时对齐 initvar：2026年9月1日 08:00，二学期始业式）
-  try {
-    const clk = getWorldClock();
-    if (!clk.initialized) {
-      setWorldClock({ era: '', year: 2026, month: 9, day: 1, hour: 8, minute: 0, semester: '二学期', initialized: true });
-    } else if (prev && prev.version < 4 && clk.year === 2026 && clk.month === 9 && clk.day === 1 && clk.semester === '一学期') {
-      setWorldClock({ semester: '二学期' });
-    }
-  } catch (e) { void e; }
+    // 2. 世界时钟默认起点（仅在未初始化时对齐 initvar：2026年9月1日 08:00，二学期始业式）
+    try {
+      const clk = getWorldClock();
+      if (!clk.initialized) {
+        setWorldClock({ era: '', year: 2026, month: 9, day: 1, hour: 8, minute: 0, semester: '二学期', initialized: true });
+      } else if (prev && prev.version < 4 && clk.year === 2026 && clk.month === 9 && clk.day === 1 && clk.semester === '一学期') {
+        setWorldClock({ semester: '二学期' });
+      }
+    } catch (e) { void e; }
+  }
 
   // 3. 全局读取上下文 ctxWbKeys
   try {
@@ -497,6 +502,29 @@ export function ensureCijianV2Defaults(opts?: { force?: boolean; resetWb?: boole
       }
     }
   } catch (e) { void e; }
+
+  // 6-10 & 12: 仅重置世界书映射（wbOnly）时跳过联系人/群聊/地址/论坛/日历重建，严格保留玩家自定义内容
+  if (wbOnly) {
+    // 仍同步已有宫殿/地点的世界书键映射（不新增已删除的地点）
+    try {
+      const ws2 = getWorldState();
+      let wsChanged = false;
+      const palaceWbKey = wbEntryKey(book, '霜月仙宗设定');
+      for (const pe of ws2.palaceEntities || []) {
+        if (CIJIAN_V2_PALACE_DUTIES[pe.name]) {
+          pe.wbKey = palaceWbKey;
+          wsChanged = true;
+        }
+      }
+      if (wsChanged) saveWorldState(ws2);
+      const curByName = new Map(getPlaces().map(p => [p.name, p] as const));
+      for (const pl of CIJIAN_V2_DEFAULT_PLACES) {
+        if (curByName.has(pl.name)) editPlace(pl.name, { wbKey: wbEntryKey(book, pl.wbEntry) });
+      }
+    } catch (e) { void e; }
+    writeWorldJson(LS_SEED_MARK, { version: CURRENT_SEED_VERSION, book, at: Date.now() } satisfies SeedMark);
+    return report;
+  }
 
   // 6. 主角默认档案（仅在玩家尚未自定义时补齐，仍支持实时跟随酒馆 Persona 名称）
   try {

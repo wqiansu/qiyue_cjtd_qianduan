@@ -318,12 +318,13 @@ export function buildNPCCard(npc:{name:string;info:Record<string,any>},idx:numbe
   const mood=info['当前情绪状态与心情']||'';
   const bdayRaw=info['生日日期'];
   const bday=(bdayRaw&&bdayRaw!=='未知')?String(bdayRaw):'';
-  const hasImg=!!getAvatarImages()['npc:'+name];
+  const safeNpcAv = safeImgUrl(getAvatarImages()['npc:'+name]);
+  const hasImg=!!safeNpcAv;
   const ac=getAvatarColor(name,idx);
 
   // 头像 HTML
   let av;
-  if(hasImg) av=`<div class="th-npc-avatar-ring ${present?'present':'absent'}"><div class="th-npc-avatar-img-wrap"><img class="th-npc-avatar-img" src="${esc(getAvatarImages()['npc:'+name])}" alt=""></div></div>`;
+  if(hasImg) av=`<div class="th-npc-avatar-ring ${present?'present':'absent'}"><div class="th-npc-avatar-img-wrap"><img class="th-npc-avatar-img" src="${escAttr(safeNpcAv)}" alt=""></div></div>`;
   else av=`<div class="th-npc-avatar-ring ${present?'present':'absent'}"><div class="th-npc-avatar-img-wrap"><span class="th-npc-avatar-placeholder" style="color:${ac}">${esc(name[0]||'?')}</span></div></div>`;
 
   // 4 图标行
@@ -398,10 +399,10 @@ export function buildRosterRow(npc:{name:string;info:Record<string,any>},idx:num
     const d=Math.max(0,CARD_DMG_ORDER.indexOf((raw as Record<string,any>)['破损状态']||'完好无缺'));
     if(d>worst) worst=d;
   }
-  const url=getAvatarImages()['npc:'+name]||'';
+  const url=safeImgUrl(getAvatarImages()['npc:'+name]||'');
   const ac=getAvatarColor(name,idx);
   const ava=url
-    ?`<img class="th-rr-ava-img" src="${esc(url)}" alt="">`
+    ?`<img class="th-rr-ava-img" src="${escAttr(url)}" alt="">`
     :`<span style="color:${ac}">${esc(name[0]||'?')}</span>`;
   const thought=String(info['内心想法']||'');
   return `<div class="th-roster-row" data-npc-name="${esc(name)}">

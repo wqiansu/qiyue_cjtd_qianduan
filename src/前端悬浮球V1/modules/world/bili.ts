@@ -480,7 +480,7 @@ let _searchQ = '';
 // 自动触发：interval-toggle 回退（bili-store 无 autoEnabled）——记住上次非零间隔，开关切换时复用
 let _lastAutoInterval = 20;
 // 播放页弹幕飞过动画的喂帧节流（仅视觉）
-let _liveDanmu: string[] = [];
+const _liveDanmu: string[] = [];
 
 function timeLabel(ts: number): string {
   const diff = Date.now() - ts;

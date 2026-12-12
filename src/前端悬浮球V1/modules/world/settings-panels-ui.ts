@@ -1,7 +1,7 @@
 // ============================================================================
 // settings-panels-ui.ts — 统一设置：主题外观面板与实时换肤逻辑（从 settings-app.ts 拆出）
 // ============================================================================
-import { esc, escAttr, qs2 } from '../../lib/dom-utils';
+import { esc, escAttr, qs2, safeCssUrl } from '../../lib/dom-utils';
 import { iconHtml } from '../../lib/icons';
 import { getWorldConfig } from '../../lib/world/world-store';
 
@@ -65,9 +65,10 @@ export function applyAppearanceLive(): void {
     phone.className = phone.className.replace(/\s*th-wtheme-\S+/g, '').trim();
     phone.classList.add(`th-wtheme-${cfg.theme}`);
     const wall = cfg.customWallpaper || '';
-    const safeWall = /^(?:https?:\/\/|data:image\/(?:png|jpeg|webp|gif);base64,)/i.test(wall) ? wall : '';
+    const cleanedWall = safeCssUrl(wall);
+    const safeWall = cleanedWall && /^(?:https?:\/\/|data:image\/(?:png|jpeg|webp|gif);base64,)/i.test(cleanedWall) ? cleanedWall : '';
     phone.classList.toggle('has-custom-wall', !!safeWall);
-    if (safeWall) phone.style.setProperty('--th-custom-wall', `url('${safeWall.replace(/'/g, '%27')}')`);
+    if (safeWall) phone.style.setProperty('--th-custom-wall', `url('${safeWall}')`);
     else phone.style.removeProperty('--th-custom-wall');
   }
   const ov = qs2<HTMLElement>('.th-modal-overlay-2');

@@ -6,8 +6,8 @@
 // ============================================================================
 import { esc, escAttr } from '../../lib/dom-utils';
 import { iconHtml } from '../../lib/icons';
-import { getWorldBalance } from '../../lib/world/wallet-store';
-import { getWorldState } from '../../lib/world/world-state-store';
+import { getWorldBalance, getWalletSyncPrefs, syncBalanceFromMvu } from '../../lib/world/wallet-store';
+import { getWorldState, getWStateConfig } from '../../lib/world/world-state-store';
 import { getActors } from '../../lib/world/evolution-store';
 import {
   getActiveLedgerEntries,
@@ -55,6 +55,9 @@ function readUnread(app: WorldAppDef): number {
 
 export function renderDesktopLeftColumn(info: DesktopWorldInfo, apps: WorldAppDef[]): string {
   const phaseKey = inferDayPhaseKey(info.phaseLabel, info.time);
+  try {
+    if (getWalletSyncPrefs().followMvuMoney) syncBalanceFromMvu();
+  } catch { /* ignore */ }
   const bal = getWorldBalance();
 
   // 0 Token 聚合世界脉搏
@@ -66,13 +69,20 @@ export function renderDesktopLeftColumn(info: DesktopWorldInfo, apps: WorldAppDe
   let festivalHint = '';
   try {
     const ws = getWorldState();
+    const spoilerFree = getWStateConfig().spoilerFree !== false;
+    const visibleThreads = spoilerFree
+      ? (ws.threads || []).filter(t => t.visibility !== 'hidden')
+      : (ws.threads || []);
     round = ws.round || 0;
-    threadCount = (ws.threads || []).length;
+    threadCount = visibleThreads.length;
     festivalHint = ws.calendar?.festival || ws.calendar?.season || '';
     digest = (ws.digest || '').trim();
-    if (!digest && ws.threads?.length) {
-      const top = ws.threads[0];
-      digest = `${top.name}（${top.stage}）· ${top.desc || ''}`.trim();
+    if (!digest && visibleThreads.length) {
+      const top = visibleThreads[0];
+      const text = spoilerFree && top.visibility === 'trace'
+        ? (top.publicTrace || '隐约有些异动，尚不明朗')
+        : (top.desc || '');
+      digest = `${top.name}（${top.stage}）${text ? '· ' + text : ''}`.trim();
     }
   } catch { /* ignore */ }
   try {

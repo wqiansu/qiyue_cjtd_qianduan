@@ -1,6 +1,6 @@
 // status-bar-review-ui.ts — MVU 变量审核与快照抽屉事件与渲染模块
 import { esc, escAttr, qs, qsa, qsRoot, __doc, __body, __win } from './lib/dom-utils';
-import { thConfirm } from './lib/world/ui-kit';
+import { thConfirm, thToast } from './lib/world/ui-kit';
 import {
   approveAllPending, rejectAllPending, clearAll as clearReviewAll,
   getReviewQueue, getPendingCount, getSnapshots, applyReviewItem,
@@ -273,7 +273,15 @@ export function bindReviewDrawer(deps: ReviewDrawerDeps): void {
     __body.appendChild(overlay);
     const input = qsRoot<HTMLTextAreaElement>('.th-review-edit-input', overlay);
     if (input) { input.focus(); input.setSelectionRange(0, input.value.length); }
-    const close = () => { overlay.remove(); renderReviewList(); };
+    const close = () => {
+      __doc.removeEventListener('keydown', onEditEsc, true);
+      overlay.remove();
+      renderReviewList();
+    };
+    const onEditEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    };
+    __doc.addEventListener('keydown', onEditEsc, true);
     qsRoot('.th-review-edit-cancel', overlay)?.addEventListener('click', close);
     qsRoot('.th-review-edit-confirm', overlay)?.addEventListener('click', async () => {
       const newValRaw = input?.value ?? '';
@@ -282,7 +290,14 @@ export function bindReviewDrawer(deps: ReviewDrawerDeps): void {
         const n = Number(newValRaw);
         if (!Number.isNaN(n)) parsed = n;
       } else if (typeof item.newValue === 'boolean') {
-        parsed = newValRaw === 'true';
+        parsed = newValRaw.trim() === 'true';
+      } else if (item.newValue !== null && typeof item.newValue === 'object') {
+        try {
+          parsed = JSON.parse(newValRaw);
+        } catch {
+          thToast('JSON 格式有误，请修正后再确认保存', 'error');
+          return;
+        }
       }
       try { await applyReviewItem(id, 'edit', parsed); } catch(e) { void e; }
       close();

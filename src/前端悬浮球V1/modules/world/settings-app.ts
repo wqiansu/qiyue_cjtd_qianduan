@@ -22,7 +22,7 @@ import {
 import { wbPickerHtml, bindWbPicker } from '../../lib/world/wb-picker';
 import { getTavernFloorCount, getWorldRequestReceipts, getWorldRequestReceipt } from '../../lib/world/ai-chat';
 import { isWorldbookAvailable, listCurrentCharConstantEntries, getCurrentCardPrimaryWorldbook } from '../../lib/world/worldbook';
-import { ensureCijianV2Defaults } from '../../lib/world/cijian-v2-seed';
+import { ensureCijianV2Defaults, isCijianV2ActiveCard } from '../../lib/world/cijian-v2-seed';
 import {
   getContacts, getContact, upsertContact, deleteContact, getUserContact, getEffectiveUserProfile,
   DEFAULT_APPEARANCE, type WorldContact,
@@ -343,14 +343,14 @@ function worldPanel(): string {
         </div>`;
       })()}
 
-      <div class="thw-sec">
+      ${isCijianV2ActiveCard() ? `<div class="thw-sec">
         <div class="thw-sec-title">${iconHtml('fa-book')} 此间天地V2 · 角色卡世界书与默认初始化</div>
         <div class="thw-set-hint">当前自动识别角色卡主绑定世界书：<b>${esc(getCurrentCardPrimaryWorldbook())}</b>。首次打开世界会自动按该世界书关联全部 App / 分类词条、导入 33 位仙主档案与微信 33 单聊 + 7 群聊（全体仙主大群 + 六大宫殿分群）、铺入日历节日/生日/课表与 8 处核心地点。各 App 设置内仍支持随时<b>手动绑定/删改</b>任意世界书条目，增量补齐绝不覆盖你的手动绑定。</div>
         <div class="thw-set-foot" style="justify-content:flex-start;gap:8px;flex-wrap:wrap">
           <button class="thw-btn-primary thw-btn-mini" data-set-cijian-sync type="button">${iconHtml('fa-rotate')} 一键补齐默认绑定（保留手动条目）</button>
           <button class="thw-btn thw-btn-mini" data-set-cijian-resetwb type="button">${iconHtml('fa-rotate-left')} 重置世界书绑定为默认</button>
         </div>
-      </div>
+      </div>` : ''}
 
       <div class="thw-sec">
         <div class="thw-sec-title">${iconHtml('fa-earth-asia')} 世界观配置包与题材换装（单一真源）</div>
@@ -904,7 +904,10 @@ function readApiForm(): WorldApiPreset {
     if (mode === 'custom') { const n = Number(fieldVal(cls)); return Number.isFinite(n) ? n : 'same_as_preset'; }
     return mode as SamplingVal;
   };
+  // 保留既有预设的 4H / 推理 / Schema / Proxy 扩展字段，防止世界设置保存时静默抹除并反向洗掉主面板预设
+  const existing = _apiSel ? (getWorldApiPreset(_apiSel) || {}) : {};
   return {
+    ...existing,
     name: fieldVal('thw-set-api-name') || '预设',
     source: fieldVal('thw-set-api-source') || 'openai',
     apiurl: fieldVal('thw-set-api-url'),
@@ -1369,20 +1372,22 @@ function bindRoot(): void {
     }
 
     if (t.closest('[data-set-cijian-sync]')) {
+      if (!isCijianV2ActiveCard()) { thToast('当前角色卡并非「此间天地V2」，已保护跳过', 'warn'); return; }
       const rep = ensureCijianV2Defaults({ force: true, resetWb: false });
       render();
       thToast(rep ? `已按「${rep.book}」补齐默认绑定：新增联系人 ${rep.contactsAdded}、更新 ${rep.contactsUpdated}、新增微信单聊 ${rep.chatsAdded}、群聊 ${rep.groupsAdded}、应用绑定 ${rep.appWbBound}、分类绑定 ${rep.catWbBound}（保留全部手动条目）` : '同步完成', 'success');
       return;
     }
     if (t.closest('[data-set-cijian-resetwb]')) {
+      if (!isCijianV2ActiveCard()) { thToast('当前角色卡并非「此间天地V2」，已保护跳过', 'warn'); return; }
       void thConfirm({
         title: '重置世界书绑定为「此间天地V2」默认？',
-        message: `将把各 App 与分类的世界书绑定恢复为「${getCurrentCardPrimaryWorldbook()}」的默认词条映射（聊天记录、联系人与自定义内容均保留）。继续？`,
+        message: `将把各 App 与分类的世界书绑定恢复为「${getCurrentCardPrimaryWorldbook()}」的默认词条映射（聊天记录、联系人、世界观包与自定义内容均保留）。继续？`,
         confirmText: '确认重置',
         danger: true,
       }).then(ok => {
         if (!ok) return;
-        const rep = ensureCijianV2Defaults({ force: true, resetWb: true });
+        const rep = ensureCijianV2Defaults({ force: true, resetWb: true, wbOnly: true });
         render();
         thToast(rep ? `已重置为「${rep.book}」默认词条绑定（应用 ${rep.appWbBound} 项 / 分类 ${rep.catWbBound} 项）` : '重置完成', 'success');
       });
@@ -1426,9 +1431,10 @@ function bindRoot(): void {
     const skinBtn = t.closest('[data-set-ballskin]') as HTMLElement | null;
     if (skinBtn) { saveWorldConfig({ ballSkin: skinBtn.getAttribute('data-set-ballskin') || 'crystal' }); applyAppearanceLive(); render(); thToast('已切换悬浮球皮肤', 'success'); return; }
     if (t.closest('[data-set-wall-save]')) {
-      const val = fieldVal('thw-set-wall-url');
-      if (val && !/^(?:https?:\/\/|data:image\/(?:png|jpeg|webp|gif);base64,)/i.test(val)) {
-        thToast('壁纸仅支持 http(s) 图片链接或上传的 png/jpg/webp/gif 图片', 'warn');
+      const rawVal = fieldVal('thw-set-wall-url');
+      const val = rawVal ? safeCssUrl(rawVal) : '';
+      if (rawVal && (!val || !/^(?:https?:\/\/|data:image\/(?:png|jpeg|webp|gif);base64,)/i.test(val))) {
+        thToast('壁纸仅支持安全的 http(s) 图片链接（不含括号/引号）或上传的 png/jpg/webp/gif 图片', 'warn');
         return;
       }
       if (val.length > 1_800_000) {

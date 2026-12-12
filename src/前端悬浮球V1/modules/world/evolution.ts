@@ -217,8 +217,8 @@ function render(): void {
   }
 }
 function go(v: ViewState): void { _view = v; _sheet = null; render(); }
-function openSheet(s: SheetState): void { _sheet = s; render(); }
-function closeSheet(): void { _sheet = null; render(); }
+function openSheet(s: SheetState): void { _weDraft = null; _sheet = s; render(); }
+function closeSheet(): void { _weDraft = null; _sheet = null; render(); }
 
 // 三栏外壳：左轨（四视图切换 + 全局操作）+ 主区（按当前视图渲染）。
 // 采用 .thw-evo-app2 三栏设计系统。
@@ -297,7 +297,7 @@ function settingsInnerHtml(): string {
 function settingsDetailHtml(): string {
   const cfg = getEvoConfig();
   if (_setCat === 'general') {
-    const toneOpts = EVO_TONES.map(t => `<option value="${esc(t.key)}" ${t.key === (cfg.toneKey || 'youth') ? 'selected' : ''}>${t.emoji} ${esc(t.name)}</option>`).join('');
+    const toneOpts = EVO_TONES.map(t => `<option value="${esc(t.key)}" ${t.key === (cfg.toneKey || 'natural') ? 'selected' : ''}>${t.emoji} ${esc(t.name)}</option>`).join('');
     const rfOpts = (['background', 'rumor', 'intrude'] as EvoReflow[]).map(r => `<option value="${r}" ${(cfg.defaultReflow || 'background') === r ? 'selected' : ''}>${REFLOW_LABEL[r]}</option>`).join('');
     const smOpts = (['packed', 'fine'] as EvoSubMode[]).map(m => `<option value="${m}" ${(cfg.defaultSubMode || 'packed') === m ? 'selected' : ''}>${m === 'packed' ? '拼推（一次API，省）' : '精推（逐个API，质量优先）'}</option>`).join('');
     const styleOpts = (() => { try { return getAiStyleList().map(s => `<option value="${esc(s.id)}" ${(cfg.styleId || 'default') === s.id ? 'selected' : ''}>${esc(s.name)}</option>`); } catch (e) { void e; return ['<option value="default">默认（中性客观）</option>']; } })().join('');
@@ -415,7 +415,7 @@ function settingsDetailHtml(): string {
 
 function wbPickInnerHtml(): string { return renderWbPickSheetHtml(_wbPickSel); }
 const subEditInnerHtml = renderSubSheetHtml;
-function worldEventInnerHtml(id?: string): string { return renderWorldEventSheetHtml(id, _weDraft); }
+function worldEventInnerHtml(id?: string): string { const draft = _weDraft; _weDraft = null; return renderWorldEventSheetHtml(id, draft); }
 // MARK_SHEET
 
 // ==================== app 内页内 sheet ====================
@@ -613,6 +613,13 @@ function bindRoot(): void {
   if (!root || (root as any)._evoBound) return;
   (root as any)._evoBound = true;
   root.addEventListener('click', (e: Event) => { void onClick(e); });
+  root.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const t = e.target as HTMLElement | null;
+    if (!t || /^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/i.test(t.tagName)) return;
+    const btn = t.closest('[role="button"][tabindex="0"]') as HTMLElement | null;
+    if (btn) { e.preventDefault(); void onClick({ target: btn } as unknown as Event); }
+  });
   root.addEventListener('input', (e: Event) => {
     const t = e.target as HTMLElement;
     if (t?.classList.contains('th-evo-s-intensity')) {
@@ -682,7 +689,7 @@ async function onClick(e: Event): Promise<void> {
     return;
   }
   // 仿真一体化总控条
-  if (t.closest('[data-evo-hub]') && await handleEvoHubClick(t, render, openUnifiedBrief)) return;
+  if (t.closest('[data-evo-hub]') && await handleEvoHubClick(t, render, openUnifiedBrief, { isExternalBusy: () => _busy, onAfterRollback: () => { refreshDateInject(); for (const a of getActors()) refreshInject(a.id); } })) return;
   // 左轨四视图切换 + 人物暗线卡片墙/关系星图切换
   const modeBtn = t.closest('[data-evo-mode]') as HTMLElement | null;
   if (modeBtn) { _mode = (modeBtn.getAttribute('data-evo-mode') as EvoMode) || 'actors'; _sheet = null; render(); return; }
@@ -919,6 +926,7 @@ function onDetailClick(t: HTMLElement): boolean {
 
 // 设计补充：演化 → 微信联动。把某条演化转成「ta 主动发来的微信」，落到微信会话里等你回复。
 async function evoToWechat(actorId: string, entryId: string): Promise<void> {
+  if (_busy) { toast('warning', '正在生成，请稍候'); return; }
   const a = getActor(actorId); if (!a) return;
   if (!requireEvolutionFeature('message', '演化主动消息')) return;
   if (a.source === 'world') { toast('warning', '世界背景线没有可联系的角色'); return; }
@@ -939,15 +947,7 @@ async function evoToWechat(actorId: string, entryId: string): Promise<void> {
       .replace(/\{\{\s*name\s*\}\}/g, a.name)
       .replace(/\{\{\s*persona\s*\}\}/g, a.persona ? `你的设定：${a.persona}` : '')
       .replace(/\{\{\s*summary\s*\}\}/g, entry.summary);
-    const text = await chatGenerate({
-      system: msgSys,
-      user: '发一条想找我聊的微信开场消息。',
-      aiPresetName: getEvoConfig().aiPresetName || undefined,
-      jailbreak: evoJailbreak(),
-      qualityBlocks: QUALITY_DIALOGUE,
-      promptId: 'evolution.message',
-      actionId: 'evolution.message',
-    });
+    const text = await chatGenerate({ system: msgSys, user: '发一条想找我聊的微信开场消息。', aiPresetName: getEvoConfig().aiPresetName || undefined, jailbreak: evoJailbreak(), qualityBlocks: QUALITY_DIALOGUE, promptId: 'evolution.message', actionId: 'evolution.message' });
     const msg = (text || '').trim().replace(/^["「]|["」]$/g, '') || `欸，在吗？刚发生了点事想跟你说…`;
     appendMessage(chat.id, { senderId: contactId, kind: 'text', content: msg });
     toast('success', `${a.name} 给你发了微信，去微信看看吧`);
@@ -1152,10 +1152,7 @@ async function onSheetClick(t: HTMLElement): Promise<boolean> {
     const setcat = t.closest('[data-evo-setcat]') as HTMLElement | null;
     if (setcat) {
       _setCat = setcat.getAttribute('data-evo-setcat') || 'general';
-      patchSettingsDetail({
-        root: rootEl(), detailSel: '.th-evo-setdetail', navSel: '[data-evo-setcat]',
-        navAttr: 'data-evo-setcat', navOnClass: 'thw-nav-on', cat: _setCat, html: settingsDetailHtml(),
-      });
+      patchSettingsDetail({ root: rootEl(), detailSel: '.th-evo-setdetail', navSel: '[data-evo-setcat]', navAttr: 'data-evo-setcat', navOnClass: 'thw-nav-on', cat: _setCat, html: settingsDetailHtml(), rebind: (detail) => { if (_setCat === 'wstate') wstateBindSettingsPicker(detail); } });
       return true;
     }
     // 共享面板点击（注入/API/记忆/同步世界书）——各 bind 只用 e.target，合成最小事件
@@ -1293,7 +1290,7 @@ async function runAdvance(actorId: string, opts: { span: string; worldTime: stri
     const baseTpl = (a.useCustomPrompt && a.customPrompt)
       ? a.customPrompt
       : getPromptText(isWorld ? 'evolution.world' : 'evolution.advance');
-    let instruction = baseTpl
+    const instruction = baseTpl
       .replace(/\{\{\s*name\s*\}\}/g, a.name)
       .replace(/\{\{\s*dimension\s*\}\}/g, a.dimension || a.name)
       .replace(/\{\{\s*span\s*\}\}/g, opts.span)
@@ -1637,7 +1634,7 @@ async function runCoAdvance(opts: { span: string; worldTime: string; direction: 
       const growth = parseGrowth(r);
       const collided = parseCollided(r);
       addEntry(a.id, { summary, events, worldTime: opts.worldTime, span: opts.span, batchId, mood, rumor, goalsTouched: goals.map(g => g.text).slice(0, 4), collided });
-      if (goals.length) mergeActorGoals(a.id, goals);
+      if (goals.length && a.source !== 'world') mergeActorGoals(a.id, goals);
       if (relations.length) mergeActorRelations(a.id, relations);
       if (growth.length && a.source !== 'world') mergeActorGrowth(a.id, growth.map(g => ({ ...g, worldTime: opts.worldTime })));
       if (events[0]) addChronicle({ text: events[0], worldTime: opts.worldTime, actorName: a.name });
@@ -1743,11 +1740,12 @@ async function runReturnBrief(): Promise<void> {
     const text = (raw || '').trim();
     if (!text) { toast('error', '简报润色失败'); return; }
     setReturnFloor(currentFloorCount());
+    _busy = false;
     openSheet({ kind: 'returnBrief', text });
   } catch (err) {
     if (err instanceof Error && err.name === 'StaleWorldRequestError') return;
     toast('error', '简报生成失败：' + (err instanceof Error ? err.message : String(err)));
-  } finally { _busy = false; if (_sheet?.kind !== 'returnBrief') render(); }
+  } finally { _busy = false; render(); }
 }
 
 // 当前正文楼层数（统一取一次）

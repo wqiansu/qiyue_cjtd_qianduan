@@ -52,7 +52,7 @@ let _selProd: string | null = null; // 右栏选中产物 id（候选或库产�
 let _deliverPerson: WkbPerson | null = null; // 投递人称临时覆盖（null=用设置默认）
 let _deliverPresent: WkbPresent | null = null;
 let _lastAppended = '';            // 上次投递追加的文本（供撤销）
-let _lockedFields: Set<string> = new Set(); // 锁定字段（重roll保留）
+const _lockedFields: Set<string> = new Set(); // 锁定字段（重roll保留）
 let _busy = false;
 let _promptEditId: string | null = null;
 let _setCat: SetCat = 'gen';

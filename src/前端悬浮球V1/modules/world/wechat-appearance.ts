@@ -23,12 +23,15 @@ function scopeSelectorList(selRaw: string): string {
   if (!parts.length) return '';
   return parts
     .map(sel => {
-      if (sel.startsWith(WX_SCOPE_PREFIX)) return sel;
+      // 严禁利用根兄弟选择器（.thw-wx-app ~ ... / .thw-wx-app + ...）或伪前缀类名（.thw-wx-app-xxx）逃逸作用域
+      if (/^\.thw-wx-app\s*[~+]/.test(sel)) return '';
+      if (/^\.thw-wx-app(?=$|[\s.:#[>])/.test(sel)) return sel;
       if (/^(html|body|:root)\b/i.test(sel)) {
         return sel.replace(/^(html|body|:root)/i, WX_SCOPE_PREFIX);
       }
       return `${WX_SCOPE_PREFIX} ${sel}`;
     })
+    .filter(Boolean)
     .join(', ');
 }
 
@@ -73,7 +76,8 @@ export function sanitizeScopedWxCss(raw: string): string {
       else if (src[j] === '}') depth--;
       j++;
     }
-    const body = src.slice(braceStart + 1, Math.max(braceStart + 1, j - 1));
+    const endIdx = depth === 0 ? Math.max(braceStart + 1, j - 1) : j;
+    const body = src.slice(braceStart + 1, endIdx);
     i = j;
     if (!header) continue;
     if (header.startsWith('@')) {

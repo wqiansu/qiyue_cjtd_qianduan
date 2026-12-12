@@ -19,13 +19,13 @@ import {
   addTag,
 } from '../lib/managed-store';
 import { qs, qsa, esc } from '../lib/dom-utils';
-import { restoreWorldRaw } from '../lib/world/world-store';
+import { restoreWorldRaw, getWorldStorageKeys } from '../lib/world/world-store';
 import { thChoose } from '../lib/world/ui-kit';
 import { safeGetWorldbook, safeUpdateWorldbookWith } from '../lib/tavern-api';
 import { openModal2, closeModal2, closeAllModal2 } from '../lib/status-bar-bridge';
 import { centerNav, registerCenterPage } from '../lib/settings-center';
 import { getCharWorldbookList } from './managed-modal';
-import { getWorldStorageKeys } from '../lib/world/world-store';
+
 import {
   validateInitPayload,
   type InitPayloadType,

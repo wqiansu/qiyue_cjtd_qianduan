@@ -1008,18 +1008,23 @@ async function renderScene(roomId: string, tags: string): Promise<void> {
   } catch (e) { void e; }
 }
 
+function fillPromptVars(tpl: string, vars: Record<string, string>): string {
+  return tpl.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? vars[k] : m));
+}
+
 async function openLive(room: TangxinRoom): Promise<void> {
   if (_busy) return;
   if (!isFeatureOn('tangxin', 'host')) { toast('warning', '「主播实况」已在 API 设置中关闭'); return; }
   _busy = true; render();
   try {
-    const system = getPromptText('tangxin.open')
-      .replace('{{rule}}', TANGXIN_PLATFORM_RULE)
-      .replace(/\{\{host\}\}/g, room.hostName)
-      .replace('{{persona}}', hostPersona(room))
-      .replace('{{title}}', room.title)
-      .replace('{{notice}}', room.notice || '（无特别设定）')
-      .replace('{{worldBlock}}', worldInfoBlock()) + injTail();
+    const system = fillPromptVars(getPromptText('tangxin.open'), {
+      rule: TANGXIN_PLATFORM_RULE,
+      host: room.hostName,
+      persona: hostPersona(room),
+      title: room.title,
+      notice: room.notice || '（无特别设定）',
+      worldBlock: worldInfoBlock(),
+    }) + injTail();
     const out = await chatGenerate({ system: system + await buildWbInject(), jailbreak: tangxinJailbreak(), user: '请开场。', shouldStream: false, promptId: 'tangxin.open', qualityBlocks: QUALITY_DIALOGUE });
     applyAiResult(room.id, room.hostName, out);
   } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[tangxin] openLive failed', e); toast('error', '开场生成失败，请检查 API 设置');
@@ -1039,16 +1044,17 @@ async function interact(roomId: string, userAction: string): Promise<void> {
   if (!r) return;
   _busy = true; render();
   try {
-    const system = getPromptText('tangxin.live')
-      .replace('{{rule}}', TANGXIN_PLATFORM_RULE)
-      .replace(/\{\{host\}\}/g, r.hostName)
-      .replace('{{persona}}', hostPersona(r))
-      .replace('{{notice}}', r.notice || '（无特别设定）')
-      .replace('{{rank}}', rankBlock(r))
-      .replace('{{history}}', recentHistory(r))
-      .replace('{{userAction}}', userAction)
-      .replace(/\{\{danmuCount\}\}/g, String(isFeatureOn('tangxin', 'danmu') ? planCount('tangxin', 'danmuCount') : 0))
-      .replace('{{worldBlock}}', worldInfoBlock()) + injTail();
+    const system = fillPromptVars(getPromptText('tangxin.live'), {
+      rule: TANGXIN_PLATFORM_RULE,
+      host: r.hostName,
+      persona: hostPersona(r),
+      notice: r.notice || '（无特别设定）',
+      rank: rankBlock(r),
+      history: recentHistory(r),
+      userAction,
+      danmuCount: String(isFeatureOn('tangxin', 'danmu') ? planCount('tangxin', 'danmuCount') : 0),
+      worldBlock: worldInfoBlock(),
+    }) + injTail();
     const out = await chatGenerate({ system: system + await buildWbInject(), jailbreak: tangxinJailbreak(), user: '请回应。', shouldStream: false, promptId: 'tangxin.live', qualityBlocks: QUALITY_DIALOGUE });
     applyAiResult(roomId, r.hostName, out);
     // 记忆池：该主播绑定角色档案时，把这次直播间互动轻记一条进 ta 的记忆池（跨 app 共享）。
@@ -1065,13 +1071,14 @@ async function orderPerform(roomId: string, orderText: string): Promise<void> {
   if (!r) return;
   _busy = true; render();
   try {
-    const system = getPromptText('tangxin.order')
-      .replace('{{rule}}', TANGXIN_PLATFORM_RULE)
-      .replace(/\{\{host\}\}/g, r.hostName)
-      .replace('{{persona}}', hostPersona(r))
-      .replace('{{history}}', recentHistory(r))
-      .replace('{{order}}', orderText)
-      .replace('{{worldBlock}}', worldInfoBlock()) + injTail();
+    const system = fillPromptVars(getPromptText('tangxin.order'), {
+      rule: TANGXIN_PLATFORM_RULE,
+      host: r.hostName,
+      persona: hostPersona(r),
+      history: recentHistory(r),
+      order: orderText,
+      worldBlock: worldInfoBlock(),
+    }) + injTail();
     const out = await chatGenerate({ system: system + await buildWbInject(), jailbreak: tangxinJailbreak(), user: '请兑现点单。', shouldStream: false, promptId: 'tangxin.order', qualityBlocks: QUALITY_DIALOGUE });
     applyAiResult(roomId, r.hostName, out);
   } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[tangxin] orderPerform failed', e); toast('error', '点单生成失败，请检查 API 设置');
@@ -1086,15 +1093,16 @@ async function linkInteract(roomId: string, userAction: string): Promise<void> {
   if (!r || !r.link) return;
   _busy = true; render();
   try {
-    const system = getPromptText('tangxin.link')
-      .replace('{{rule}}', TANGXIN_PLATFORM_RULE)
-      .replace(/\{\{host\}\}/g, r.hostName)
-      .replace('{{persona}}', hostPersona(r))
-      .replace('{{mode}}', r.link.mode)
-      .replace(/\{\{rival\}\}/g, r.link.name)
-      .replace('{{history}}', recentHistory(r))
-      .replace('{{userAction}}', userAction)
-      .replace('{{worldBlock}}', worldInfoBlock()) + injTail();
+    const system = fillPromptVars(getPromptText('tangxin.link'), {
+      rule: TANGXIN_PLATFORM_RULE,
+      host: r.hostName,
+      persona: hostPersona(r),
+      mode: r.link.mode,
+      rival: r.link.name,
+      history: recentHistory(r),
+      userAction,
+      worldBlock: worldInfoBlock(),
+    }) + injTail();
     const out = await chatGenerate({ system: system + await buildWbInject(), jailbreak: tangxinJailbreak(), user: '请续写连线。', shouldStream: false, promptId: 'tangxin.link', qualityBlocks: QUALITY_DIALOGUE });
     applyAiResult(roomId, r.hostName, out);
   } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[tangxin] linkInteract failed', e); toast('error', '连线生成失败，请检查 API 设置');
@@ -1109,19 +1117,20 @@ async function openLuckyBag(roomId: string): Promise<void> {
   if (!r || !r.luckyBag) return;
   _busy = true; render();
   try {
-    const system = getPromptText('tangxin.luckybag')
-      .replace('{{rule}}', TANGXIN_PLATFORM_RULE)
-      .replace(/\{\{host\}\}/g, r.hostName)
-      .replace('{{bag}}', r.luckyBag.gift)
-      .replace('{{joined}}', r.luckyBag.joined ? '是' : '否')
-      .replace('{{worldBlock}}', worldInfoBlock()) + injTail();
+    const system = fillPromptVars(getPromptText('tangxin.luckybag'), {
+      rule: TANGXIN_PLATFORM_RULE,
+      host: r.hostName,
+      bag: r.luckyBag.gift,
+      joined: r.luckyBag.joined ? '是' : '否',
+      worldBlock: worldInfoBlock(),
+    }) + injTail();
     const out = await chatGenerate({ system: system + await buildWbInject(), jailbreak: tangxinJailbreak(), user: '请开奖。', shouldStream: false, promptId: 'tangxin.luckybag' });
     const obj = parseLooseJson(out);
     const winner = (obj?.winner || '').toString().trim();
     if (!winner) throw Error('福袋生成结果缺少 winner');
     addMsg(roomId, { kind: 'bag', author: '', content: `福袋开奖：${r.luckyBag.gift} → 恭喜 ${winner || '神秘观众'}！`, isAi: true });
     (Array.isArray(obj?.host) ? obj.host : []).forEach((l: any) => { const c = String(l).trim(); if (c) addMsg(roomId, { kind: 'host', author: r.hostName, content: c, isAi: true }); });
-    (Array.isArray(obj?.danmu) ? obj.danmu : []).forEach((d: any) => { const c = (d?.content || '').toString().trim(); if (c) addMsg(roomId, { kind: 'danmu', author: (d?.author || '观众').toString().trim(), content: c, isAi: true }); });
+    if (isFeatureOn('tangxin', 'danmu')) (Array.isArray(obj?.danmu) ? obj.danmu : []).forEach((d: any) => { const c = (d?.content || '').toString().trim(); if (c) addMsg(roomId, { kind: 'danmu', author: (d?.author || '观众').toString().trim(), content: c, isAi: true }); });
     setLuckyBag(roomId, { ...r.luckyBag, open: false, winner });
   } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[tangxin] openLuckyBag failed', e); toast('error', '开奖生成失败，请检查 API 设置');
   } finally { _busy = false; render(); }
@@ -1135,11 +1144,12 @@ async function genHostProfile(roomId: string): Promise<void> {
   if (!r) return;
   _busy = true; render();
   try {
-    const system = getPromptText('tangxin.hostprofile')
-      .replace('{{rule}}', TANGXIN_PLATFORM_RULE)
-      .replace(/\{\{host\}\}/g, r.hostName)
-      .replace('{{persona}}', hostPersona(r))
-      .replace('{{worldBlock}}', worldInfoBlock()) + injTail();
+    const system = fillPromptVars(getPromptText('tangxin.hostprofile'), {
+      rule: TANGXIN_PLATFORM_RULE,
+      host: r.hostName,
+      persona: hostPersona(r),
+      worldBlock: worldInfoBlock(),
+    }) + injTail();
     const out = await chatGenerate({ system: system + await buildWbInject(), jailbreak: tangxinJailbreak(), user: '请生成主播档案。', shouldStream: false, promptId: 'tangxin.hostprofile' });
     const obj = parseLooseJson(out);
     if (obj) {
@@ -1177,12 +1187,13 @@ async function genRecommend(count = planCount('tangxin', 'recommendCount'), opts
     const catRule = cat
       ? `\n\n【分类铁律】当前在「${cat}」分类，本屏所有直播间 **必须全部属于「${cat}」分类**，category 字段统一填「${cat}」，别混入别的分类。${catPrompts[cat] ? '\n· 本分类额外要求（玩家设定）：' + catPrompts[cat] : ''}${catWb ? `\n【「${cat}」绑定的设定来源（务必据此发挥）】\n${catWb}` : ''}`
       : '\n\n【分类铁律】当前是「推荐」首页，分类要尽量错开（才艺/ASMR/角色扮演/调教SM/人妻熟女/制服诱惑/双修慾仙…），让推荐页五花八门。';
-    const system = getPromptText('tangxin.recommend')
-      .replace('{{rule}}', TANGXIN_PLATFORM_RULE)
-      .replace('{{cast}}', cast)
-      .replace('{{worldBlock}}', worldInfoBlock() || '（无特别的世界信息）')
-      .replace(/\{\{count\}\}/g, String(count))
-      .replace('{{avoid}}', avoid) + catRule + injTail();
+    const system = fillPromptVars(getPromptText('tangxin.recommend'), {
+      rule: TANGXIN_PLATFORM_RULE,
+      cast,
+      worldBlock: worldInfoBlock() || '（无特别的世界信息）',
+      count: String(count),
+      avoid,
+    }) + catRule + injTail();
     const out = await chatGenerate({ system: system + await buildWbInject(), jailbreak: tangxinJailbreak(), user: '请生成推荐直播间。', shouldStream: false, promptId: 'tangxin.recommend' });
     const arr = parseLooseJson(out);
     const candidates = Array.isArray(arr) ? arr.slice(0, count + 2).filter((it: any) => it && typeof it === 'object' && String(it.host || '').trim() && String(it.title || '').trim()) : [];
@@ -1257,17 +1268,18 @@ async function runMyLive(roomId: string, userAction: string): Promise<void> {
   const p = getProfile();
   _busy = true; render();
   try {
-    const system = getPromptText('tangxin.userlive')
-      .replace('{{rule}}', TANGXIN_PLATFORM_RULE)
-      .replace(/\{\{nickname\}\}/g, r.hostName)
-      .replace('{{title}}', r.title)
-      .replace('{{intro}}', p.intro || '（无特别简介，按昵称合理发挥）')
-      .replace('{{fans}}', fmtFans(r.fans || 0))
-      .replace('{{isPrivate}}', r.isPrivate ? '是（私密直播，省略评论区）' : '否（公开）')
-      .replace('{{history}}', recentHistory(r))
-      .replace('{{userAction}}', userAction)
-      .replace(/\{\{danmuCount\}\}/g, String(planCount('tangxin', 'danmuCount')))
-      .replace('{{worldBlock}}', worldInfoBlock()) + injTail();
+    const system = fillPromptVars(getPromptText('tangxin.userlive'), {
+      rule: TANGXIN_PLATFORM_RULE,
+      nickname: r.hostName,
+      title: r.title,
+      intro: p.intro || '（无特别简介，按昵称合理发挥）',
+      fans: fmtFans(r.fans || 0),
+      isPrivate: r.isPrivate ? '是（私密直播，省略评论区）' : '否（公开）',
+      history: recentHistory(r),
+      userAction,
+      danmuCount: String(isFeatureOn('tangxin', 'danmu') ? planCount('tangxin', 'danmuCount') : 0),
+      worldBlock: worldInfoBlock(),
+    }) + injTail();
     const out = await chatGenerate({ system: system + await buildWbInject(), jailbreak: tangxinJailbreak(), user: '请生成本轮直播数据。', shouldStream: false, promptId: 'tangxin.userlive', qualityBlocks: QUALITY_DIALOGUE });
     applyUserLiveResult(roomId, out);
   } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[tangxin] runMyLive failed', e); toast('error', '直播生成失败，请检查 API 设置');
@@ -1314,12 +1326,13 @@ async function endMyLive(roomId: string): Promise<void> {
   _busy = true; render();
   try {
     const p = getProfile();
-    const system = getPromptText('tangxin.settle')
-      .replace('{{rule}}', TANGXIN_PLATFORM_RULE)
-      .replace(/\{\{nickname\}\}/g, r.hostName)
-      .replace('{{title}}', r.title)
-      .replace('{{history}}', recentHistory(r, 16))
-      .replace('{{fans}}', fmtFans(r.fans || 0));
+    const system = fillPromptVars(getPromptText('tangxin.settle'), {
+      rule: TANGXIN_PLATFORM_RULE,
+      nickname: r.hostName,
+      title: r.title,
+      history: recentHistory(r, 16),
+      fans: fmtFans(r.fans || 0),
+    });
     const out = await chatGenerate({ system: system + await buildWbInject(), jailbreak: tangxinJailbreak(), user: '请生成下播战报。', shouldStream: false, promptId: 'tangxin.settle' });
     const obj = parseLooseJson(out);
     const income = Number(obj?.income);
@@ -1559,10 +1572,12 @@ function bindRoot(): void {
     if (send) { onSend(send.getAttribute('data-my-send') || ''); return; }
   });
 
-  // 回车发送
+  // 回车发送（保护中文输入法 IME 组字）
   root.addEventListener('keydown', (ev) => {
+    const ke = ev as KeyboardEvent;
+    if (ke.isComposing || ke.keyCode === 229) return;
     const t = ev.target as HTMLElement;
-    if (t && t.classList.contains('thw-my-input') && (ev as KeyboardEvent).key === 'Enter') {
+    if (t && t.classList.contains('thw-my-input') && ke.key === 'Enter') {
       ev.preventDefault();
       const sendBtn = rootEl()?.querySelector('[data-my-send]') as HTMLElement | null;
       sendBtn?.click();
@@ -1596,6 +1611,7 @@ function bindRoot(): void {
 }
 
 function onSend(roomId: string): void {
+  if (_busy) { toast('info', '正在互动中，请稍候'); return; }
   const input = rootEl()?.querySelector('.thw-my-input') as HTMLInputElement | null;
   const text = (input?.value || '').trim();
   if (!text) return;
@@ -1651,7 +1667,6 @@ function onChange(ev: Event): void {
   if (!_sheet && t.closest('[data-inj-app]')) { bindInjectPlanPanelChange(ev); }
   // 本 app 记忆总结设置面板（设置内联）：开关 / 数字即时落库
   if (!_sheet && t.closest('[data-amem-app]')) { bindAppMemPanel(ev); }
-  if (_sheet?.kind === 'apiPlan') { bindApiPlanPanelChange(ev); }
 }
 
 function onSheetClick(t: HTMLElement, e: Event): boolean {
@@ -1702,7 +1717,9 @@ function onSheetClick(t: HTMLElement, e: Event): boolean {
     if (!roomNow || roomNow.ended) { toast('warning', '直播间已下播，无法打赏'); return true; }
     if (_busy) { toast('info', '正在互动中，请稍候再打赏'); return true; }
     if (isOrder && !orderText) { toast('warning', '请填写点单内容'); return true; }
-    if (!isFeatureOn('tangxin', isOrder ? 'order' : 'host')) { toast('warning', `「${isOrder ? '点单演出' : '直播互动'}」已在 API 设置中关闭`); return true; }
+    const isLinkActive = !isOrder && !!roomNow.link?.active && (roomNow.link.mode === 'mic' || roomNow.link.mode === 'pk');
+    const needFeat = isOrder ? 'order' : isLinkActive ? 'link' : 'host';
+    if (!isFeatureOn('tangxin', needFeat)) { toast('warning', `「${isOrder ? '点单演出' : isLinkActive ? '连麦/PK' : '直播互动'}」已在 API 设置中关闭`); return true; }
     if (spendCoins(coin) < 0) { toast('warning', `金币不足（需 ${coin}），去充值`); return true; }
     addBill('gift', -coin, `${gift}×1${isOrder ? '（点单）' : ''} 给 ${getRoom(roomId)?.hostName || '主播'}`);
     addMsg(roomId, { kind: 'gift', author: getProfile().nickname || '我', content: isOrder ? `点单：${orderText}` : '', giftName: gift });
@@ -1710,6 +1727,7 @@ function onSheetClick(t: HTMLElement, e: Event): boolean {
     if (bumpRoomGiftTotal(roomId, coin)) toast('success', '累计打赏达标，解锁私密连线房');
     closeSheet();
     if (isOrder) void orderPerform(roomId, `${orderText}（打赏「${gift}」价值 ${coin} 金币${coin >= 1000 ? '，大额点单，全场瞩目' : ''}）`);
+    else if (isLinkActive) void linkInteract(roomId, `${roomNow.link!.mode === 'pk' ? 'PK 对战中' : '连麦中'}送出了礼物「${gift}」（价值 ${coin} 金币${coin >= 1000 ? '，这是个贵重大礼，全场瞩目' : ''}）`);
     else void interact(roomId, `送出了礼物「${gift}」（价值 ${coin} 金币${coin >= 1000 ? '，这是个贵重大礼，全场瞩目' : ''}）`);
     return true;
   }
@@ -1859,7 +1877,7 @@ async function onUploadTo(cls: string): Promise<void> {
   const el = rootEl()?.querySelector('.' + cls) as HTMLInputElement | null;
   if (el) el.value = url;
   const av = rootEl()?.querySelector('.thw-my-pe-av') as HTMLElement | null;
-  const safeUrl = /^(?:https?:\/\/|data:image\/|\/|\.\.?\/)/i.test(url.trim()) ? url.trim().replace(/['"()\\;\r\n<>}]/g, '') : '';
+  const safeUrl = safeCssUrl(url);
   if (av && safeUrl) { av.style.backgroundImage = `url('${safeUrl}')`; av.textContent = ''; }
   toast('success', '图片已选好，记得保存');
 }

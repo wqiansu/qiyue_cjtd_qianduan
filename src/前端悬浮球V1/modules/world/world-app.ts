@@ -229,7 +229,6 @@ function renderDesktopHtml(): string {
 
 function showDesktop(): void {
   const chatId = getTavernChatId() || 'unknown-chat';
-  try { ensureCijianV2Defaults(); } catch (e) { void e; }
   worldRuntime.openApp('desktop', chatId);
   openModal2('世界', phoneShellHtml({ rid: WORLD_RID, appClass: 'th-world-host' }), {
     maxWidth: WORLD_MODAL_MAXW,

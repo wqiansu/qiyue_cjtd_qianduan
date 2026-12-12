@@ -7,8 +7,8 @@ export type ManagedItemV2 = { desc: string; tags: string[]; order?: number; inje
 export type ManagedEntryState = { bound: boolean; enabled: boolean; count: number; enabledCount: number; worldbookNames: string[] };
 export type InspectorEntry = { worldbookName:string; entry:WorldbookEntry; managedKind:ManagedKind|null; managedName:string };
 
-export let managedEntryStates: Record<ManagedKind,Record<string,ManagedEntryState>> = { location:{}, event:{}, dlc:{}, 'stash-item':{}, 'stash-skill':{}, 'stash-status':{}, 'stash-clothing':{}, 'stash-uncategorized':{} };
-export let currentManagedItems: Record<ManagedKind,Record<string,ManagedItemV2>> = { location:{}, event:{}, dlc:{}, 'stash-item':{}, 'stash-skill':{}, 'stash-status':{}, 'stash-clothing':{}, 'stash-uncategorized':{} };
+export const managedEntryStates: Record<ManagedKind,Record<string,ManagedEntryState>> = { location:{}, event:{}, dlc:{}, 'stash-item':{}, 'stash-skill':{}, 'stash-status':{}, 'stash-clothing':{}, 'stash-uncategorized':{} };
+export const currentManagedItems: Record<ManagedKind,Record<string,ManagedItemV2>> = { location:{}, event:{}, dlc:{}, 'stash-item':{}, 'stash-skill':{}, 'stash-status':{}, 'stash-clothing':{}, 'stash-uncategorized':{} };
 
 // ManagedItemV2 迁移工具：旧 string 格式 → v2 对象格式
 export function migrateManagedItem(v: string | ManagedItemV2): ManagedItemV2 {

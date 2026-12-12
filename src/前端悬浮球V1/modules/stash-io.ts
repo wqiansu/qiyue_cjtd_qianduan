@@ -211,7 +211,7 @@ export function parseManagedImport(text: string, kindTagsByKind: Record<string, 
     const desc = parts[1].trim();
     if (!name || !desc) continue;
     const kindTags = kindTagsByKind[currentKind] || {};
-    let tags: string[] = [];
+    const tags: string[] = [];
     if (parts[2] && parts[2].trim()) {
       const tagList = parts[2].split('|').map(t => t.trim()).filter(Boolean);
       for (const t of tagList) {

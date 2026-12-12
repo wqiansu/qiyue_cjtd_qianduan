@@ -1,6 +1,6 @@
 // 世界套件 · 微信（wechat）
 // 安全：绝不操作真实酒馆环境（只读诊断）。
-import { esc, qs } from '../../lib/dom-utils';
+import { esc, qs, safeImgUrl } from '../../lib/dom-utils';
 import { applyWxAppearance } from './wechat-appearance';
 import { openModal2 } from '../../lib/status-bar-bridge';
 import { phoneShellHtml, startPhoneClock, pickImageFile } from '../../lib/world/phone-shell';
@@ -137,9 +137,12 @@ registerInjectPlan({
         list: () => listChats().map(ch => ({ id: ch.id, label: ch.name + (ch.kind === 'group' ? '（群）' : ''), hint: lastMsgPreview(ch.id) })),
       },
       build: (scopeIds) => {
-        // 未勾任何会话时，回退到「当前打开的那个会话」；勾了就按勾选来。
+        // 未勾任何会话时，回退到「当前/最近打开的那个会话」（进设置页也能命中）；勾了就按勾选来。
         let ids = Array.isArray(scopeIds) ? scopeIds : null;
-        if (ids == null) ids = (_stage.kind === 'chat') ? [_stage.chatId] : [];
+        if (ids == null) {
+          const fallbackId = _stage.kind === 'chat' ? _stage.chatId : (_lastChatId || listChats()[0]?.id || '');
+          ids = fallbackId ? [fallbackId] : [];
+        }
         if (!ids.length) return null;
         const n = Math.max(1, Math.min(100, getWxSettings().injectMsgCount ?? 12));
         const blocks: string[] = [];
@@ -199,7 +202,7 @@ registerInjectPlan({
       guide: '互动亲疏与称呼须与现有关系一致，不凭空捏造不存在的关系。',
       scope: {
         label: '选择要注入的联系人',
-        list: () => getContacts().filter(c => !c.isUser).slice(0, 30).map(c => ({ id: c.id, label: c.name + (c.gender ? `（${c.gender}）` : ''), hint: c.note || '' })),
+        list: () => getContacts().filter(c => !c.isUser).map(c => ({ id: c.id, label: c.name + (c.gender ? `（${c.gender}）` : ''), hint: c.note || '' })),
       },
       build: (scopeIds) => {
         let cs = getContacts().filter(c => !c.isUser);
@@ -209,11 +212,12 @@ registerInjectPlan({
           const ch = listChats().find(c => c.kind === 'single' && c.contactIds.includes(cid));
           return ch && ch.affinity != null ? ch.affinity : null;
         };
-        const body = cs.slice(0, 20).map(c => {
+        const emitted = Array.isArray(scopeIds) ? cs : cs.slice(0, 60);
+        const body = emitted.map(c => {
           const aff = affOf(c.id);
           return `· ${c.name}${c.gender ? `（${c.gender}）` : ''}${aff != null ? `｜关系值 ${aff}` : ''}${c.note ? `｜备注：${c.note}` : ''}`;
         }).join('\n');
-        return { body, meta: { 联系人: String(cs.length) } };
+        return { body, meta: { 联系人: String(emitted.length) } };
       },
     },
     {
@@ -291,6 +295,7 @@ type SheetState =
 
 let _rail: RailName = 'chats';
 let _stage: StageState = { kind: 'empty' };
+let _lastChatId = '';
 let _sheet: SheetState = null;
 let _setCat = 'me';
 /** 表情面板当前分类 tab：all / 各 emoji 类 / mine */
@@ -307,14 +312,18 @@ let _moLimit = WX_MO_PAGE;
 
 function go(rail: RailName): void {
   _rail = rail; _sheet = null; _showChatInfo = false;
-  if (rail === 'chats') { const list = listChats(); _stage = list[0] ? { kind: 'chat', chatId: list[0].id } : { kind: 'empty' }; }
+  if (rail === 'chats') {
+    const list = listChats();
+    if (list[0]) { _stage = { kind: 'chat', chatId: list[0].id }; _lastChatId = list[0].id; }
+    else _stage = { kind: 'empty' };
+  }
   else if (rail === 'contacts') _stage = { kind: 'empty' };
   else if (rail === 'moments') _stage = { kind: 'moments' };
   else if (rail === 'me') _stage = { kind: 'me' };
   else if (rail === 'settings') { _setCat = 'me'; _stage = { kind: 'settings' }; }
   render();
 }
-function openChat(chatId: string): void { _rail = 'chats'; _stage = { kind: 'chat', chatId }; _sheet = null; render(); }
+function openChat(chatId: string): void { _rail = 'chats'; _lastChatId = chatId; _stage = { kind: 'chat', chatId }; _sheet = null; render(); }
 function setStage(s: StageState): void { _stage = s; _sheet = null; render(); }
 function openSheet(s: SheetState): void { _sheet = s; render(); }
 function closeSheet(): void { _sheet = null; render(); }
@@ -401,8 +410,9 @@ function stageHtml(): string {
 // ---- 消息气泡 ----
 function bubbleInner(m: WxMessage): string {
   if (m.kind === 'image') {
-    return m.imageUrl
-      ? `<img class="thw-wx-img" src="${esc(m.imageUrl)}" alt="${esc(m.content)}">`
+    const safeUrl = safeImgUrl(m.imageUrl);
+    return safeUrl
+      ? `<img class="thw-wx-img" src="${esc(safeUrl)}" alt="${esc(m.content)}">`
       : `<div class="thw-wx-desccard"><span class="thw-wx-desccard-tag">${iconHtml('fa-image')} 图片</span><span class="thw-wx-desccard-txt">${esc(m.content || '一张图片')}</span></div>`;
   }
   if (m.kind === 'desc') return `<div class="thw-wx-desccard thw-wx-desccard-act"><span class="thw-wx-desccard-tag">${iconHtml('fa-feather')} 描述</span><span class="thw-wx-desccard-txt">${esc(m.content)}</span></div>`;
@@ -411,7 +421,8 @@ function bubbleInner(m: WxMessage): string {
     return `<div class="thw-wx-voice"><span class="thw-wx-voice-bar">${iconHtml('fa-volume-high')}<span class="thw-wx-voice-wave"></span><span class="thw-wx-voice-sec">${sec}″</span></span><span class="thw-wx-voice-txt">${esc(m.content)}</span></div>`;
   }
   if (m.kind === 'sticker') {
-    if (m.imageUrl) return `<img class="thw-wx-sticker-img" src="${esc(m.imageUrl)}" alt="${esc(m.content)}">`;
+    const safeSticker = safeImgUrl(m.imageUrl);
+    if (safeSticker) return `<img class="thw-wx-sticker-img" src="${esc(safeSticker)}" alt="${esc(m.content)}">`;
     // 按内容长度分三档字号：单个 emoji 放大到 40px；「🐶 狗头」这类中号；颜文字再小一档
     const n = [...(m.content || '')].length;
     const cls = n <= 2 ? '' : (n <= 8 ? ' is-txt' : ' is-txt is-sm');
@@ -769,6 +780,7 @@ function bindRoot(): void {
   root.addEventListener('click', (e: Event) => { void onClick(e); });
   root.addEventListener('keydown', (e: Event) => {
     const ev = e as KeyboardEvent;
+    if (ev.isComposing || ev.keyCode === 229) return;
     const t = ev.target as HTMLElement;
     if (t.classList.contains('thw-wx-input') && ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); void sendCurrentText(); }
   });
@@ -1418,7 +1430,7 @@ function pickContactId(msg: string): Promise<string | null> {
 async function aiPostMoment(): Promise<void> {
   if (_busy) { thToast('正在生成，请稍候', 'warn'); return; }
   if (!isFeatureOn('wechat', 'momentPost')) { thToast('「角色发朋友圈」已在 API 设置里关闭', 'warn'); return; }
-  const cid = await pickContactId('选择要发动态的角色：'); if (!cid) return;
+  const cid = await pickContactId('选择要发动态的角色：'); if (!cid || _busy) return;
   const c = getContact(cid); if (!c) return;
   _busy = true; render(); thToast(`${c.name} 正在发动态…`, 'info');
   let newMoId = '';
@@ -1770,6 +1782,7 @@ async function smartLoadContacts(): Promise<void> {
   if (_busy) { thToast('正在处理，请稍候', 'info'); return; }
   if (!isFeatureOn('wechat', 'loadContacts')) { thToast('「智能加载联系人」已在 API 设置里关闭', 'warn'); return; }
   if (!await thConfirm({ title: '智能加载联系人', message: '从角色卡、勾选世界书和最近聊天记录中，让 AI 提取出现过的人物，自动加为联系人？（只补充新联系人，不覆盖已有的。）', confirmText: '开始' })) return;
+  if (_busy) return;
   _busy = true; render(); thToast('正在智能加载联系人…', 'info');
   try {
     const card = readCharCardText();
@@ -1804,7 +1817,10 @@ async function smartLoadContacts(): Promise<void> {
     }
     thToast(`已加载 ${added} 位联系人${groupAdded ? `、${groupAdded} 个群` : ''}`, 'success');
     _rail = 'contacts'; _stage = { kind: 'empty' }; render();
-  } catch (err) { thToast('加载失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
+  } catch (err) {
+    if (err instanceof StaleWorldRequestError) return;
+    thToast('加载失败：' + (err instanceof Error ? err.message : String(err)), 'error');
+  }
   finally { _busy = false; render(); }
 }
 async function evalWallet(): Promise<void> {
@@ -1826,7 +1842,10 @@ async function evalWallet(): Promise<void> {
     }
     updateWallet({ balance: amount, evaluated: true, report: reasoning });
     thToast(`评估完成`, 'success'); render();
-  } catch (err) { thToast('评估失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
+  } catch (err) {
+    if (err instanceof StaleWorldRequestError) return;
+    thToast('评估失败：' + (err instanceof Error ? err.message : String(err)), 'error');
+  }
   finally { _busy = false; render(); }
 }
 // 钱包按钮点击分派工具函数。
@@ -1910,7 +1929,7 @@ export function pushContactMessage(opts: {
     const body = String(opts?.text || '').trim();
     if (!body) return null;
     const all = getContacts().filter(c => !c.isUser);
-    let contact = (opts.contactId ? all.find(c => c.id === opts.contactId) : undefined)
+    const contact = (opts.contactId ? all.find(c => c.id === opts.contactId) : undefined)
       || (opts.name ? all.find(c => c.name === opts.name) : undefined);
     if (!contact) {
       if (!opts.name) return null;
@@ -1945,6 +1964,8 @@ export function pushExternalContact(opts: {
   sourceRef: string;          // 唯一标识（如 tangxin:host_xxx），用于去重
   name: string;
   persona?: string;
+  relationship?: string;
+  relation?: string;
   avatar?: string;
   appearance?: string;
   gender?: string;
@@ -1956,6 +1977,7 @@ export function pushExternalContact(opts: {
     const contact = exist || upsertContact({
       source: 'custom', sourceRef: opts.sourceRef, name: opts.name,
       persona: opts.persona || '', avatar: opts.avatar,
+      relationship: opts.relationship || opts.relation || undefined,
       appearance: opts.appearance || DEFAULT_APPEARANCE, gender: opts.gender,
     });
     const existChat = listChats().find(ch => ch.kind === 'single' && ch.contactIds[0] === contact.id);

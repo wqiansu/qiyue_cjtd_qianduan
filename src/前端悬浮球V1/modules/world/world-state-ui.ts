@@ -476,7 +476,7 @@ export function wstateInnerHtml(): string {
   const showSec = (id: string) => !hidden.has(id) && (_wsSection === 'all' || _wsSection === id);
 
   // 头版世界大势 + 时令节气双列横幅
-  const calHeroCard = (showSec('all') || showSec('season')) && s.calendar
+  const calHeroCard = showSec('season') && s.calendar
     ? `<div class="th-ws-cal-card">
       <div class="th-ws-digest-eyebrow">${iconHtml('fa-calendar-days')} 时令节气仪</div>
       <div class="th-ws-cal-main"><span class="th-ws-cal-season">${esc(s.calendar.season || '—')}</span>${s.calendar.festival ? `<span class="th-ws-cal-fest">${iconHtml('fa-star')} ${esc(s.calendar.festival)}</span>` : ''}</div>
@@ -796,6 +796,7 @@ const WS_FIELD_LABEL: Record<string, string> = {
   doing: '当前事项',
   over: '争执焦点',
   palace: '所属势力',
+  academy: '学园 / 班级',
   lead: '主理人',
   kind: '类型',
   hook: '看点 / 悬念',

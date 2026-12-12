@@ -77,7 +77,7 @@
               </button>
             </div>
           </div>
-          <div class="th-fab-snap-body" ref="snapBodyEl">
+          <div ref="snapBodyEl" class="th-fab-snap-body">
             <div v-if="!snapshot.hasData" class="th-fab-snap-empty">暂时读不到世界/角色数据。开始对话或让状态栏更新后再看。</div>
             <template v-else>
               <!-- 第一排：主角通栏（立绘左，名字/金钱/属性右；长文与状态穿着在下方一排铺开） -->
@@ -214,8 +214,8 @@
                   <div
                     v-for="(n, ni) in snapshot.present"
                     :key="'n'+ni"
-                    class="th-fab-snap-npc"
                     :ref="el => setNpcRef(el, ni)"
+                    class="th-fab-snap-npc"
                     :style="snapNpcStyle(n, ni)"
                   >
                     <div class="th-fab-snap-npc-head">
@@ -236,8 +236,8 @@
                           <button
                             class="th-fab-snap-gallery"
                             :class="{ empty: !n.galleryCount }"
-                            @click.stop="onSnapGalleryClick(n.name)"
                             :title="n.galleryCount ? '画廊 (' + n.galleryCount + ')' : '画廊（暂无图片，可添加）'"
+                            @click.stop="onSnapGalleryClick(n.name)"
                           >
                             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
                             <span v-if="n.galleryCount" class="th-fab-snap-gallery-cnt">{{ n.galleryCount }}</span>
@@ -246,7 +246,7 @@
                       </div>
                       <div class="th-fab-snap-npc-head-main">
                         <div class="th-fab-snap-npc-top">
-                          <button class="th-fab-snap-npc-name" @click.stop="onSnapNpcClick(n.name)" :title="'查看 ' + n.name + ' 详情'">
+                          <button class="th-fab-snap-npc-name" :title="'查看 ' + n.name + ' 详情'" @click.stop="onSnapNpcClick(n.name)">
                             详情
                             <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
                           </button>
@@ -376,6 +376,7 @@
         @click.stop="onTapClick"
         @change="onTapChange"
         @input="onTapInput"
+        @compositionend="onTapInput"
       >
         <div class="th-tap-inner" v-html="tapHtml"></div>
       </div>
@@ -1934,9 +1935,19 @@ function onTapClick(e: MouseEvent) {
   const wbDel = hit('[data-tap-wbdel]');
   if (wbDel) {
     const memKey = wbDel.getAttribute('data-tap-wbdel') || '';
-    void deleteSyncEntry(memKey).then(ok => {
-      thToast(ok ? '已删除该世界书条目' : '删除失败', ok ? 'success' : 'error');
-      if (ok) void loadTapWorldbookEntries();
+    const name = wbDel.getAttribute('data-name') || memKey || '该世界书条目';
+    void thConfirm({
+      title: '删除世界书条目',
+      message: `确定从角色卡主世界书中永久删除「${name}」？此操作不可撤销。`,
+      confirmText: '确认删除',
+      cancelText: '取消',
+      danger: true,
+    }).then(confirmed => {
+      if (!confirmed) return;
+      void deleteSyncEntry(memKey).then(ok => {
+        thToast(ok ? '已删除该世界书条目' : '删除失败', ok ? 'success' : 'error');
+        if (ok) void loadTapWorldbookEntries();
+      });
     });
     return;
   }
@@ -1948,6 +1959,7 @@ function onTapClick(e: MouseEvent) {
 function onTapKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return;
   if (!tapOpen.value) return;
+  if (hostWindow.document?.querySelector('.th-dlg-overlay')) return;
   if (tapUi.value.pv) { tapUi.value.pv = false; return; }
   if (tapUi.value.popFor) { tapUi.value.popFor = null; return; }
   closeTap();

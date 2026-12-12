@@ -125,14 +125,27 @@ export async function loadEntriesCached(book: string): Promise<WbEntryLite[]> {
 export function clearEntryCache(): void { for (const k of Object.keys(_entryCache)) delete _entryCache[k]; }
 
 // 由「条目 key 列表」拼装注入文本（按书分组；显式绑定条目即使在酒馆主世界书中设为禁用也照常读取，避免逼迫玩家开启海量 DLC/地点污染主聊；若原书改名则自动兜底当前角色卡主世界书）。
+// 跨卡隔离：若当前角色卡显式绑定了自己的世界书，而某条全局遗留绑定指向非当前卡也非全局启用的其它卡专属书（如切卡后残留的「--此间天地」），则自动跳过避免污染其它角色卡。
 export async function buildInjectFromKeys(keys: string[]): Promise<string> {
   if (!keys.length) return '';
   const byBook: Record<string, Set<string>> = {};
   for (const k of keys) { const { book, entry } = parseWbEntryKey(normalizeEntryKey(k)); if (!book || !entry) continue; (byBook[book] ||= new Set()).add(entry); }
+  let activeCardBooks: Set<string> | null = null;
+  try {
+    const cw = getFn<(c: string) => { primary: string | null; additional: string[] }>('getCharWorldbookNames')?.('current');
+    if (cw && (cw.primary || (Array.isArray(cw.additional) && cw.additional.length))) {
+      activeCardBooks = new Set<string>();
+      if (cw.primary) activeCardBooks.add(cw.primary);
+      for (const n of cw.additional || []) if (n) activeCardBooks.add(n);
+      const globals = getFn<() => string[]>('getGlobalWorldbookNames')?.() || [];
+      for (const g of globals) if (g) activeCardBooks.add(g);
+    }
+  } catch (e) { void e; }
   const primaryBook = getCurrentCardPrimaryWorldbook();
   const chunks: string[] = [];
   const missedNames = new Set<string>();
   for (const book of Object.keys(byBook)) {
+    if (activeCardBooks && !activeCardBooks.has(book) && /此间天地/.test(book)) continue;
     try {
       const entries = await loadEntriesCached(book);
       const wanted = byBook[book];

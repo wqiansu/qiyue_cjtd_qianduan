@@ -1431,7 +1431,7 @@ export function bindInjectPlanPanel(e: Event): boolean {
       if (result.ok) {
         _tailReceipts.delete(appId);
         persistInjectionReceipts();
-        panel.outerHTML = injectPlanPanelHtml(appId);
+        if (panel.isConnected) panel.outerHTML = injectPlanPanelHtml(appId);
         toast('success', '已撤销本次 AI 正文追加');
       } else toast('error', result.message || '撤销失败：目标正文可能已被修改');
     });
@@ -1530,7 +1530,7 @@ export function bindInjectPlanPanel(e: Event): boolean {
             });
           }
           persistInjectionReceipts();
-          panel.outerHTML = injectPlanPanelHtml(appId);
+          if (panel.isConnected) panel.outerHTML = injectPlanPanelHtml(appId);
           toast('success', result.code === 'duplicate' ? '这批内容已经追加过了' : '已追加到最近 AI 正文');
         } else toast('error', result.message || '追加失败，历史正文未改变');
       });
@@ -1633,7 +1633,7 @@ export function bindInjectPlanPanel(e: Event): boolean {
       } else toast('info', result.message || '写入失败：没找到酒馆输入框');
     } else {
       // 没有「写入输入框」片段，但可能开了世界书片段——给出准确指引而非误导
-      toast('info', '当前没有「写入输入框」模式的开启片段；若选的是「写入世界书」，点右侧「立即同步世界书片段」即可。');
+      toast('info', '当前没有「写入输入框」模式的开启片段；若选的是「写入世界书」，点右侧「预览世界书写入」即可。');
     }
     return true;
   }

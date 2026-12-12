@@ -210,7 +210,13 @@ const SOCIAL_APP_NAME: Record<string, string> = {
   cal: '日历日程',
 };
 
-export async function handleEvoHubClick(t: HTMLElement, onRefresh: () => void, onOpenBrief?: () => void): Promise<boolean> {
+export async function handleEvoHubClick(
+  t: HTMLElement,
+  onRefresh: () => void,
+  onOpenBrief?: () => void,
+  opts?: { isExternalBusy?: () => boolean; onAfterRollback?: () => void },
+): Promise<boolean> {
+  const anyBusy = () => isPulseBusy() || _hubBusy || !!opts?.isExternalBusy?.();
   if (t.closest('[data-evo-hub-toggle-bgmode]')) {
     const cur = getPulseConfig().bgAutoMode || 'pulse';
     const next = cur === 'pulse' ? 'granular' : 'pulse';
@@ -245,7 +251,7 @@ export async function handleEvoHubClick(t: HTMLElement, onRefresh: () => void, o
     return true;
   }
   if (t.closest('[data-evo-hub-pulse]')) {
-    if (isPulseBusy() || _hubBusy) { thToast('仿真推进中，请稍候', 'warn'); return true; }
+    if (anyBusy()) { thToast('仿真推进中，请稍候', 'warn'); return true; }
     const pCfg = getPulseConfig();
     const apiCfg = resolveWorldApiConfig(pCfg.aiPresetName || undefined, 'world.pulse');
     const actorN = getActors().filter(a => a.source !== 'world').length;
@@ -256,7 +262,7 @@ export async function handleEvoHubClick(t: HTMLElement, onRefresh: () => void, o
       message: `本次将消耗 1 次独立 API 调用，原子推进：\n• 世界态大势 + 时钟推进\n• 订阅/置顶角色线（当前共 ${actorN} 条，最多取 4 条）\n• 地点近况（当前共 ${placeN} 处，最多取 6 处）与公开微信涟漪\n• 使用接口：${modelLbl}\n\n推进前会自动拍快照，完成后会在此处直接展示完整生成明细，随时可一键回滚。`,
       confirmText: '确认推进',
     });
-    if (!okConfirm) return true;
+    if (!okConfirm || anyBusy()) return true;
     _reportExpanded = true;
     _hubBusy = true;
     onRefresh();
@@ -273,7 +279,7 @@ export async function handleEvoHubClick(t: HTMLElement, onRefresh: () => void, o
     return true;
   }
   if (t.closest('[data-evo-hub-social]')) {
-    if (isPulseBusy() || _hubBusy) { thToast('仿真推进中，请稍候', 'warn'); return true; }
+    if (anyBusy()) { thToast('仿真推进中，请稍候', 'warn'); return true; }
     const pCfg = getPulseConfig();
     const apiCfg = resolveWorldApiConfig(pCfg.aiPresetName || undefined, 'social.pulse');
     const appsLbl = (pCfg.enabledSocialApps || []).map(id => SOCIAL_APP_NAME[id] || id).join(' / ') || '未勾选';
@@ -283,7 +289,7 @@ export async function handleEvoHubClick(t: HTMLElement, onRefresh: () => void, o
       message: `本次将消耗 1 次独立 API 调用，同步生成以下平台动态：\n• 联动范围：${appsLbl}\n• 使用接口：${modelLbl}\n\n完成后会在此处直接列出每条新帖、热搜、消息、日记与日程明细。`,
       confirmText: '确认刷新',
     });
-    if (!okConfirm) return true;
+    if (!okConfirm || anyBusy()) return true;
     _reportExpanded = true;
     _hubBusy = true;
     onRefresh();
@@ -308,6 +314,7 @@ export async function handleEvoHubClick(t: HTMLElement, onRefresh: () => void, o
     return true;
   }
   if (t.closest('[data-evo-hub-rollback]')) {
+    if (anyBusy()) { thToast('仿真推进中，暂不可回滚', 'warn'); return true; }
     const snaps = currentChatSnapshots();
     if (!snaps.length) { thToast('当前聊天暂无可回滚快照', 'info'); return true; }
     const latest = snaps[0];
@@ -317,9 +324,10 @@ export async function handleEvoHubClick(t: HTMLElement, onRefresh: () => void, o
       danger: true,
       confirmText: '确认回滚',
     });
-    if (ok) {
+    if (ok && !anyBusy()) {
       const status = restoreEvolutionSnapshot(latest.snapshotId);
       const committed = status === 'committed';
+      if (committed) { try { opts?.onAfterRollback?.(); } catch { /* ignore */ } }
       thToast(rollbackStatusMessage(status), committed ? 'success' : 'error');
       onRefresh();
     }

@@ -542,6 +542,26 @@ export function syncMini(rt: MapRT): void {
   vp.setAttribute('width', w.toFixed(1));
   vp.setAttribute('height', h.toFixed(1));
 }
+export function syncMiniCurrent(rt: MapRT): void {
+  const miniSvg = rt.root.querySelector<SVGSVGElement>('[data-mk-mini-svg="1"]');
+  if (!miniSvg) return;
+  const curNode = nodeById(rt.cur);
+  let dot = miniSvg.querySelector<SVGCircleElement>('.mm-cur');
+  if (curNode) {
+    if (!dot) {
+      dot = __doc.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      dot.setAttribute('class', 'mm-cur');
+      dot.setAttribute('r', '46');
+      const vp = miniSvg.querySelector('[data-mk-vp="1"]');
+      if (vp) miniSvg.insertBefore(dot, vp);
+      else miniSvg.appendChild(dot);
+    }
+    dot.setAttribute('cx', String(curNode.x));
+    dot.setAttribute('cy', String(curNode.y));
+  } else if (dot) {
+    dot.remove();
+  }
+}
 /* 图题那行小字：地点数 / 辖区数 / 层位数 —— 全部数出来，不许写死 */
 export function renderCart(rt: MapRT): void {
   const box = rt.root.querySelector<HTMLElement>('[data-mk-cart-st="1"]');

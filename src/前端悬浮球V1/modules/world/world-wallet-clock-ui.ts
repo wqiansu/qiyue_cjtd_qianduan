@@ -179,9 +179,9 @@ export function renderWorldClockView(screen: HTMLElement, onBack: () => void): v
     const adv = t.closest('[data-wc-adv]') as HTMLElement | null;
     if (adv) {
       advanceClock(Number(adv.getAttribute('data-wc-adv')) || 60);
-      setWorldClock({ initialized: true });
+      setWorldClock({ autoReadFloor: false, initialized: true });
       setWorldCapsuleBusy(null);
-      thToast('世界时钟已拨进', 'success');
+      thToast('世界时钟已拨进（已切为手动时钟）', 'success');
       renderWorldClockView(screen, onBack);
       return;
     }
@@ -194,10 +194,11 @@ export function renderWorldClockView(screen: HTMLElement, onBack: () => void): v
         day: Number(q('thw-wc-day')) || 1,
         hour: Number(q('thw-wc-hour')) || 0,
         minute: Number(q('thw-wc-min')) || 0,
+        autoReadFloor: false,
         initialized: true,
       });
       setWorldCapsuleBusy(null);
-      thToast('已校准世界时钟', 'success');
+      thToast('已校准世界时钟（已切为手动时钟）', 'success');
       renderWorldClockView(screen, onBack);
     }
   });
