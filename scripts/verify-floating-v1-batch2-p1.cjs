@@ -51,6 +51,8 @@ const wsStore = loadModule('lib/world/world-state-store.ts', {}, {
     readWorldRaw: () => null,
     writeWorldJson: () => true,
     hasPendingWorldWrite: () => false,
+    readChatFloorMark: (_k, fb = 0) => fb,
+    writeChatFloorMark: () => {},
   },
 });
 const sharedKeys = wsStore.getSharedGlobalWbKeys();

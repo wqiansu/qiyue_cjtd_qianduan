@@ -19,7 +19,7 @@ import { phoneShellHtml, startPhoneClock } from '../../lib/world/phone-shell';
 import { iconHtml } from '../../lib/icons';
 import { renderEcoScopeNotice } from '../../lib/world/eco-kit';
 import { backfeedToastText } from '../../lib/world/backfeed-kit';
-import { registerWorldApp, syncWorldAppView } from '../../lib/world/world-store';
+import { registerWorldApp, syncWorldAppView, floorDeltaSince } from '../../lib/world/world-store';
 import { registerAutoAgent, shouldAutoTrigger } from '../../lib/world/auto-registry';
 import { getContacts, getEffectiveUserProfile, buildContactWbContext } from '../../lib/world/contacts';
 import { getActors as getEvoActors } from '../../lib/world/evolution-store';
@@ -466,31 +466,33 @@ async function runOpenProse(playId: string): Promise<void> {
   _busy = true; _stream = '';
   render();
 
-  const cfg = getTheaterConfig();
-  const carrier = CARRIER_META[p.carrier || 'prose'] || CARRIER_META.prose;
-  const len = LENGTH_TIERS[p.lengthTier || 'medium'] || LENGTH_TIERS.medium;
-  const userName = readUserActor().name;
-  const charNames = p.actors.map(a => a.name);
-  const cleanPrompt = normalizePastedPrompt(p.promptText || p.tagline || p.title, userName, charNames);
-  const refFloors = p.useFloors && p.floorCount > 0 ? readTavernFloors(p.floorCount) : '';
-  const refBlock = refFloors ? `【酒馆近期正文参考（仅对齐人设、称呼与处境，勿机械复述）】\n${refFloors}\n\n` : '';
-  const fateBlock = p.fateRoll ? `【命运骰子 · ${p.fateRoll.roll}/100 · ${p.fateRoll.label}】${p.fateRoll.hint}\n\n` : '';
-
-  const castText = await buildCastWithWbText(p);
-  const system = fill(getPromptText('theater.prose.open'), {
-    title: p.title,
-    cast: castText,
-    promptText: cleanPrompt || '围绕当前角色展开一段贴合人设的平行日常切片。',
-    carrierRule: carrier.prompt,
-    lengthGuide: len.guide,
-    toneBlock: buildToneBlock(p),
-    extendBlock: buildExtendBlock(p),
-    refBlock,
-    fateBlock,
-  });
-
-  const off = onStreamToken(pushStreamLive);
+  let off: (() => void) | null = null;
   try {
+    const cfg = getTheaterConfig();
+    const carrier = CARRIER_META[p.carrier || 'prose'] || CARRIER_META.prose;
+    const len = LENGTH_TIERS[p.lengthTier || 'medium'] || LENGTH_TIERS.medium;
+    const userName = readUserActor().name;
+    const charNames = p.actors.map(a => a.name);
+    const cleanPrompt = normalizePastedPrompt(p.promptText || p.tagline || p.title, userName, charNames);
+    const refFloors = p.useFloors && p.floorCount > 0 ? readTavernFloors(p.floorCount) : '';
+    const refBlock = refFloors ? `【酒馆近期正文参考（仅对齐人设、称呼与处境，勿机械复述）】\n${refFloors}\n\n` : '';
+    const fateBlock = p.fateRoll ? `【命运骰子 · ${p.fateRoll.roll}/100 · ${p.fateRoll.label}】${p.fateRoll.hint}\n\n` : '';
+
+    const castText = await buildCastWithWbText(p);
+    if (!owner.valid()) return;
+    const system = fill(getPromptText('theater.prose.open'), {
+      title: p.title,
+      cast: castText,
+      promptText: cleanPrompt || '围绕当前角色展开一段贴合人设的平行日常切片。',
+      carrierRule: carrier.prompt,
+      lengthGuide: len.guide,
+      toneBlock: buildToneBlock(p),
+      extendBlock: buildExtendBlock(p),
+      refBlock,
+      fateBlock,
+    });
+
+    off = onStreamToken(pushStreamLive);
     const raw = await chatGenerate({
       system,
       user: `请开始撰写《${p.title}》的开篇正文。`,
@@ -518,7 +520,7 @@ async function runOpenProse(playId: string): Promise<void> {
     if (!owner.valid() || e instanceof StaleWorldRequestError) return;
     thToast('生成失败：' + (e instanceof Error ? e.message : String(e)), 'error');
   } finally {
-    off();
+    off?.();
     if (_activeReqToken === owner.token) { _busy = false; _stream = ''; render(); }
   }
 }
@@ -540,30 +542,32 @@ async function runContinueProse(playId: string, userLine?: string, mode: 'act' |
   _busy = true; _stream = '';
   render();
 
-  const cfg = getTheaterConfig();
-  const carrier = CARRIER_META[p.carrier || 'prose'] || CARRIER_META.prose;
-  const len = LENGTH_TIERS[p.lengthTier || 'medium'] || LENGTH_TIERS.medium;
-  const summaryBlock = p.runningSummary ? `【前情提要（请保持连贯，勿推翻）】\n${p.runningSummary}\n\n` : '';
-  const userInputBlock = trimmed
-    ? (mode === 'act'
-        ? `【玩家刚刚亲自下场行动/发言（${readUserActor().name}）】\n${trimmed}\n请紧接这句玩家互动写出角色们的真实反应与局面推进。\n\n`
-        : `【玩家给出的走向指示】\n${trimmed}\n请按此方向推进下一节。\n\n`)
-    : '【推进方式】玩家未指定额外输入，请自然顺承当前情绪与伏笔往下推进一节。\n\n';
-
-  const castText = await buildCastWithWbText(p);
-  const system = fill(getPromptText('theater.prose.continue'), {
-    cast: castText,
-    promptText: p.promptText || p.title,
-    carrierRule: carrier.prompt,
-    lengthGuide: len.guide,
-    toneBlock: buildToneBlock(p),
-    summaryBlock,
-    recentText: recentStoryText(p, 4),
-    userInputBlock,
-  });
-
-  const off = onStreamToken(pushStreamLive);
+  let off: (() => void) | null = null;
   try {
+    const cfg = getTheaterConfig();
+    const carrier = CARRIER_META[p.carrier || 'prose'] || CARRIER_META.prose;
+    const len = LENGTH_TIERS[p.lengthTier || 'medium'] || LENGTH_TIERS.medium;
+    const summaryBlock = p.runningSummary ? `【前情提要（请保持连贯，勿推翻）】\n${p.runningSummary}\n\n` : '';
+    const userInputBlock = trimmed
+      ? (mode === 'act'
+          ? `【玩家刚刚亲自下场行动/发言（${readUserActor().name}）】\n${trimmed}\n请紧接这句玩家互动写出角色们的真实反应与局面推进。\n\n`
+          : `【玩家给出的走向指示】\n${trimmed}\n请按此方向推进下一节。\n\n`)
+      : '【推进方式】玩家未指定额外输入，请自然顺承当前情绪与伏笔往下推进一节。\n\n';
+
+    const castText = await buildCastWithWbText(p);
+    if (!owner.valid()) return;
+    const system = fill(getPromptText('theater.prose.continue'), {
+      cast: castText,
+      promptText: p.promptText || p.title,
+      carrierRule: carrier.prompt,
+      lengthGuide: len.guide,
+      toneBlock: buildToneBlock(p),
+      summaryBlock,
+      recentText: recentStoryText(p, 4),
+      userInputBlock,
+    });
+
+    off = onStreamToken(pushStreamLive);
     const raw = await chatGenerate({
       system,
       user: '请继续撰写下一节正文。',
@@ -591,7 +595,7 @@ async function runContinueProse(playId: string, userLine?: string, mode: 'act' |
     if (!owner.valid() || e instanceof StaleWorldRequestError) return;
     thToast('续写失败：' + (e instanceof Error ? e.message : String(e)), 'error');
   } finally {
-    off();
+    off?.();
     if (_activeReqToken === owner.token) { _busy = false; _stream = ''; render(); }
   }
 }
@@ -635,20 +639,21 @@ async function runRewriteAct(playId: string, actId: string, hint: string): Promi
   _busy = true; _stream = '';
   render();
 
-  const cfg = getTheaterConfig();
-  const carrier = CARRIER_META[p.carrier || 'prose'] || CARRIER_META.prose;
-  const before = p.acts.slice(Math.max(0, idx - 3), idx).filter(a => a.kind !== '分支').map(a => a.text).join('\n\n');
-  const system = fill(getPromptText('theater.prose.rewrite'), {
-    cast: buildCastText(p),
-    carrierRule: carrier.prompt,
-    toneBlock: buildToneBlock(p),
-    beforeText: before || '（本节为开篇）',
-    targetText: target.text,
-    hint: hint.trim() || '换一种更自然有张力的节奏与细节重新写这一节',
-  });
-
-  const off = onStreamToken(pushStreamLive);
+  let off: (() => void) | null = null;
   try {
+    const cfg = getTheaterConfig();
+    const carrier = CARRIER_META[p.carrier || 'prose'] || CARRIER_META.prose;
+    const before = p.acts.slice(Math.max(0, idx - 3), idx).filter(a => a.kind !== '分支').map(a => a.text).join('\n\n');
+    const system = fill(getPromptText('theater.prose.rewrite'), {
+      cast: buildCastText(p),
+      carrierRule: carrier.prompt,
+      toneBlock: buildToneBlock(p),
+      beforeText: before || '（本节为开篇）',
+      targetText: target.text,
+      hint: hint.trim() || '换一种更自然有张力的节奏与细节重新写这一节',
+    });
+
+    off = onStreamToken(pushStreamLive);
     const raw = await chatGenerate({
       system,
       user: '请按修改意见重写本节。',
@@ -669,7 +674,7 @@ async function runRewriteAct(playId: string, actId: string, hint: string): Promi
     if (!owner.valid()) return;
     thToast('重写失败：' + (e instanceof Error ? e.message : String(e)), 'error');
   } finally {
-    off();
+    off?.();
     if (_activeReqToken === owner.token) { _busy = false; _stream = ''; render(); }
   }
 }
@@ -1904,7 +1909,7 @@ function maybeAutoTrigger(): void {
   const iv = cfg.autoInterval || 0;
   if (iv <= 0) return;
   const cur = getTavernFloorCount();
-  if (cur <= 0 || cur - (cfg.lastFloor || 0) < iv) return;
+  if (cur <= 0 || floorDeltaSince(cur, cfg.lastFloor || 0) < iv) return;
   saveTheaterConfig({ lastFloor: cur });
   _autoRecommendPreset = pickRandomPreset(_lastRandomKey, cfg.r18On);
   render();

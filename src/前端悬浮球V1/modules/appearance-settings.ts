@@ -110,14 +110,14 @@ const LEGACY_ACCENT: Record<string, string> = {
 };
 
 /* ── 背景主题：14 档，缩略图与真背景共用同一段 css 字符串 ──────────────── */
-const BG_LIST: { key: BgKey; name: string; css: string }[] = [
+const BG_LIST: { key: BgKey; name: string; css: string; size?: string }[] = [
   { key: 'dream', name: '梦幻', css: 'radial-gradient(120% 90% at 12% 0%, #ffe4ee 0%, transparent 58%), radial-gradient(100% 80% at 92% 100%, #eee1ff 0%, transparent 60%), linear-gradient(168deg, #fffafc 0%, #fdf3f9 60%, #fff9fc 100%)' },
   { key: 'pure',  name: '纯净', css: 'radial-gradient(120% 80% at 50% 0%, #ffffff 0%, transparent 62%), linear-gradient(180deg, #fdfbfd 0%, #fbf8fc 100%)' },
   { key: 'sakura',name: '樱雾', css: 'radial-gradient(70% 50% at 18% 16%, rgba(255,178,205,.42) 0%, transparent 60%), radial-gradient(60% 46% at 82% 74%, rgba(255,196,214,.36) 0%, transparent 62%), linear-gradient(170deg, #fff6f9 0%, #ffeef4 52%, #fff6f9 100%)' },
   { key: 'star',  name: '星河', css: 'radial-gradient(46% 34% at 76% 22%, rgba(186,170,255,.42) 0%, transparent 62%), radial-gradient(40% 30% at 22% 78%, rgba(150,190,255,.34) 0%, transparent 64%), linear-gradient(160deg, #f8f2ff 0%, #f0eafb 55%, #f7f2fc 100%)' },
   { key: 'dusk',  name: '暮光', css: 'radial-gradient(70% 52% at 84% 8%, rgba(255,170,190,.34) 0%, transparent 62%), radial-gradient(72% 56% at 8% 92%, rgba(150,145,220,.3) 0%, transparent 64%), linear-gradient(166deg, #fdf4f8 0%, #f6ecf6 50%, #f3ecf7 100%)' },
   { key: 'mint',  name: '薄荷', css: 'radial-gradient(70% 54% at 16% 10%, rgba(175,232,214,.4) 0%, transparent 62%), radial-gradient(64% 50% at 88% 86%, rgba(190,225,246,.34) 0%, transparent 64%), linear-gradient(170deg, #f8fdfb 0%, #f1faf7 60%, #f9fdfb 100%)' },
-  { key: 'paper', name: '纸感', css: 'radial-gradient(circle at 1px 1px, rgba(180,150,170,.12) 1px, transparent 0) 0 0 / 14px 14px, linear-gradient(172deg, #fdfaf9 0%, #fbf7f8 100%)' },
+  { key: 'paper', name: '纸感', css: 'radial-gradient(circle at 1px 1px, rgba(180,150,170,.16) 1px, transparent 0), linear-gradient(172deg, #fdfaf9 0%, #fbf7f8 100%)', size: '14px 14px, auto' },
   { key: 'cloud', name: '云蓝', css: 'radial-gradient(74% 56% at 12% 6%, rgba(186,216,248,.4) 0%, transparent 62%), radial-gradient(70% 54% at 92% 92%, rgba(206,200,246,.32) 0%, transparent 64%), linear-gradient(168deg, #f9fbfe 0%, #f3f7fd 58%, #fafcff 100%)' },
   { key: 'milk',  name: '奶白', css: 'radial-gradient(90% 70% at 50% 0%, #ffffff 0%, transparent 66%), linear-gradient(180deg, #fdfcfd 0%, #faf7fa 100%)' },
   { key: 'lilac', name: '丁香', css: 'radial-gradient(66% 52% at 22% 8%, rgba(214,200,250,.46) 0%, transparent 62%), radial-gradient(60% 46% at 84% 88%, rgba(246,206,226,.34) 0%, transparent 64%), linear-gradient(170deg, #fbf8ff 0%, #f6f1fd 58%, #fbf8ff 100%)' },
@@ -421,15 +421,14 @@ export function applyAppearance(s: AppearanceSettings): void {
     `--ap-tint-2:${rgba(a, solid ? 0.16 : 0.1)}`,
     /* —— 签名流光 —— */
     `--pw-signature:${s.glow ? `linear-gradient(90deg, ${a2} 0%, ${shade('#a874f0', 0.1)} 48%, #5ad0ee 100%)` : 'linear-gradient(90deg, transparent 0%, transparent 100%)'}`,
-    /* —— 底色渐变本体：直接以变量下发，让引擎层能同时画到面板和 phone 屏 ——
-       注意值里含逗号与斜杠（radial-gradient 的 `at 12% 0%`、纸感的 `/ 14px`），
-       但没有任何 `;`，所以作为 custom property 是合法的。 */
+    /* —— 底色渐变本体：仅传合法 <image> 层（纸感网格尺寸走独立 --ap-bg-size，避免 background-image IACVT） —— */
     `--ap-bg-img:${(BG_LIST.find(b => b.key === s.bg) || BG_LIST[0]).css}`,
+    `--ap-bg-size:${(BG_LIST.find(b => b.key === s.bg) || BG_LIST[0]).size ? `auto, ${(BG_LIST.find(b => b.key === s.bg) || BG_LIST[0]).size}` : 'auto'}`,
     /* 背景浓度：0% → 铺满白纱（等于看不见底色）；100% → 原样 */
     `--ap-bg-veil:${((100 - s.bgAlpha) / 100).toFixed(2)}`,
   ];
-  /* :root 是唯一能同时罩住「主面板」和「phone 框里的 20 个 app」的层 */
-  injectVars(`:root, .th-status-wrapper, .thw-app, .th-modal-2 { ${decls.join(';')} }`);
+  /* :root 是唯一能同时罩住主面板、全部一/二级弹窗、平板桌面、快照卡与注入台的层 */
+  injectVars(`:root { ${decls.join(';')} }`);
 
   /* data-* 只留真正有 CSS 规则读的四个（其余已改走变量，写着只是冗余） */
   const doc = __doc || document;
@@ -493,7 +492,7 @@ function accent2Row(s: AppearanceSettings): string {
 }
 function bgRow(s: AppearanceSettings): string {
   return BG_LIST.map(b => `<button class="th-ap-bg${s.bg === b.key ? ' on' : ''}" data-ap-bg="${b.key}" type="button">
-    <span class="th-ap-bgthumb" style="background:${esc(b.css)}"></span><em>${esc(b.name)}</em></button>`).join('');
+    <span class="th-ap-bgthumb" style="background-image:${esc(b.css)}${b.size ? `;background-size:${b.size}` : ''}"></span><em>${esc(b.name)}</em></button>`).join('');
 }
 function presetRow(s: AppearanceSettings): string {
   const cur = normAccent(s.accent);
@@ -503,7 +502,7 @@ function presetRow(s: AppearanceSettings): string {
     const bg = BG_LIST.find(b => b.key === (set.bg || s.bg)) || BG_LIST[0];
     const on = normAccent(set.accent || '') === cur && set.bg === s.bg;
     return `<button class="th-ap-preset${on ? ' on' : ''}" data-ap-preset="${p.key}" type="button">
-      <span class="th-ap-pv" style="background:${esc(bg.css)}">
+      <span class="th-ap-pv" style="background-image:${esc(bg.css)}${bg.size ? `;background-size:${bg.size}` : ''}">
         <span class="th-ap-pv-bar" style="background:${esc(a)}"></span>
         <span class="th-ap-pv-card" style="border-radius:${(RADIUS[set.radius || s.radius] || RADIUS.normal).md}px">
           <span class="th-ap-pv-dot" style="background:${esc(a)}"></span>
@@ -568,7 +567,7 @@ function stageHtml(s: AppearanceSettings): string {
       <span>每一项改动都会立刻反映在这里</span>
       <em>${esc(bg.name)} · 圆角 ${r.md} · ${esc(SHADOW_NAME[s.shadow] || '柔和影')} · ${esc(FILL_NAME[s.fill] || '实心')}</em>
     </div>
-    <div class="th-ap-stage-ui" style="background-image:${esc(stageBg)}">
+    <div class="th-ap-stage-ui" style="background-image:${esc(stageBg)};background-size:${bg.size ? `auto, ${bg.size}` : 'auto'}">
       <div class="th-ap-stage-card" style="background:${cardBg};border-radius:${r.lg}px;box-shadow:${sh.s2};border-width:${ln.w};border-color:${ln.c}">
         <div class="th-ap-sc-top">
           <span class="th-ap-sc-av" style="background:${a};border-radius:${avR};font-size:${13 * fs}px">清</span>

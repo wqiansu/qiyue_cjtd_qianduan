@@ -539,7 +539,10 @@ async function doGenerate(opts: { count?: number; lucky?: boolean; reroll?: bool
   }
   const t = curTpl();
   const s = getWkbSettings();
-  const desc = opts.lucky ? '（不限定，按当下情境或凭空蹦一个应景、有意思的即可）' : _desc.trim();
+  const rerollSeed = opts.reroll ? curProduct() : null;
+  const desc = opts.lucky
+    ? '（不限定，按当下情境或凭空蹦一个应景、有意思的即可）'
+    : (_desc.trim() || (rerollSeed ? `${rerollSeed.title}${rerollSeed.templateName ? `（${rerollSeed.templateName}）` : ''}`.trim() : ''));
   if (!desc && !opts.lucky) { thToast('先写一句「要造什么」', 'warn'); return; }
   const count = Math.max(1, Math.min(5, opts.count ?? effectiveBatchCount()));
   _busy = true; render();

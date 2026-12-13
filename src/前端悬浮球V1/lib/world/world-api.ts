@@ -148,18 +148,21 @@ export function getWorldApiPresetNames(): string[] {
 
 // 增/删/重命名/更新单条（UI 用）。返回最新列表。
 export function upsertWorldApiPreset(p: WorldApiPreset, originalName?: string): WorldApiPreset[] {
+  const wasActive = Boolean(originalName && originalName !== p.name && getActiveWorldApiName() === originalName);
   const list = getWorldApiPresets();
   const key = originalName || p.name;
   const i = list.findIndex(x => x.name === key);
   if (i >= 0) list[i] = p; else list.push(p);
   saveWorldApiPresets(list);
+  if (wasActive) setActiveWorldApiName(p.name);
   return list;
 }
 export function deleteWorldApiPreset(name: string): WorldApiPreset[] {
+  const wasActive = getActiveWorldApiName() === name;
   let list = getWorldApiPresets().filter(p => p.name !== name);
   if (!list.length) list = [{ ...DEFAULT_WORLD_API_PRESET }];
   saveWorldApiPresets(list);
-  if (getActiveWorldApiName() === name) setActiveWorldApiName(list[0].name);
+  if (wasActive) setActiveWorldApiName(list[0].name);
   return list;
 }
 export function addWorldApiPreset(name: string): WorldApiPreset[] {
@@ -292,6 +295,8 @@ export async function testWorldApi(preset: WorldApiPreset): Promise<string> {
   if (!preset.apiurl) throw new Error('请先填写 Base URL');
   const c: WorldCustomApi = { source: preset.source, apiurl: preset.apiurl, model: preset.model };
   if (preset.key) c.key = preset.key;
+  if (preset.proxy_preset) c.proxy_preset = preset.proxy_preset;
+  if (preset.custom_include_body) c.custom_include_body = preset.custom_include_body;
   const ret = await withTimeout(
     gen({ ordered_prompts: [{ role: 'user', content: 'ping' }], should_silence: true, custom_api: c }),
     30_000,

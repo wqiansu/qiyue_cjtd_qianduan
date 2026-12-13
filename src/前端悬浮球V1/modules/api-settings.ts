@@ -388,9 +388,14 @@ function bindApiEvents(): void {
     const resultEl=qs('#th-api-test-result');
     const refreshModelGroup = ()=>{
       const row=qs('.th-api-model-row');
-      if(row){ row.innerHTML = st!.models.length
-        ? `<select class="th-edit-select th-api-model-select" id="th-api-model-sel">${st!.models.map(m=>`<option value="${escAttr(m)}" ${m===p.model?'selected':''}>${esc(m)}</option>`).join('')}</select>`
-        : `<input class="th-edit-input" id="th-api-model-manual" value="${escAttr(p.model)}" placeholder="手填模型名,如 gpt-4o">`;
+      if(row){
+        if (st!.models.length && !st!.models.includes(p.model)) {
+          p.model = st!.models[0];
+          savePresets(st!.presets);
+        }
+        row.innerHTML = st!.models.length
+          ? `<select class="th-edit-select th-api-model-select" id="th-api-model-sel">${st!.models.map(m=>`<option value="${escAttr(m)}" ${m===p.model?'selected':''}>${esc(m)}</option>`).join('')}</select>`
+          : `<input class="th-edit-input" id="th-api-model-manual" value="${escAttr(p.model)}" placeholder="手填模型名,如 gpt-4o">`;
         qs('#th-api-model-manual')?.addEventListener('input',function(this:HTMLInputElement){ const pp=curPreset(); if(pp){ pp.model=this.value; savePresets(st!.presets); } });
         qs('#th-api-model-sel')?.addEventListener('change',function(this:HTMLSelectElement){ const pp=curPreset(); if(pp){ pp.model=this.value; savePresets(st!.presets); } });
       }

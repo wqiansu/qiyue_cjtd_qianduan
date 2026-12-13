@@ -5,7 +5,7 @@
 // 三栏 .thw-mem-app2（左：角色池列表 + 独立场景 / 中：五段典藏 + 工具条 + 就地编辑 / 右：注入预览/阈值/提示词/开关）。
 // 固定三层压缩：关键设定 pinned（旁路·永不压缩·必带）+ 远期 longterm（主线）+ 中期 mid + 近期 shortterm
 //   + 未了之事 unfinished（旁路·永不压缩·直到标已了）。raw 原话留各会话（即时语境不串味）。
-import { esc, escAttr, qs } from '../../lib/dom-utils';
+import { esc, escAttr, qs, safeImgUrl } from '../../lib/dom-utils';
 import { openModal2 } from '../../lib/status-bar-bridge';
 import { iconHtml } from '../../lib/icons';
 import { phoneShellHtml, startPhoneClock } from '../../lib/world/phone-shell';
@@ -66,7 +66,8 @@ function appName(appId: string): string { return getWorldApp(appId)?.name || app
 // 角色头像/首字（池展示用）
 function poolAvatar(cid: string, name: string): string {
   const c = getContact(cid);
-  if (c?.avatar) return `<img src="${escAttr(c.avatar)}" alt="">`;
+  const safe = safeImgUrl(c?.avatar);
+  if (safe) return `<img src="${escAttr(safe)}" alt="">`;
   return esc((name || '?').slice(0, 1));
 }
 // 独立场景会话：只列没绑 contactId 的（群聊/演化/小剧场）

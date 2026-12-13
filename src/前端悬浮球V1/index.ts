@@ -30,10 +30,11 @@ $(() => {
     // 聊天切换后重载整个脚本，清除当前聊天相关的临时状态和 DOM；句柄注册到 hostScope 防卸载泄漏。
     hostScope.external(reloadOnChatChange());
     const parentDoc = window.parent.document;
-    // 清理异常重载可能残留的旧挂载容器与旧样式标签，防止双球/双份 CSSOM 堆叠
+    // 清理异常重载可能残留的旧挂载容器、孤儿 portal 与旧样式标签，防止双球/双份 CSSOM/孤儿弹层堆叠
     try {
       const sid = getScriptId();
       if (sid) parentDoc.querySelectorAll(`[script_id="${sid}"]`).forEach(el => el.remove());
+      parentDoc.querySelectorAll('[data-th-portal="1"], .th-review-edit-modal').forEach(el => el.remove());
     } catch { /* ignore */ }
     // 持久化内嵌字体：仅首次注入父页面 head，切聊重载直接复用，省去每次 1.35 MB Base64 字体重解析
     try {

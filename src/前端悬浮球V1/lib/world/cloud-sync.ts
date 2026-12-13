@@ -5,6 +5,7 @@
 // ============================================================================
 import { hasVariableApi, getTavernChatId, readChatVariableSlot, writeChatVariableSlot } from '../tavern-api';
 import { readWorldRaw, readWorldJson, writeWorldJson, restoreWorldRaw, onWorldStorageWrite, getActiveChatSlotId } from './world-store';
+import { MAP_LS_KEYS, currentMapChatSlot } from './map-store';
 
 export const CLOUD_SLOT_KEY = '_th_world_cloud_v1';
 const LS_CLOUD_PREFS = '_th_world_cloud_prefs_v1';
@@ -52,6 +53,29 @@ export function setCloudSyncPrefs(patch: Partial<CloudSyncPrefs>): CloudSyncPref
   const next = { ...getCloudSyncPrefs(), ...patch };
   writeWorldJson(LS_CLOUD_PREFS, next);
   return next;
+}
+
+const SLOTTED_MAP_BASES: readonly string[] = [MAP_LS_KEYS.log, MAP_LS_KEYS.customNodes];
+
+function isForeignMapSlotKey(rawKey: string, mapSlot: string): boolean {
+  for (const base of SLOTTED_MAP_BASES) {
+    if (rawKey.startsWith(`${base}::`)) {
+      return !mapSlot || rawKey !== `${base}::${mapSlot}`;
+    }
+  }
+  return false;
+}
+
+function normalizeMapLogicalKey(rawKey: string, mapSlot: string): string {
+  for (const base of SLOTTED_MAP_BASES) {
+    if (mapSlot && rawKey === `${base}::${mapSlot}`) return base;
+  }
+  return rawKey;
+}
+
+function resolveMapPhysicalKey(logicalKey: string, mapSlot: string): string {
+  if (mapSlot && SLOTTED_MAP_BASES.includes(logicalKey)) return `${logicalKey}::${mapSlot}`;
+  return logicalKey;
 }
 
 function isSyncableKey(key: string): boolean {
@@ -105,6 +129,7 @@ export function saveWorldToChatCloud(expectedChatId?: string): { ok: boolean; ke
 
   const logicalKeys = new Set<string>();
   const activeSlot = getActiveChatSlotId();
+  const mapSlot = currentMapChatSlot();
   const slotPrefix = activeSlot ? `_th_world_slot::${activeSlot}::` : '';
   for (let i = 0; i < localStorage.length; i++) {
     const rawKey = localStorage.key(i);
@@ -112,13 +137,23 @@ export function saveWorldToChatCloud(expectedChatId?: string): { ok: boolean; ke
     if (slotPrefix && rawKey.startsWith(slotPrefix)) {
       const logical = rawKey.slice(slotPrefix.length);
       if (isSyncableKey(logical)) logicalKeys.add(logical);
+    } else if (isForeignMapSlotKey(rawKey, mapSlot)) {
+      continue; // 严禁把其它聊天的分槽地图日志/自建节点打包进当前聊天云存档
     } else if (isSyncableKey(rawKey)) {
-      logicalKeys.add(rawKey);
+      logicalKeys.add(normalizeMapLogicalKey(rawKey, mapSlot));
     }
   }
 
   for (const k of logicalKeys) {
-    const v = k.startsWith('_th_world_') ? readWorldRaw(k) : localStorage.getItem(k);
+    let v: string | null | undefined;
+    if (k.startsWith('_th_world_')) {
+      v = readWorldRaw(k);
+    } else if (SLOTTED_MAP_BASES.includes(k)) {
+      const phys = resolveMapPhysicalKey(k, mapSlot);
+      v = localStorage.getItem(phys) ?? localStorage.getItem(k);
+    } else {
+      v = localStorage.getItem(k);
+    }
     if (v == null) continue;
     if (v.length > MAX_KEY_CHARS) {
       skippedOversize.push(k);
@@ -168,7 +203,11 @@ export function restoreWorldFromChatCloud(): { ok: boolean; count: number; messa
   if (!raw || typeof raw !== 'object' || !raw.data || typeof raw.data !== 'object') {
     return { ok: false, count: 0, message: '当前聊天还没有云端世界存档' };
   }
-  const entries = Object.entries(raw.data).filter(([k, v]) => isSyncableKey(k) && typeof v === 'string');
+  const mapSlot = currentMapChatSlot();
+  // 过滤掉老存档里可能误带进来的他聊 _th_map_*::<otherSlot>，并把逻辑地图键映射回当前聊天的分槽物理键
+  const entries = Object.entries(raw.data)
+    .filter(([k, v]) => isSyncableKey(k) && typeof v === 'string' && !isForeignMapSlotKey(k, mapSlot))
+    .map(([k, v]) => [resolveMapPhysicalKey(normalizeMapLogicalKey(k, mapSlot), mapSlot), v] as [string, string]);
   if (!entries.length) {
     return { ok: false, count: 0, message: '存档中没有可恢复的有效数据项' };
   }

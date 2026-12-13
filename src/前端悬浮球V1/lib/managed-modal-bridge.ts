@@ -17,7 +17,7 @@ export interface ManagedModalBridge {
 
 export interface StashModalBridge {
   getCurrentStashTab: () => ManagedKind;
-  openStashModal: (initialTab?: ManagedKind | 'all') => void;
+  openStashModal: (initialTab?: ManagedKind | 'all', filterTag?: string | null) => void;
 }
 
 let _mm: ManagedModalBridge | null = null;
@@ -59,4 +59,4 @@ export function openDispatchByTagModal(kind: ManagedKind, idPrefix: string): voi
   reqMM().openDispatchByTagModal(kind, idPrefix);
 }
 export function getCurrentStashTab(): ManagedKind { return reqSM().getCurrentStashTab(); }
-export function openStashModal(initialTab?: ManagedKind | 'all'): void { reqSM().openStashModal(initialTab); }
+export function openStashModal(initialTab?: ManagedKind | 'all', filterTag?: string | null): void { reqSM().openStashModal(initialTab, filterTag); }

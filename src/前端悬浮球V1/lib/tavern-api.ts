@@ -119,8 +119,8 @@ export function inferGenderFromPersona(text: string): string {
   const explicit = s.match(/(?:性别|gender)\s*[:：=]\s*([^\n，,。；;]{1,24})/i);
   if (explicit) {
     const val = explicit[1].trim();
-    if (/女|female|girl|woman|she\/her/i.test(val) && !/男|male/i.test(val)) return '女';
-    if (/男|male|boy|man|he\/him/i.test(val) && !/女|female/i.test(val)) return '男';
+    if (/女|\b(?:female|girl|woman)\b|she\/her/i.test(val) && !/男|\bmale\b/i.test(val)) return '女';
+    if (/男|\b(?:male|boy|man)\b|he\/him/i.test(val) && !/女|\bfemale\b/i.test(val)) return '男';
     return val.slice(0, 12);
   }
   const hasFemale = /(?:^|[\s，,。；;（(])(?:女性|少女|女孩|女子|女生|师妹|师姐|大小姐|千金|女修|仙子|美少女|她是|身为女|女装|百合|she\/her)/i.test(s);

@@ -650,8 +650,8 @@ function onQrOutsidePointerDown(e: PointerEvent) {
 function onQrKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape' || !qrSnapOpen.value) return;
   const doc = hostWindow.document;
-  if (doc?.querySelector('.th-dlg-overlay, .th-modal-overlay-2[style*="flex"], .th-modal-overlay[style*="flex"], .th-image-overlay[style*="flex"]')) return;
-  e.stopPropagation();
+  if (doc?.querySelector('.th-dlg-overlay:not([aria-hidden="true"]), .th-review-edit-modal, .th-tap-overlay, .th-modal-overlay-2[style*="flex"], .th-modal-overlay[style*="flex"], .th-image-overlay[style*="flex"]')) return;
+  e.stopImmediatePropagation();
   closeQrSnap();
 }
 function onSnapNpcClick(name: string) {

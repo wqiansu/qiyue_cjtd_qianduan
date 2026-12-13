@@ -615,20 +615,35 @@ export function iconHtml(name: string, size: number | string = '1em'): string {
 const FA_MODS = /^(fa-solid|fa-regular|fa-brands|fa-light|fa-thin|fa-duotone|fa-spin|fa-pulse|fa-fw|fa-lg|fa-sm|fa-xs|fa-xl|fa-2x|fa-3x|fa-4x|fa-5x|fa-flip|fa-beat|fa-fade|fa-rotate-\d+)$/;
 export function stripFa(s: unknown): string {
   if (typeof s !== 'string' || !s) return s as string;
-  return s.replace(/<i\s+class="([^"]*)"\s*><\/i>/gi, (tag, clsRaw: string) => {
-    const cls = (clsRaw || '').trim();
+  return s.replace(/<i\b([^>]*)><\/i>/gi, (tag, attrsRaw: string) => {
+    const clsMatch = attrsRaw.match(/\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    if (!clsMatch) return tag;
+    const cls = (clsMatch[1] ?? clsMatch[2] ?? '').trim();
     if (!cls || !cls.includes('fa-')) return tag;
     const classes = cls.split(/\s+/).filter(Boolean);
     const word = classes.find(w => w.startsWith('fa-') && !FA_MODS.test(w)) || classes.find(w => w.startsWith('fa-')) || '';
     if (!word) return tag;
     const key = word.startsWith('fa-') ? word.slice(3) : word;
     if (!(key in ICONS)) return tag;
-    const rendered = iconHtml(word);
-    // 保留 FontAwesome 修饰类和业务类（例如 fa-spin、th-wbp-caret），
+    let rendered = iconHtml(word);
+    if (!rendered) return rendered;
+    // 保留 FontAwesome 修饰类和业务类（例如 fa-spin、th-wbp-caret、th-lock-badge），
     // 否则宿主动画与依赖类名的交互都会在转换时丢失。
     const extraClasses = classes
       .filter(c => c !== word && /^[A-Za-z0-9_-]+$/.test(c));
-    if (!extraClasses.length) return rendered;
-    return rendered.replace('class="th-ico ', `class="th-ico ${extraClasses.join(' ')} `);
+    if (extraClasses.length) {
+      rendered = rendered.replace('class="th-ico ', `class="th-ico ${extraClasses.join(' ')} `);
+    }
+    // 保留安全附加属性（style / title / id / role / data-*），避免带属性的 48 处图标漏转或丢样式
+    const forwarded: string[] = [];
+    for (const m of attrsRaw.matchAll(/\b(style|title|id|role|data-[a-z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+      const attrName = m[1];
+      const attrVal = m[2] ?? m[3] ?? '';
+      forwarded.push(`${attrName}="${attrVal.replace(/"/g, '&quot;')}"`);
+    }
+    if (forwarded.length) {
+      rendered = rendered.replace('<svg ', `<svg ${forwarded.join(' ')} `);
+    }
+    return rendered;
   });
 }

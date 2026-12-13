@@ -155,6 +155,15 @@ function bindCardActs(cardEl: HTMLElement): void {
   del?.addEventListener('click', () => cardEl.remove());
   copy?.addEventListener('click', () => {
     const clone = cardEl.cloneNode(true) as HTMLElement;
+    // cloneNode(true) 不会复制 textarea/select/input 的实时编辑值，须显式同步并为副本名称追加后缀防覆盖原卡
+    const origCtrls = cardEl.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input, textarea, select');
+    const cloneCtrls = clone.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input, textarea, select');
+    origCtrls.forEach((src, i) => {
+      const dst = cloneCtrls[i];
+      if (!dst) return;
+      if (dst.getAttribute('data-vf') === 'name' && src.value.trim()) dst.value = `${src.value.trim()} (副本)`;
+      else dst.value = src.value;
+    });
     cardEl.parentNode?.insertBefore(clone, cardEl.nextSibling);
     bindCardActs(clone);
   });
@@ -226,7 +235,7 @@ export function openInitLayerVisualEditor(
       <button class="th-btn th-btn-primary" id="th-ived-save" type="button"><i class="fa-solid fa-floppy-disk"></i> 保存到初始层</button>
     </div>
   </div>`;
-  openModal2(title, body, { maxWidth: 'min(920px,94vw)', reset: true });
+  openModal2(title, body, { maxWidth: 'min(920px,94vw)' });
   setTimeout(() => {
     qsa('.th-init-ved-card').forEach(cardEl => bindCardActs(cardEl as HTMLElement));
     qsa('.th-init-ved-add[data-ved-grp]').forEach(btn => {
@@ -245,10 +254,12 @@ export function openInitLayerVisualEditor(
       const grpEl = qs(`.th-init-ved-grp[data-ved-grp="${grp}"]`);
       if (!grpEl) { closeModal2(); return; }
       const next: Record<string, ManagedItemV2> = {};
-      let blank = false; let order = 0;
+      let blank = false; let dupName = ''; let order = 0;
       (grpEl.querySelectorAll('.th-init-ved-card') as NodeListOf<HTMLElement>).forEach(el => {
+        if (dupName) return;
         const name = (el.querySelector<HTMLInputElement>('.th-init-ved-name')?.value || '').trim();
         if (!name) { blank = true; return; }
+        if (Object.prototype.hasOwnProperty.call(next, name)) { dupName = name; return; }
         const tags = parseCsv(el.querySelector<HTMLInputElement>('.th-init-ved-tags')?.value || '');
         const inject = (el.querySelector<HTMLInputElement>('.th-init-ved-inject')?.value || '').trim() || undefined;
         const card: VCard = { name, tags, inject };
@@ -274,6 +285,7 @@ export function openInitLayerVisualEditor(
         next[name] = vCardToInit(card, prevMap[name]);
         next[name].order = order++;
       });
+      if (dupName) { toastr?.warning?.(`存在重名卡片「${dupName}」，请先改名后再保存`); return; }
       if (blank) { toastr?.warning?.('存在空名称卡片，已忽略未命名项'); }
       saveMap(next);
       toastr?.success?.(`已保存 ${Object.keys(next).length} 张初始卡片`);

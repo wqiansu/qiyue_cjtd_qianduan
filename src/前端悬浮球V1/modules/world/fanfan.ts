@@ -229,7 +229,7 @@ async function aiPopulate(cat: string, mode: 'incremental' | 'overwrite'): Promi
     const added = addShops(arr as Partial<FanShop>[], cat || (arr[0]?.cat || '仙膳正餐'), { isAi: true });
     thToast(`已铺 ${added.length} 家店`, 'success');
     return added.length > 0;
-  } catch (err) { thToast('铺店失败：' + (err instanceof Error ? err.message : String(err)), 'error'); return false; }
+  } catch (err) { if (err instanceof Error && err.name === 'StaleWorldRequestError') return false; thToast('铺店失败：' + (err instanceof Error ? err.message : String(err)), 'error'); return false; }
   finally { _busy = false; render(); }
 }
 
@@ -253,7 +253,7 @@ async function aiReviews(shopId: string, mode: 'incremental' | 'overwrite'): Pro
     addReviews(shopId, arr as Partial<FanReview>[], { isAi: true });
     recalcShopRating(shopId);
     thToast(`已生成 ${arr.length} 条评价`, 'success');
-  } catch (err) { thToast('生成评价失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
+  } catch (err) { if (err instanceof Error && err.name === 'StaleWorldRequestError') return; thToast('生成评价失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
   finally { _busy = false; render(); }
 }
 
@@ -275,7 +275,7 @@ async function aiNotes(mode: 'incremental' | 'overwrite'): Promise<void> {
     if (mode === 'overwrite') clearAiNotes();
     addNotes(arr as Partial<FanNote>[], { isAi: true });
     thToast(`已生成 ${arr.length} 篇探店笔记`, 'success');
-  } catch (err) { thToast('生成笔记失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
+  } catch (err) { if (err instanceof Error && err.name === 'StaleWorldRequestError') return; thToast('生成笔记失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
   finally { _busy = false; render(); }
 }
 // PLACEHOLDER_FAN_GEN_2
@@ -305,7 +305,7 @@ async function aiRank(kind: string): Promise<void> {
     }).filter((e: any) => e.shopName);
     upsertRank(kind, meta.title, mapped, obj?.note);
     thToast(`已更新「${meta.title}」`, 'success');
-  } catch (err) { thToast('生成榜单失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
+  } catch (err) { if (err instanceof Error && err.name === 'StaleWorldRequestError') return; thToast('生成榜单失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
   finally { _busy = false; render(); }
 }
 
@@ -328,7 +328,7 @@ async function aiMenu(shopId: string): Promise<void> {
     if (!Array.isArray(arr) || !arr.length) { thToast('没有生成有效菜单', 'error'); return; }
     updateShop(shopId, { dishes: arr.map((d: any) => ({ name: d.name || '菜', price: typeof d.price === 'number' ? d.price : 38, signature: d.signature, spicy: d.spicy, imgDesc: d.imgDesc })) });
     thToast('招牌菜单已更新', 'success');
-  } catch (err) { thToast('生成菜单失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
+  } catch (err) { if (err instanceof Error && err.name === 'StaleWorldRequestError') return; thToast('生成菜单失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
   finally { _busy = false; render(); }
 }
 
@@ -385,7 +385,7 @@ async function aiQuests(): Promise<void> {
     });
     if (!accepted && duplicates) { thToast(`返回 ${duplicates} 个任务均已存在，未重复添加`, 'warn'); return; }
     thToast(`新增 ${accepted} 个试吃任务${duplicates ? `，跳过 ${duplicates} 个重复任务` : ''}`, 'success');
-  } catch (err) { thToast('派任务失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
+  } catch (err) { if (err instanceof Error && err.name === 'StaleWorldRequestError') return; thToast('派任务失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
   finally { _busy = false; render(); }
 }
 
@@ -718,8 +718,10 @@ function settingsDetailHtml(): string {
       ${sliderRow('口碑真实度', '低=一片好评水军感 · 高=差评踩雷真实分化', 'thw-fan-eco-taste', s.ecoTaste)}
       ${sliderRow('网红炒作度', '低=朴实不排队 · 高=网红打卡排队落差大', 'thw-fan-eco-hype', s.ecoHype)}
       ${sliderRow('口碑黑红度', '低=温和吐槽 · 高=挂店塌房瓜与开撕激烈', 'thw-fan-eco-toxic', s.ecoToxic)}
-      ${sliderRow('色情度', '低=整体清水含蓄 · 高=隐藏菜包厢局文案直白露骨', 'thw-fan-eco-erotic', s.ecoErotic)}
-      ${sliderRow('肉欲度', '低=克制朴素 · 高=身材媚态与暧昧氛围浓墨重彩', 'thw-fan-eco-carnal', s.ecoCarnal)}
+      ${_inlineMode
+        ? `<div class="thw-set-hint">色情度 / 肉欲度已与美团主应用统一联动，请在「美团设置 → 生态浓度」调节。</div>`
+        : `${sliderRow('色情度', '低=整体清水含蓄 · 高=隐藏菜包厢局文案直白露骨', 'thw-fan-eco-erotic', s.ecoErotic)}
+      ${sliderRow('肉欲度', '低=克制朴素 · 高=身材媚态与暧昧氛围浓墨重彩', 'thw-fan-eco-carnal', s.ecoCarnal)}`}
     </div>`;
   }
   if (_setCat === 'cats') {

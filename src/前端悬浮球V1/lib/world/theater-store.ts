@@ -1,4 +1,4 @@
-import { WORLD_LS_KEYS, readWorldJson, writeWorldJson } from './world-store';
+import { WORLD_LS_KEYS, readWorldJson, writeWorldJson, readChatFloorMark, writeChatFloorMark } from './world-store';
 import type { PlayType, TheaterCarrier, LengthTier } from './theater-presets';
 
 // 段落类型：v2 主用「正文 / 玩家 / 分支 / 精排」，同时完整兼容旧存档「旁白 / 台词 / 舞台提示 / 弹幕 / NG / 彩蛋」只读显示
@@ -113,11 +113,15 @@ const CUSTOM_CARDS_KEY = '_th_world_theater_custom_v1';
 export const THEATER_DRAFT_CAP = 20;
 
 export function getTheaterConfig(): TheaterConfig {
-  return { ...CFG_DEFAULT, ...readWorldJson<Partial<TheaterConfig>>(CFG_KEY, {}) };
+  const merged = { ...CFG_DEFAULT, ...readWorldJson<Partial<TheaterConfig>>(CFG_KEY, {}) };
+  merged.lastFloor = readChatFloorMark('theater', merged.lastFloor || 0);
+  return merged;
 }
 export function saveTheaterConfig(patch: Partial<TheaterConfig>): TheaterConfig {
   const next = { ...getTheaterConfig(), ...patch };
-  writeWorldJson(CFG_KEY, next);
+  if ('lastFloor' in patch) writeChatFloorMark('theater', next.lastFloor || 0);
+  const { lastFloor: _lf, ...globalPart } = next;
+  writeWorldJson(CFG_KEY, globalPart);
   return next;
 }
 

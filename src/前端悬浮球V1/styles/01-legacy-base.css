@@ -189,30 +189,30 @@
    2) 宿主 `select / select option:not(:checked) / textarea` 会染成暗底黑边；
    3) 宿主 `input[type="checkbox"]` 与 `::before` 会叠出灰框与暗色勾选方格；
    4) 宿主 `st-tailwind.css` 的 `input:disabled, textarea:disabled { filter: brightness(0.5) }` 会把浅色禁用框压黑。 */
-:where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-tap) button,
-:where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-tap) input,
-:where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-tap) select,
-:where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-tap) textarea {
+:where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-review-edit-modal, .th-snap-inline-host, .th-snap-qr-pop-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) button,
+:where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-review-edit-modal, .th-snap-inline-host, .th-snap-qr-pop-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) input,
+:where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-review-edit-modal, .th-snap-inline-host, .th-snap-qr-pop-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) select,
+:where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-review-edit-modal, .th-snap-inline-host, .th-snap-qr-pop-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) textarea {
   color: inherit;
   font-family: inherit;
 }
-:where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-tap) select {
+:where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-review-edit-modal, .th-snap-inline-host, .th-snap-qr-pop-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) select {
   margin-bottom: 0;
   background-color: #ffffff;
   border: 1px solid #eee3eb;
   color: var(--pw-ink, #2d1b2e);
 }
-:where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-tap) select option,
-:where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-tap) select option:not(:checked) {
+:where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-review-edit-modal, .th-snap-inline-host, .th-snap-qr-pop-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) select option,
+:where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-review-edit-modal, .th-snap-inline-host, .th-snap-qr-pop-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) select option:not(:checked) {
   background-color: #ffffff;
   color: #2d1b2e;
 }
-:where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-tap) textarea {
+:where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-review-edit-modal, .th-snap-inline-host, .th-snap-qr-pop-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) textarea {
   background-color: #ffffff;
   border: 1px solid #eee3eb;
   color: var(--pw-ink, #2d1b2e);
 }
-:where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-tap) input[type="checkbox"] {
+:where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-review-edit-modal, .th-snap-inline-host, .th-snap-qr-pop-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) input[type="checkbox"] {
   outline: none;
   border: none;
   background: transparent;
@@ -224,12 +224,12 @@
   color-scheme: light;
   accent-color: var(--pw-accent, #ef6a80);
 }
-:where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-tap) input[type="checkbox"]::before {
+:where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-review-edit-modal, .th-snap-inline-host, .th-snap-qr-pop-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) input[type="checkbox"]::before {
   content: none;
   display: none;
 }
-:where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-tap) input:disabled,
-:where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-tap) textarea:disabled {
+:where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-review-edit-modal, .th-snap-inline-host, .th-snap-qr-pop-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) input:disabled,
+:where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-review-edit-modal, .th-snap-inline-host, .th-snap-qr-pop-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) textarea:disabled {
   filter: none;
 }
 
@@ -249,8 +249,8 @@
   .th-status-wrapper * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
 
-/* ===== Lucide SVG 图标基础样式（替换 FontAwesome） ===== */
-.th-status-wrapper .th-ico {
+/* ===== Lucide SVG 图标基础样式（覆盖主面板及全部 portal 浮层/弹窗/提示卡） ===== */
+:where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-hover-tip, .th-loc-hover-tip, .th-dlg-overlay, .th-toast-host, .th-fab-snap, .th-fab-panel) .th-ico {
   display: inline-block;
   width: 1em; height: 1em;
   vertical-align: -0.15em;
@@ -261,7 +261,7 @@
   stroke-linejoin: round;
   flex-shrink: 0;
 }
-.th-status-wrapper .th-ico-missing { opacity: 0.35; }
+:where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-hover-tip, .th-loc-hover-tip, .th-dlg-overlay, .th-toast-host, .th-fab-snap, .th-fab-panel) .th-ico-missing { opacity: 0.35; }
 
 /* 需求6：画廊弹窗 */
 .th-gallery-grid {
@@ -341,10 +341,10 @@
 
 /* ===== 折叠状态 ===== */
 .th-status-wrapper.collapsed .th-main-wrap { display: none; }
-.th-status-wrapper.collapsed { max-height: none; }
+.th-status-wrapper.collapsed { max-height: none; overflow: visible; }
 
 /* ===== 主内容区（可滚动） ===== */
-.th-main-wrap { flex: 1; overflow-y: auto; overflow-x: auto; position: relative; z-index: 1; contain: layout paint; }
+.th-main-wrap { flex: 1; overflow-y: auto; overflow-x: auto; position: relative; z-index: 1; contain: layout paint; container-type: inline-size; }
 .th-main-wrap::-webkit-scrollbar { width: 5px; }
 .th-main-wrap::-webkit-scrollbar-track { background: transparent; }
 .th-main-wrap::-webkit-scrollbar-thumb { background: rgba(180,160,195,0.3); border-radius: 3px; }
@@ -364,7 +364,7 @@
   padding: 14px 22px; margin-bottom: 16px;
   border-radius: var(--r-card);
   gap: 12px;
-  position: relative; z-index: 2; flex-wrap: wrap;
+  position: relative; z-index: calc(var(--z-popover, 9000) + 1); flex-wrap: wrap;
 }
 .th-topbar::after {
   content: '';
@@ -1631,16 +1631,15 @@
 /* §10.7 #1 空态拟人化:文字柔化 + 带图标的空态插画级放大 + 浮动呼吸。
    span 级(无图标,如"暂无状态")只受文字柔化;div 级(带 <i>)图标升级。 */
 .th-empty { font-size:15px;color:var(--tx3);text-align:center;padding:20px 0;line-height:1.7; }
-.th-empty i.th-ico, .th-empty > i {
+.th-empty :is(i, svg).th-ico, .th-empty > :is(i, svg) {
   display:block; margin:0 auto 12px;
   font-size:42px; width:42px; height:42px;
   color:var(--pink2);
   filter: drop-shadow(0 4px 10px rgba(255,123,157,0.2));
   animation: th-empty-float 3s ease-in-out infinite;
 }
-.th-empty i.th-ico { width:42px; height:42px; }
 /* 行内 span 空态(无图标)不浮动,保持紧凑 */
-.th-empty:not(:has(i)) { padding:8px 0; }
+.th-empty:not(:has(i, svg)) { padding:8px 0; }
 @keyframes th-empty-float {
   0%,100% { transform: translateY(0); }
   50%     { transform: translateY(-5px); }
@@ -4598,39 +4597,7 @@ textarea.th-wb-field { resize:vertical;line-height:1.55; }
 .th-status-wrapper[data-ring="static"] .th-avatar-ring,
 .th-status-wrapper[data-ring="static"] .th-modal-avatar-ring { animation: none !important; }
 
-/* P11:背景主题(4 档)— 重绑 wrapper background。
-   dream=梦幻粉雾(默认)/pure=纯净留白/star=星河暗纹/sakura=樱花粉。
-   不动 ::before(流光薄雾由 data-mist 单独控制),只换底色层。*/
-.th-status-wrapper[data-bg="dream"] {
-  background:
-    radial-gradient(ellipse at 20% 0%, rgba(255,200,220,0.45) 0%, transparent 50%),
-    radial-gradient(ellipse at 80% 100%, rgba(200,180,255,0.35) 0%, transparent 50%),
-    radial-gradient(ellipse at 50% 50%, rgba(255,240,250,0.85) 0%, transparent 70%),
-    linear-gradient(170deg, #fff8fb 0%, #fff0f7 30%, #fdf4fa 60%, #fef8fb 100%);
-}
-.th-status-wrapper[data-bg="pure"] {
-  background:
-    radial-gradient(ellipse at 50% 0%, rgba(255,255,255,0.9) 0%, transparent 60%),
-    linear-gradient(180deg, #fffafc 0%, #fffafd 100%);
-}
-.th-status-wrapper[data-bg="star"] {
-  background:
-    radial-gradient(circle at 15% 20%, rgba(200,180,255,0.5) 0%, transparent 12%),
-    radial-gradient(circle at 75% 35%, rgba(180,200,255,0.45) 0%, transparent 10%),
-    radial-gradient(circle at 40% 70%, rgba(220,180,255,0.4) 0%, transparent 14%),
-    radial-gradient(circle at 85% 80%, rgba(200,180,255,0.35) 0%, transparent 11%),
-    radial-gradient(ellipse at 50% 50%, rgba(245,235,255,0.6) 0%, transparent 75%),
-    linear-gradient(160deg, #f6f0ff 0%, #efe8fb 50%, #f4eefa 100%);
-}
-.th-status-wrapper[data-bg="sakura"] {
-  background:
-    radial-gradient(circle at 12% 18%, rgba(255,170,200,0.32) 0%, transparent 14%),
-    radial-gradient(circle at 68% 28%, rgba(255,190,210,0.28) 0%, transparent 12%),
-    radial-gradient(circle at 30% 65%, rgba(255,180,205,0.3) 0%, transparent 15%),
-    radial-gradient(circle at 82% 75%, rgba(255,175,200,0.26) 0%, transparent 13%),
-    radial-gradient(ellipse at 50% 50%, rgba(255,240,246,0.7) 0%, transparent 75%),
-    linear-gradient(170deg, #fff5f8 0%, #ffeef3 40%, #fff4f7 100%);
-}
+/* P11:背景主题已统一收口到 07-appearance-bindings.css 的 --ap-bg-img + --ap-bg-veil，此处不再硬编码覆写 */
 
 /* P11:阴影深度(3 档)— inline 已覆盖 --sh-1/2/3,但散落 box-shadow 不引用变量,
    故用属性选择器直接覆盖关键层级(wrapper 自身 / modal / 卡片 hover)的 box-shadow。
@@ -11689,6 +11656,11 @@ input[type=range].thw-thr-field { padding:0; accent-color:var(--thw-accent); }
 /* ---------- 骨架：左栏加宽给立绘，右栏改纵向两分区 ---------- */
 .th-left { flex: 0 0 400px; }
 .th-right { display: flex; flex-direction: column; gap: 14px; }
+@container (max-width: 600px) {
+  .th-main { flex-direction: column; }
+  .th-left { flex: 1 1 auto; width: 100%; }
+  .th-right { width: 100%; }
+}
 .th-stage-sec, .th-roster-sec { min-width: 0; }
 .th-roster-sec .th-section-header { cursor: pointer; }
 .th-roster-caret { color: var(--pink); font-size: 12px; transition: transform 0.28s; display: inline-flex; }

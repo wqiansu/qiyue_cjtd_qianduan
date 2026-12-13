@@ -121,7 +121,7 @@ export function addVideos(list: Partial<BiliVideo>[]): BiliVideo[] {
       title: p.title || '（无标题）', up: p.up || '路人up', upRef: p.upRef,
       duration: p.duration || '00:00', views: p.views || '0', partition: p.partition || '综合',
       coverTag: p.coverTag, coverDesc: p.coverDesc, cover: p.cover, desc: p.desc,
-      danmus: [], comments: [], favorited: false, derivedFrom: p.derivedFrom, ts: Date.now(), detailLoaded: false,
+      danmus: Array.isArray(p.danmus) ? p.danmus : [], comments: Array.isArray(p.comments) ? p.comments : [], favorited: false, derivedFrom: p.derivedFrom, ts: Date.now(), detailLoaded: false,
     };
     d.videos.unshift(v);
     added.push(v);

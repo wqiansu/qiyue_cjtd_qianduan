@@ -154,7 +154,14 @@ export function copyManagedItem(kind:ManagedKind, name:string): string|null {
   while (occupied[newName]) {
     newName = name + ` (副本${++i})`;
   }
-  addManagedItem(kind, newName, { ...src, favorite: false, lastEdited: Date.now() });
+  // 深拷贝 tags 并清空关联（避免共享数组引用或造成单向悬空关联）
+  addManagedItem(kind, newName, {
+    ...src,
+    tags: Array.isArray(src.tags) ? [...src.tags] : [],
+    links: undefined,
+    favorite: false,
+    lastEdited: Date.now(),
+  });
   return newName;
 }
 export function getCurrentManagedItems(kind:ManagedKind): Record<string,ManagedItemV2> {
@@ -169,7 +176,10 @@ export type StashKindMeta = { icon: string; label: string; order?: number };
 export function loadStashKinds(): Record<string, StashKindMeta> {
   try {
     const raw = localStorage.getItem(STASH_KINDS_STORAGE_KEY);
-    if (raw) return JSON.parse(raw) as Record<string, StashKindMeta>;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, StashKindMeta>;
+    }
   } catch(e) { void e; }
   return {};
 }
@@ -191,14 +201,28 @@ export function deleteStashKind(kindName: string): number {
   ensureManagedKindInitialized('stash-uncategorized');
   setCurrentManagedItems('stash-uncategorized', getManagedItems('stash-uncategorized'));
   const oldItems = getManagedItems(oldKind);
-  let moved = 0;
+  const movedEntries: { name: string; item: ManagedItemV2 }[] = [];
+  const taken = new Set(Object.keys(currentManagedItems['stash-uncategorized']));
   for (const [name, item] of Object.entries(oldItems)) {
     let nm = name;
     let i = 0;
-    while (currentManagedItems['stash-uncategorized'][nm]) { i++; nm = `${name} (${i})`; }
-    addManagedItem('stash-uncategorized', nm, { desc: item.desc, tags: item.tags ?? [], inject: item.inject, favorite: item.favorite, links: item.links });
-    moved++;
+    while (taken.has(nm)) { i++; nm = `${name} (${i})`; }
+    taken.add(nm);
+    movedEntries.push({
+      name: nm,
+      item: {
+        desc: item.desc,
+        tags: Array.isArray(item.tags) ? [...item.tags] : [],
+        inject: item.inject,
+        favorite: item.favorite,
+        locked: item.locked,
+        order: item.order,
+        links: item.links ? JSON.parse(JSON.stringify(item.links)) : undefined,
+      },
+    });
   }
+  const moved = movedEntries.length;
+  if (moved) addManagedItemsBulk('stash-uncategorized', movedEntries);
   // 标签定义迁移到未分类的标签命名空间（已存在则保留原定义）
   const tags = loadTags();
   const oldKindTags = tags[oldKind];
@@ -234,7 +258,10 @@ export type CollapsedByKind = Record<ManagedKind, Record<string, true>>;
 export function loadTags(): TagsByKind {
   try {
     const raw = localStorage.getItem(TAGS_STORAGE_KEY);
-    if (raw) return JSON.parse(raw) as TagsByKind;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as TagsByKind;
+    }
   } catch(e) { void e; }
   return { location: {}, event: {}, dlc: {}, 'stash-item': {}, 'stash-skill': {}, 'stash-status': {}, 'stash-clothing': {}, 'stash-uncategorized': {} };
 }
@@ -282,7 +309,10 @@ export function removeItemTag(kind: ManagedKind, itemName: string, tagName: stri
 export function loadBucketCollapsed(): CollapsedByKind {
   try {
     const raw = localStorage.getItem(GROUP_COLLAPSED_STORAGE_KEY);
-    if (raw) return JSON.parse(raw) as CollapsedByKind;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as CollapsedByKind;
+    }
   } catch(e) { void e; }
   return { location: {}, event: {}, dlc: {}, 'stash-item': {}, 'stash-skill': {}, 'stash-status': {}, 'stash-clothing': {}, 'stash-uncategorized': {} };
 }
@@ -350,11 +380,8 @@ export function mergeLinksGraphIntoLocal(graph: LinksGraph): { added: number; sk
     const nodes = graphLinks[kind] || {};
     for (const [name, node] of Object.entries(nodes)) {
       if (!items[name]) {
-        const refs: string[] = [];
-        if (node.locations) refs.push(...node.locations);
-        if (node.events) refs.push(...node.events);
-        if (node.dlcs) refs.push(...node.dlcs);
-        if (refs.length) orphans.push({ kind, field: selfField, name, refs: [...new Set(refs)] });
+        // 源节点本身在本地缺失：必须把缺失源节点自身（而非其目标列表）记入 selfField，避免建出跨类型错误占位卡
+        orphans.push({ kind, field: selfField, name, refs: [name] });
         continue;
       }
       for (const field of ['locations', 'events', 'dlcs'] as const) {
@@ -389,11 +416,13 @@ export function mergeLinksGraphIntoLocal(graph: LinksGraph): { added: number; sk
       }
     }
   }
-  for (const k of dirty) {
-    setCurrentManagedItems(k, byKind[k]);
-    saveManagedOverrides(k);
+  if (dirty.size > 0) {
+    for (const k of dirty) {
+      setCurrentManagedItems(k, byKind[k]);
+      saveManagedOverrides(k);
+    }
+    saveLinksGraph();
   }
-  saveLinksGraph();
   return { added, skipped, orphans };
 }
 

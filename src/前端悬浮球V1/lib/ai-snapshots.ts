@@ -34,7 +34,8 @@ export function pushSnapshot(kind: ManagedKind, names: string[], label: string):
     oldItem: items[name] ? JSON.parse(JSON.stringify(items[name])) as ManagedItemV2 : null,
   }));
   const list = read();
-  list.unshift({ ts: Date.now(), label, kind, snapshots });
+  const ts = Math.max(Date.now(), (list[0]?.ts ?? 0) + 1);
+  list.unshift({ ts, label, kind, snapshots });
   write(list);
 }
 

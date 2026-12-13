@@ -518,7 +518,10 @@ export async function archiveToPool(
   rememberSources(item.id, sourceItems);
   p.sources[appId] = (p.sources[appId] || 0) + 1;
   savePool(p);
-  if (summarize) await cascadePoolCompress(cid, summarize);
+  if (summarize) {
+    try { await cascadePoolCompress(cid, summarize); }
+    catch (e) { console.warn('[memory] cascadePoolCompress failed after shortterm commit; will retry next cycle', e); }
+  }
   return getPool(cid);
 }
 // 内容类 app 的轻互动直接补一条经历（不调 AI、不重复），如「在 B 站给 ta 的视频点了赞并投币」。

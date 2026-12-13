@@ -20,7 +20,7 @@ import {
 } from '../lib/managed-store';
 import { qs, qsa, esc } from '../lib/dom-utils';
 import { restoreWorldRaw, getWorldStorageKeys } from '../lib/world/world-store';
-import { thChoose } from '../lib/world/ui-kit';
+import { thChoose, thConfirm } from '../lib/world/ui-kit';
 import { safeGetWorldbook, safeUpdateWorldbookWith } from '../lib/tavern-api';
 import { openModal2, closeModal2, closeAllModal2 } from '../lib/status-bar-bridge';
 import { centerNav, registerCenterPage } from '../lib/settings-center';
@@ -32,7 +32,6 @@ import {
   type ParsedImport,
   createInitialWorldbookEntry,
   openDiffPreviewModal,
-  openReadInitialConfirmModal,
   readInitialDataFromWorldbook,
   mergeInitialDataIntoLocal,
   setInitialItemsForKind,
@@ -130,15 +129,9 @@ export function autoSeedInitialWorldbookData(): Promise<boolean> {
       const sig = entries.map(e => `${e.key}:${e.cardCount}:${e.instances.reduce((s, i) => s + (i.content?.length || 0), 0)}`).join('|');
       let store: Record<string, { sig: string; at: number }> = {};
       try { store = JSON.parse(localStorage.getItem(LS_INIT_WB_SEEDED) || '{}') || {}; } catch { store = {}; }
-      const hasAnyLocal =
-        Object.keys(getManagedItems('location')).length > 0 ||
-        Object.keys(getManagedItems('event')).length > 0 ||
-        Object.keys(getManagedItems('dlc')).length > 0;
-      const hasAnyInit =
-        getInitCardCount('location') > 0 ||
-        getInitCardCount('event') > 0 ||
-        getInitCardCount('dlc') > 0;
-      if (store[bookKey]?.sig === sig && hasAnyLocal && hasAnyInit) {
+      const hasAnyLocal = INIT_CARD_KINDS.some(k => Object.keys(getManagedItems(k)).length > 0);
+      const hasAnyInit = INIT_CARD_KINDS.some(k => getInitCardCount(k) > 0);
+      if (store[bookKey]?.sig === sig && (hasAnyLocal || hasAnyInit)) {
         return false;
       }
 
@@ -683,12 +676,22 @@ async function factoryResetManaged(): Promise<void> {
   resetManagedMemoryCache();
   const parsed = await readInitialDataFromWorldbook();
   const r = await mergeInitialDataIntoLocal(parsed);
+  try {
+    const graph = await readLinksGraphFromWorldbook();
+    if (Object.values(graph.links || {}).some(m => Object.keys(m).length > 0)) mergeLinksGraphIntoLocal(graph);
+  } catch (e) { console.warn('[init-manager] 恢复出厂重建关联图失败', e); }
   toastr?.success?.(`已恢复出厂：重新构建 ${r.added} 张卡片${r.skipped ? `，跳过 ${r.skipped}` : ''}`);
   await openInitManager();
 }
 
 function openFactoryResetConfirm(): void {
-  openReadInitialConfirmModal('（清空所有 managed 卡片，保留标签/外观/类别定义，再重读初始数据重建）', async () => {
+  void thConfirm({
+    title: '确认恢复出厂设置？',
+    message: '将清空当前所有本地资产与储藏间卡片（保留标签/外观/自定义类别），再从世界书初始条目重新构建。已有本地修改会被覆盖，确定继续？',
+    confirmText: '确认重置',
+    danger: true,
+  }).then(async ok => {
+    if (!ok) return;
     try { await factoryResetManaged(); } catch (e) { console.warn('[init-manager]factoryReset失败', e); toastr?.error?.('恢复出厂失败：' + (e as Error).message); void openInitManager(); }
   });
 }
@@ -698,7 +701,8 @@ function openFactoryResetConfirm(): void {
 // 实时 → 初始：把某 kind 的实时卡片整体写入初始卡片层（覆盖该类基线）。
 function liveToInit(kind: RowKind): void {
   if (kind === 'links') {
-    openReadInitialConfirmModal('把实时关联图写入「初始卡片」层（覆盖初始关联基线）', async () => {
+    void thConfirm({ title: '覆盖初始关联基线？', message: '将把实时关联图整体写入「初始卡片」层，覆盖当前初始关联基线。', confirmText: '确认覆盖', danger: true }).then(async ok => {
+      if (!ok) return;
       setInitLinks(loadLinksGraph());
       toastr?.success?.('已把实时关联图写入初始卡片层');
       await refresh();
@@ -707,7 +711,8 @@ function liveToInit(kind: RowKind): void {
   }
   const live = getManagedItems(kind);
   const n = Object.keys(live).length;
-  openReadInitialConfirmModal(`把 ${n} 张「${ROW_LABEL[kind]}」实时卡片写入初始卡片层（覆盖该类初始基线）`, async () => {
+  void thConfirm({ title: `覆盖「${ROW_LABEL[kind]}」初始基线？`, message: `将把 ${n} 张实时卡片写入初始卡片层，直接覆盖该类原有初始基线。`, confirmText: '确认覆盖', danger: true }).then(async ok => {
+    if (!ok) return;
     setInitCards(kind, deepCloneMap(live));
     toastr?.success?.(`已写入初始卡片层：${ROW_LABEL[kind]} ${n} 张`);
     await refresh();
@@ -771,7 +776,8 @@ async function initToLive(kind: RowKind): Promise<void> {
 // 初始 → 世界书：把某 kind 的初始卡片覆盖写出到世界书 [初始] 条目（储藏间只动该子类分组）。
 function initToWb(kind: RowKind): void {
   if (kind === 'links') {
-    openReadInitialConfirmModal('把初始卡片层的关联图覆盖写入世界书 [初始·关联]', async () => {
+    void thConfirm({ title: '覆盖写入世界书 [初始·关联]？', message: '将把初始卡片层的关联图覆盖写入世界书 [初始·关联] 条目。', confirmText: '确认覆盖写出', danger: true }).then(async ok => {
+      if (!ok) return;
       const g = getInitLinks();
       if (!g) { toastr?.info?.('初始卡片层暂无关联图'); return; }
       try {
@@ -784,7 +790,8 @@ function initToWb(kind: RowKind): void {
   }
   const initMap = getInitCards(kind);
   const n = Object.keys(initMap).length;
-  openReadInitialConfirmModal(`把 ${n} 张「${ROW_LABEL[kind]}」初始卡片覆盖写入世界书 ${INITIAL_ENTRY_NAMES[wbEntryKeyOf(kind)]} 条目`, async () => {
+  void thConfirm({ title: `覆盖写出世界书 ${INITIAL_ENTRY_NAMES[wbEntryKeyOf(kind)]}？`, message: `将把 ${n} 张「${ROW_LABEL[kind]}」初始卡片覆盖写入世界书条目，原世界书初始数据将被替换。`, confirmText: '确认覆盖写出', danger: true }).then(async ok => {
+    if (!ok) return;
     try {
       const items = managedMapToInitialItems(initMap);
       const r = await setInitialItemsForKind(kind, items);
@@ -797,27 +804,27 @@ function initToWb(kind: RowKind): void {
 // 世界书 → 初始：从世界书 [初始] 条目读入初始卡片层（覆盖该类）。
 async function wbToInit(kind: RowKind): Promise<void> {
   if (kind === 'links') {
-    openReadInitialConfirmModal('从世界书 [初始·关联] 读入初始卡片层（覆盖初始关联基线）', async () => {
-      try {
-        const g = await readLinksGraphFromWorldbook();
-        setInitLinks(g);
-        toastr?.success?.('已从世界书读入初始关联图');
-        await refresh();
-      } catch (e) { toastr?.error?.('读取关联图失败：' + (e as Error).message); }
-    });
+    const ok = await thConfirm({ title: '从世界书覆盖初始关联？', message: '将从世界书 [初始·关联] 读入并覆盖当前初始卡片层的关联基线。', confirmText: '确认覆盖', danger: true });
+    if (!ok) return;
+    try {
+      const g = await readLinksGraphFromWorldbook();
+      setInitLinks(g);
+      toastr?.success?.('已从世界书读入初始关联图');
+      await refresh();
+    } catch (e) { toastr?.error?.('读取关联图失败：' + (e as Error).message); }
     return;
   }
-  openReadInitialConfirmModal(`从世界书 ${INITIAL_ENTRY_NAMES[wbEntryKeyOf(kind)]} 条目读入「${ROW_LABEL[kind]}」初始卡片层（覆盖该类）`, async () => {
-    try {
-      const parsed = await readInitialDataFromWorldbook();
-      const items = parsed.byKind[kind] || [];
-      const map: Record<string, ManagedItemV2> = {};
-      for (const { name, item } of items) map[name] = item;
-      setInitCards(kind, map);
-      toastr?.success?.(`已读入初始卡片层：${ROW_LABEL[kind]} ${items.length} 张`);
-      await refresh();
-    } catch (e) { toastr?.error?.('读取世界书失败：' + (e as Error).message); }
-  });
+  const ok = await thConfirm({ title: `从世界书覆盖「${ROW_LABEL[kind]}」初始基线？`, message: `将从世界书 ${INITIAL_ENTRY_NAMES[wbEntryKeyOf(kind)]} 条目读入并覆盖当前初始卡片层。`, confirmText: '确认覆盖', danger: true });
+  if (!ok) return;
+  try {
+    const parsed = await readInitialDataFromWorldbook();
+    const items = parsed.byKind[kind] || [];
+    const map: Record<string, ManagedItemV2> = {};
+    for (const { name, item } of items) map[name] = item;
+    setInitCards(kind, map);
+    toastr?.success?.(`已读入初始卡片层：${ROW_LABEL[kind]} ${items.length} 张`);
+    await refresh();
+  } catch (e) { toastr?.error?.('读取世界书失败：' + (e as Error).message); }
 }
 
 // kind → 它在世界书里所属的初始条目 EntryKey（储藏间 4 子类都归 'stash'）
@@ -985,13 +992,18 @@ async function exportFullPack(): Promise<void> {
   } catch (e) { console.warn('[init-manager] exportFullPack', e); toastr?.error?.('导出整包失败：' + (e as Error).message); }
 }
 
-function importFullPack(pack: any): Promise<void> {
-  return new Promise((resolve) => {
-    if (!pack || pack.format !== FULL_PACK_FORMAT) { toastr?.warning?.('文件不是合法的整包（format 不符）'); resolve(); return; }
-    const lsN = pack.ls ? Object.keys(pack.ls).length : 0;
-    const initN = pack.initEntries ? Object.keys(pack.initEntries).length : 0;
-    openReadInitialConfirmModal(`导入整包将覆盖当前的本地存储（${lsN} 块）与世界书 ${initN} 个 [初始] 条目。建议先「导出整包」备份当前数据`, async () => {
-      try {
+async function importFullPack(pack: any): Promise<void> {
+  if (!pack || pack.format !== FULL_PACK_FORMAT) { toastr?.warning?.('文件不是合法的整包（format 不符）'); return; }
+  const lsN = pack.ls ? Object.keys(pack.ls).length : 0;
+  const initN = pack.initEntries ? Object.keys(pack.initEntries).length : 0;
+  const ok = await thConfirm({
+    title: '确认覆盖导入整包？',
+    message: `导入整包将直接覆盖当前的本地存储（${lsN} 块）与世界书 ${initN} 个 [初始] 条目。建议先「导出整包」备份当前数据。`,
+    confirmText: '确认覆盖导入',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
         if (pack.ls) {
           const API_SECRET_KEYS = new Set(['_th_world_api_v1', '_th_api_presets_v1']);
           for (const [k, data] of Object.entries(pack.ls)) {
@@ -1035,9 +1047,6 @@ function importFullPack(pack: any): Promise<void> {
         closeAllModal2();
         void openInitManager();
       } catch (e) { console.warn('[init-manager] importFullPack', e); toastr?.error?.('导入整包失败：' + (e as Error).message); }
-      resolve();
-    });
-  });
 }
 
 // ==================== 事件委托绑定 ====================

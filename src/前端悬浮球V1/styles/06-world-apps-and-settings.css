@@ -8672,55 +8672,9 @@
 
 /* 窄窗：两栏落单列，色板 6 列→5 列，背景 4 列→3 列 */
 /* ════════════════════════════════════════════════════════════════════════
-   14. 背景主题：8 档重绘（原版四档是「粉紫大渐层」，在 1080p 下像脏了的
-   粉布；这里改成「局部光斑 + 冷调近白底」，每档只有 2-3 层，成本低）
+   14. 背景主题已统一收口到 07-appearance-bindings.css（--ap-bg-img + --ap-bg-veil + --ap-bg-size）
+   此处不再用高特异性 [data-bg="..."] 覆写 background，避免压掉背景浓度滑块
    ════════════════════════════════════════════════════════════════════════ */
-.th-status-wrapper[data-bg="dream"] {
-  background:
-    radial-gradient(120% 90% at 12% 0%, #ffe4ee 0%, transparent 58%),
-    radial-gradient(100% 80% at 92% 100%, #eee1ff 0%, transparent 60%),
-    linear-gradient(168deg, #fffafc 0%, #fdf3f9 60%, #fff9fc 100%);
-}
-.th-status-wrapper[data-bg="pure"] {
-  background:
-    radial-gradient(120% 80% at 50% 0%, #ffffff 0%, transparent 62%),
-    linear-gradient(180deg, #fdfbfd 0%, #fbf8fc 100%);
-}
-.th-status-wrapper[data-bg="sakura"] {
-  background:
-    radial-gradient(70% 50% at 18% 16%, rgba(255,178,205,.42) 0%, transparent 60%),
-    radial-gradient(60% 46% at 82% 74%, rgba(255,196,214,.36) 0%, transparent 62%),
-    linear-gradient(170deg, #fff6f9 0%, #ffeef4 52%, #fff6f9 100%);
-}
-.th-status-wrapper[data-bg="star"] {
-  background:
-    radial-gradient(46% 34% at 76% 22%, rgba(186,170,255,.42) 0%, transparent 62%),
-    radial-gradient(40% 30% at 22% 78%, rgba(150,190,255,.34) 0%, transparent 64%),
-    linear-gradient(160deg, #f8f2ff 0%, #f0eafb 55%, #f7f2fc 100%);
-}
-.th-status-wrapper[data-bg="dusk"] {
-  background:
-    radial-gradient(70% 52% at 84% 8%, rgba(255,170,190,.34) 0%, transparent 62%),
-    radial-gradient(72% 56% at 8% 92%, rgba(150,145,220,.3) 0%, transparent 64%),
-    linear-gradient(166deg, #fdf4f8 0%, #f6ecf6 50%, #f3ecf7 100%);
-}
-.th-status-wrapper[data-bg="mint"] {
-  background:
-    radial-gradient(70% 54% at 16% 10%, rgba(175,232,214,.4) 0%, transparent 62%),
-    radial-gradient(64% 50% at 88% 86%, rgba(190,225,246,.34) 0%, transparent 64%),
-    linear-gradient(170deg, #f8fdfb 0%, #f1faf7 60%, #f9fdfb 100%);
-}
-.th-status-wrapper[data-bg="paper"] {
-  background:
-    radial-gradient(circle at 1px 1px, rgba(180,150,170,.12) 1px, transparent 0) 0 0 / 14px 14px,
-    linear-gradient(172deg, #fdfaf9 0%, #fbf7f8 100%);
-}
-.th-status-wrapper[data-bg="cloud"] {
-  background:
-    radial-gradient(74% 56% at 12% 6%, rgba(186,216,248,.4) 0%, transparent 62%),
-    radial-gradient(70% 54% at 92% 92%, rgba(206,200,246,.32) 0%, transparent 64%),
-    linear-gradient(168deg, #f9fbfe 0%, #f3f7fd 58%, #fafcff 100%);
-}
 
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -10463,8 +10417,13 @@
    派生色 + 饱和度三组，右「底色」只有 7 个色卡 + 玻璃强度两组，实测左右
    底边差 15px；下面「版式|形态」差 10px。改成 stretch，短的那一栏卡片
    跟齐高边，多出来的空白留在卡内底部，比一张矮一截的卡好看。          */
-.th-modal-2.th-center .th-ap-duo { align-items: stretch; }
+.th-modal-2.th-center .th-ap-duo {
+  align-items: stretch;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+}
 .th-modal-2.th-center .th-ap-duo > .th-ap-sec { display: flex; flex-direction: column; }
+.th-modal-2.th-center .th-ap-bgs { grid-template-columns: repeat(auto-fit, minmax(min(92px, 100%), 1fr)); }
+.th-modal-2.th-center .th-ap-presets { grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); }
 
 /* ── 29.2 底色卡：纯白 / 樱雾 / 星河 三张在白卡里分不出来 ─────────────
    底色卡缩略块 40px 高，原边框 #f2e9ef 是为「放在灰底上」选的；

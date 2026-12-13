@@ -1,4 +1,4 @@
-import { WORLD_LS_KEYS, readWorldJson, readWorldRaw, writeWorldJson, hasPendingWorldWrite } from './world-store';
+import { WORLD_LS_KEYS, readWorldJson, readWorldRaw, writeWorldJson, hasPendingWorldWrite, readChatFloorMark, writeChatFloorMark } from './world-store';
 
 export type EvoSource = 'npc' | 'contact' | 'custom' | 'world';
 export type EvoWbRef = { book: string; uid: number; name: string };
@@ -151,16 +151,22 @@ let _cfgCache: EvoConfig | null = null;
 let _cfgRaw: string | null | undefined = null;
 export function getEvoConfig(): EvoConfig {
   const raw = readWorldRaw(EVO_CFG_KEY);
-  if (raw === undefined && _cfgCache) return _cfgCache;
-  if (_cfgCache && !hasPendingWorldWrite(EVO_CFG_KEY) && raw === _cfgRaw) return _cfgCache;
-  _cfgRaw = raw;
-  const parsed = readWorldJson<Partial<EvoConfig>>(EVO_CFG_KEY, {});
-  _cfgCache = { ...DEFAULT_EVO_CONFIG, ...(parsed || {}) };
-  if (!Array.isArray(_cfgCache.globalWbRefs)) _cfgCache.globalWbRefs = [];
-  return _cfgCache;
+  let base: EvoConfig;
+  if (raw === undefined && _cfgCache) base = _cfgCache;
+  else if (_cfgCache && !hasPendingWorldWrite(EVO_CFG_KEY) && raw === _cfgRaw) base = _cfgCache;
+  else {
+    _cfgRaw = raw;
+    const parsed = readWorldJson<Partial<EvoConfig>>(EVO_CFG_KEY, {});
+    _cfgCache = { ...DEFAULT_EVO_CONFIG, ...(parsed || {}) };
+    if (!Array.isArray(_cfgCache.globalWbRefs)) _cfgCache.globalWbRefs = [];
+    base = _cfgCache;
+  }
+  const floor = typeof readChatFloorMark === 'function' ? readChatFloorMark('evo', base.lastFloor || 0) : (base.lastFloor || 0);
+  return { ...base, lastFloor: floor };
 }
 export function saveEvoConfig(patch: Partial<EvoConfig>): EvoConfig {
   const next = { ...getEvoConfig(), ...patch };
+  if ('lastFloor' in patch && typeof writeChatFloorMark === 'function') writeChatFloorMark('evo', next.lastFloor || 0);
   _cfgCache = next;
   _cfgRaw = writeWorldJson(EVO_CFG_KEY, next) ? readWorldRaw(EVO_CFG_KEY) : undefined;
   return next;

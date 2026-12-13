@@ -913,7 +913,7 @@ async function genSchedule(targetDate?: string): Promise<boolean> {
     }
     thToast('生成结果解析失败', 'error');
     return false;
-  } catch (e) { console.error('[cal] genSchedule', e); thToast('生成失败，请检查 API 设置', 'error'); return false; }
+  } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return false; console.error('[cal] genSchedule', e); thToast('生成失败，请检查 API 设置', 'error'); return false; }
   finally { _busy = false; render(); }
 }
 
@@ -955,7 +955,7 @@ async function genFestival(): Promise<void> {
       })).filter((x: any) => x.title));
       thToast(added > 0 ? `提取到 ${added} 个本世界节日` : '没有新节日（可能都已存在）', added > 0 ? 'success' : 'info');
     } else thToast('生成结果解析失败', 'error');
-  } catch (e) { console.error('[cal] genFestival', e); thToast('生成失败，请检查 API 设置', 'error'); }
+  } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[cal] genFestival', e); thToast('生成失败，请检查 API 设置', 'error'); }
   finally { _busy = false; render(); }
 }
 

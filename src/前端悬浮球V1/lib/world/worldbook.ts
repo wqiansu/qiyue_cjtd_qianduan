@@ -117,14 +117,19 @@ function ensureCacheInvalidation(): void {
     }
   } catch { /* ignore */ }
 }
+let _cacheEpoch = 0;
 export async function loadEntriesCached(book: string): Promise<WbEntryLite[]> {
   ensureCacheInvalidation();
   if (_entryCache[book]) return _entryCache[book];
   const pending = _inflightEntries.get(book);
   if (pending) return pending;
+  const epoch = _cacheEpoch;
   const req = (async () => {
     const e = await fetchWorldbookEntriesRaw(book);
-    if (e) { _entryCache[book] = e; return e; }
+    if (e) {
+      if (epoch === _cacheEpoch) _entryCache[book] = e;
+      return e;
+    }
     return [];
   })();
   _inflightEntries.set(book, req);
@@ -135,6 +140,7 @@ export async function loadEntriesCached(book: string): Promise<WbEntryLite[]> {
   }
 }
 export function clearEntryCache(): void {
+  _cacheEpoch++;
   for (const k of Object.keys(_entryCache)) delete _entryCache[k];
   _inflightEntries.clear();
 }

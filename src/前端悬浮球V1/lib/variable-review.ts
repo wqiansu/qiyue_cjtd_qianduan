@@ -54,28 +54,63 @@ const SNAPSHOT_MAX = 10;
 // ============ 依赖注入 ============
 let getMvu: () => any = () => null;
 let getCurrentMessageId: () => number = () => -1;
+let getChatId: () => string = () => '';
+let readStatDataHook: (() => Record<string, any> | null) | null = null;
+let writeStatDataHook: ((nextStatData: Record<string, any>) => Promise<boolean> | boolean) | null = null;
 let onWriteback: () => void = () => {};
+
+function hashChatSlot(chatId: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < chatId.length; i++) {
+    h ^= chatId.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return 'c' + (h >>> 0).toString(36);
+}
+
+function scopedReviewKey(base: string): string {
+  let cid = '';
+  try { cid = String(getChatId?.() || '').trim(); } catch { cid = ''; }
+  if (!cid) {
+    try {
+      const g = (typeof window !== 'undefined' ? window : globalThis) as any;
+      for (const r of [g, g?.parent, g?.top].filter(Boolean)) {
+        const id = r?.SillyTavern?.getCurrentChatId?.();
+        if (typeof id === 'string' && id.trim()) { cid = id.trim(); break; }
+      }
+    } catch { /* ignore */ }
+  }
+  return cid ? `${base}::${hashChatSlot(cid)}` : base;
+}
 
 export function configureReview(opts: {
   getMvu: () => any;
   getCurrentMessageId: () => number;
+  getChatId?: () => string;
+  readStatData?: () => Record<string, any> | null;
+  writeStatData?: (nextStatData: Record<string, any>) => Promise<boolean> | boolean;
   onWriteback?: () => void;
 }): void {
   getMvu = opts.getMvu;
   getCurrentMessageId = opts.getCurrentMessageId;
+  if (opts.getChatId) getChatId = opts.getChatId;
+  readStatDataHook = opts.readStatData || null;
+  writeStatDataHook = opts.writeStatData || null;
   if (opts.onWriteback) onWriteback = opts.onWriteback;
   loadFromStorage();
 }
 
-// ============ 持久化 ============
+// ============ 持久化（按聊天 ID 隔离，防跨聊污染队列与快照） ============
 function loadFromStorage(): void {
+  reviewQueue = [];
+  snapshotQueue = [];
   try {
-    const r = localStorage.getItem(LS_REVIEW_KEY);
+    const r = localStorage.getItem(scopedReviewKey(LS_REVIEW_KEY));
     if (r) reviewQueue = JSON.parse(r);
     if (!Array.isArray(reviewQueue)) reviewQueue = [];
   } catch (e) { void e; reviewQueue = []; }
   try {
-    const s = localStorage.getItem(LS_SNAPSHOT_KEY);
+    const s = localStorage.getItem(scopedReviewKey(LS_SNAPSHOT_KEY));
     if (s) snapshotQueue = JSON.parse(s);
     if (!Array.isArray(snapshotQueue)) snapshotQueue = [];
   } catch (e) { void e; snapshotQueue = []; }
@@ -84,13 +119,13 @@ function loadFromStorage(): void {
 function saveReviewToStorage(): void {
   try {
     const persisted = reviewQueue.slice(-REVIEW_PERSIST_MAX);
-    localStorage.setItem(LS_REVIEW_KEY, JSON.stringify(persisted));
+    localStorage.setItem(scopedReviewKey(LS_REVIEW_KEY), JSON.stringify(persisted));
   } catch (e) { void e; }
 }
 
 function saveSnapshotToStorage(): void {
   try {
-    localStorage.setItem(LS_SNAPSHOT_KEY, JSON.stringify(snapshotQueue));
+    localStorage.setItem(scopedReviewKey(LS_SNAPSHOT_KEY), JSON.stringify(snapshotQueue));
   } catch (e) { void e; }
 }
 
@@ -187,34 +222,81 @@ export function approveAllPending(beforeMessageId?: number): void {
   notify();
 }
 
+// 驳回新增叶子后向上修剪空的子对象（如 NPC.角色.当前状态.某状态={}），但不删除顶层/固定集合容器
+const PROTECTED_CONTAINERS = new Set(['主角', 'NPC', '世界', '当前状态', '物品', '技能', '衣物', '属性', '关系']);
+function unsetAndPrune(statData: Record<string, any>, target: string | string[]): void {
+  _unset(statData, target);
+  if (!Array.isArray(target) || target.length < 2) return;
+  for (let len = target.length - 1; len >= 2; len--) {
+    const parentSegs = target.slice(0, len);
+    const parentKey = parentSegs[parentSegs.length - 1];
+    if (PROTECTED_CONTAINERS.has(parentKey)) break;
+    let cur: any = statData;
+    for (const seg of parentSegs) {
+      if (!cur || typeof cur !== 'object') { cur = null; break; }
+      cur = cur[seg];
+    }
+    if (cur && typeof cur === 'object' && !Array.isArray(cur) && Object.keys(cur).length === 0) {
+      _unset(statData, parentSegs);
+    } else {
+      break;
+    }
+  }
+}
+
+async function mutateStatData(mutator: (statData: Record<string, any>) => void): Promise<boolean> {
+  const mvu = getMvu();
+  const msgId = getCurrentMessageId();
+  // 优先走宿主注入的作用域感知读写（支持 message 与 chat 作用域及非 MVU 回退）
+  if (readStatDataHook && writeStatDataHook) {
+    try {
+      const cur = readStatDataHook();
+      if (cur && typeof cur === 'object') {
+        const next = JSON.parse(JSON.stringify(cur));
+        mutator(next);
+        const ok = await writeStatDataHook(next);
+        if (ok !== false) {
+          setReviewBaseline(next);
+          onWriteback();
+          return true;
+        }
+      }
+    } catch (e) {
+      console.warn('[review] scoped stat_data writeback failed', e);
+    }
+  }
+  if (!mvu?.getMvuData || !mvu?.replaceMvuData || msgId < 0) return false;
+  try {
+    const currentData = mvu.getMvuData({ type: 'message', message_id: msgId });
+    if (!currentData || typeof currentData !== 'object') return false;
+    if (!currentData.stat_data || typeof currentData.stat_data !== 'object') currentData.stat_data = {};
+    mutator(currentData.stat_data);
+    await mvu.replaceMvuData(currentData, { type: 'message', message_id: msgId });
+    setReviewBaseline(currentData.stat_data);
+    onWriteback();
+    return true;
+  } catch (e) {
+    console.warn('[review] MVU writeback failed', e);
+    return false;
+  }
+}
+
 export async function rejectAllPending(): Promise<void> {
   const pending = getPendingItems();
   if (!pending.length) return;
   const ids = new Set(pending.map(i => i.id));
-  const mvu = getMvu();
-  const msgId = getCurrentMessageId();
-  if (!mvu?.getMvuData || !mvu?.replaceMvuData || msgId < 0) {
-    pending.forEach(i => { i.status = 'rejected'; });
-    reviewQueue = reviewQueue.filter(i => !ids.has(i.id));
-    saveReviewToStorage();
-    notify();
-    return;
-  }
-  await withReviewGuard(async () => {
-    const currentData = mvu.getMvuData({ type: 'message', message_id: msgId });
-    if (!currentData || typeof currentData !== 'object') return;
-    if (!currentData.stat_data || typeof currentData.stat_data !== 'object') currentData.stat_data = {};
-    const statData = currentData.stat_data;
+  const ok = await withReviewGuard(() => mutateStatData((statData) => {
     [...pending].reverse().forEach(i => {
       const target = i.pathSegs?.length ? i.pathSegs : i.path;
-      if (i.oldValue === undefined) _unset(statData, target);
+      if (i.oldValue === undefined) unsetAndPrune(statData, target);
       else _set(statData, target, i.oldValue);
     });
-    await mvu.replaceMvuData(currentData, { type: 'message', message_id: msgId });
-    setReviewBaseline(currentData.stat_data);
-    pending.forEach(i => { i.status = 'rejected'; });
-    onWriteback();
-  });
+  }));
+  if (!ok) {
+    try { (window as any).toastr?.error?.('变量写回失败，已保留待审核项（请检查当前聊天变量作用域）'); } catch { /* ignore */ }
+    return;
+  }
+  pending.forEach(i => { i.status = 'rejected'; });
   reviewQueue = reviewQueue.filter(i => !ids.has(i.id));
   saveReviewToStorage();
   notify();
@@ -233,29 +315,18 @@ export async function applyReviewItem(
     removeItemFromQueue(id);
     return;
   }
-  const mvu = getMvu();
-  const msgId = getCurrentMessageId();
-  if (!mvu?.getMvuData || !mvu?.replaceMvuData || msgId < 0) {
-    item.status = action === 'reject' ? 'rejected' : 'edited';
-    if (action === 'edit') item.editedValue = editedValue;
-    removeItemFromQueue(id);
-    return;
-  }
-  await withReviewGuard(async () => {
-    const currentData = mvu.getMvuData({ type: 'message', message_id: msgId });
-    if (!currentData || typeof currentData !== 'object') return;
-    if (!currentData.stat_data || typeof currentData.stat_data !== 'object') currentData.stat_data = {};
-    const statData = currentData.stat_data;
+  const ok = await withReviewGuard(() => mutateStatData((statData) => {
     const newValue = action === 'reject' ? item.oldValue : editedValue;
     const target = item.pathSegs?.length ? item.pathSegs : item.path;
-    if (action === 'reject' && newValue === undefined) _unset(statData, target);
+    if (action === 'reject' && newValue === undefined) unsetAndPrune(statData, target);
     else _set(statData, target, newValue);
-    await mvu.replaceMvuData(currentData, { type: 'message', message_id: msgId });
-    setReviewBaseline(currentData.stat_data);
-    item.status = action === 'reject' ? 'rejected' : 'edited';
-    if (action === 'edit') item.editedValue = editedValue;
-    onWriteback();
-  });
+  }));
+  if (!ok) {
+    try { (window as any).toastr?.error?.('变量写回失败，未变更当前条目'); } catch { /* ignore */ }
+    return;
+  }
+  item.status = action === 'reject' ? 'rejected' : 'edited';
+  if (action === 'edit') item.editedValue = editedValue;
   removeItemFromQueue(id);
 }
 
@@ -291,27 +362,30 @@ export function deleteSnapshot(id: string): void {
 export async function restoreSnapshot(id: string): Promise<void> {
   const snap = snapshotQueue.find(s => s.id === id);
   if (!snap) return;
-  const mvu = getMvu();
   const msgId = getCurrentMessageId();
-  if (!mvu?.getMvuData || !mvu?.replaceMvuData || msgId < 0) return;
-  await withReviewGuard(async () => {
-    const currentData = mvu.getMvuData({ type: 'message', message_id: msgId });
+  const ok = await withReviewGuard(async () => {
     // 覆盖前自动保留一份当前状态保护快照，防止误操作回滚丢失最新数据（与 addSnapshot 同序：最新在队尾）
-    if (currentData?.stat_data) {
+    let curStat: any = null;
+    try { curStat = readStatDataHook ? readStatDataHook() : getMvu()?.getMvuData?.({ type: 'message', message_id: msgId })?.stat_data; } catch { curStat = null; }
+    if (curStat && typeof curStat === 'object') {
       snapshotQueue.push({
         id: 'snap_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         messageId: msgId,
         timestamp: Date.now(),
-        stat_data: JSON.parse(JSON.stringify(currentData.stat_data)),
+        stat_data: JSON.parse(JSON.stringify(curStat)),
       });
       if (snapshotQueue.length > SNAPSHOT_MAX) snapshotQueue = snapshotQueue.slice(-SNAPSHOT_MAX);
       saveSnapshotToStorage();
     }
-    const newData = { ...currentData, stat_data: JSON.parse(JSON.stringify(snap.stat_data)) };
-    await mvu.replaceMvuData(newData, { type: 'message', message_id: msgId });
-    setReviewBaseline(newData.stat_data);
-    onWriteback();
+    const targetData = JSON.parse(JSON.stringify(snap.stat_data));
+    return mutateStatData((statData) => {
+      for (const k of Object.keys(statData)) delete statData[k];
+      Object.assign(statData, targetData);
+    });
   });
+  if (!ok) {
+    try { (window as any).toastr?.error?.('快照恢复失败，未能写回当前聊天变量'); } catch { /* ignore */ }
+  }
   notify();
 }
 

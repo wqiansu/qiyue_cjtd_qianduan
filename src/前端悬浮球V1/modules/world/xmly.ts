@@ -146,7 +146,8 @@ function ecoDirective(): string {
       ],
     },
   ]);
-  const flirtLine = `- 声优主动撩你频率：${['几乎不主动撩你，保持节目本分', '偶尔顺势撩你一两句', '正常热络，来往有暧昧火花', '经常主动撩你、语态黏人', '高频热烈地贴耳撩拨，满是暧昧勾引'][Math.max(0, Math.min(4, (s.hostFlirt || 3) - 1))]}`;
+  const flirtVal = Number.isFinite(s.hostFlirt) ? s.hostFlirt : 3;
+  const flirtLine = `- 声优主动撩你频率：${['几乎不主动撩你，保持节目本分', '偶尔顺势撩你一两句', '正常热络，来往有暧昧火花', '经常主动撩你、语态黏人', '高频热烈地贴耳撩拨，满是暧昧勾引'][Math.max(0, Math.min(4, flirtVal - 1))]}`;
   const full = base + '\n' + flirtLine;
   const tpl = getPromptText('xmly.frag.eco');
   return (tpl && tpl.indexOf('{{lines}}') >= 0) ? tpl.replace('{{lines}}', full) : full;
@@ -325,12 +326,12 @@ async function aiComments(albumId: string, mode: 'incremental' | 'overwrite'): P
 }
 // PLACEHOLDER_XM_GEN_2
 // 生成/刷新某声音榜
-async function aiRank(kindId: string): Promise<void> {
-  if (_busy) { thToast('正在生成，请稍候', 'warn'); return; }
-  if (!isFeatureOn('xmly', 'rank')) { thToast('「声音榜」产出项已在设置里关闭', 'warn'); return; }
-  const meta = XM_RANK_KINDS.find(k => k.id === kindId); if (!meta) return;
+async function aiRank(kindId: string): Promise<boolean> {
+  if (_busy) { thToast('正在生成，请稍候', 'warn'); return false; }
+  if (!isFeatureOn('xmly', 'rank')) { thToast('「声音榜」产出项已在设置里关闭', 'warn'); return false; }
+  const meta = XM_RANK_KINDS.find(k => k.id === kindId); if (!meta) return false;
   const albums = getAlbums();
-  if (albums.length < 3) { thToast('节目太少，先去「推荐」刷几档再评榜', 'warn'); return; }
+  if (albums.length < 3) { thToast('节目太少，先去「推荐」刷几档再评榜', 'warn'); return false; }
   _busy = true; render();
   try {
     const lines = albums.slice(0, 30).map(a => `《${a.title}》｜${a.cat}｜主播${a.host}｜▶${fmtPlays(a.plays)}｜${fmtPlays(a.subs)}订`).join('\n');
@@ -343,7 +344,7 @@ async function aiRank(kindId: string): Promise<void> {
     const raw = await chatGenerate({ system, user: `评出「${meta.title}」，直接输出纯 JSON 对象。`, aiPresetName: undefined, shouldStream: false, jailbreak: xmJailbreak(), appId: 'xmly', promptId: 'xmly.rank' });
     const obj = parseLooseJson(raw);
     const entries = Array.isArray(obj?.entries) ? obj.entries : [];
-    if (!entries.length) { thToast('没有生成有效榜单', 'error'); return; }
+    if (!entries.length) { thToast('没有生成有效榜单', 'error'); return false; }
     const seenAlbums = new Set<string>();
     const mapped = entries.map((e: any) => {
       const hit = albums.find(a => a.title === e.name || a.host === e.name);
@@ -351,10 +352,15 @@ async function aiRank(kindId: string): Promise<void> {
       seenAlbums.add(hit.id);
       return { name: hit.title, reason: String(e.reason || '').trim(), albumId: hit.id };
     }).filter((e: any): e is { name: string; reason: string; albumId: string } => Boolean(e && e.reason));
-    if (!mapped.length) { thToast('榜单返回了不在候选节目中的名称，未写入', 'warn'); return; }
+    if (!mapped.length) { thToast('榜单返回了不在候选节目中的名称，未写入', 'warn'); return false; }
     upsertRank(kindId, meta.title, mapped, obj?.note);
     thToast(`已更新「${meta.title}」`, 'success');
-  } catch (err) { thToast('生成榜单失败：' + (err instanceof Error ? err.message : String(err)), 'error'); }
+    return true;
+  } catch (err) {
+    if (err instanceof Error && err.name === 'StaleWorldRequestError') return false;
+    thToast('生成榜单失败：' + (err instanceof Error ? err.message : String(err)), 'error');
+    return false;
+  }
   finally { _busy = false; render(); }
 }
 
@@ -717,11 +723,11 @@ function switchRow(label: string, hint: string, cls: string, on: boolean, disabl
   return `<label class="thw-switchrow"><span class="thw-switchrow-main"><b>${label}</b>${hint ? `<small>${hint}</small>` : ''}</span>
     <span class="thw-switch"><input type="checkbox" class="${cls}" ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''}><span class="thw-switch-track"></span></span></label>`;
 }
-function sliderRow(label: string, hint: string, cls: string, val: number, max = 100, step = 5): string {
-  const isEco = max === 100;
-  const v = isEco ? normEco(val) : val;
+function sliderRow(label: string, hint: string, cls: string, val: number, max = 100, step = 5, min = 0): string {
+  const isEco = max === 100 && min === 0;
+  const v = isEco ? normEco(val) : Math.max(min, Math.min(max, Number.isFinite(val) ? val : min));
   return `<div class="thw-field"><div class="thw-flabel">${label} <b class="thw-xmly-slider-val">${isEco ? ecoValueText(v) : v}</b></div>
-    <input type="range" min="0" max="${max}" step="${step}" class="thw-xmly-slider ${cls}" value="${v}">
+    <input type="range" min="${min}" max="${max}" step="${step}" class="thw-xmly-slider ${cls}" value="${v}">
     ${hint ? `<div class="thw-set-hint">${hint}</div>` : ''}</div>`;
 }
 function settingsHtml(): string {
@@ -771,7 +777,7 @@ function settingsDetailHtml(): string {
   if (_setCat === 'play') {
     return `<div class="thw-sec"><div class="thw-sec-head"><span class="thw-sec-title">播放与陪伴</span></div>
       <div class="thw-field"><div class="thw-flabel">哄睡默认定时（分钟）</div><input type="number" min="0" max="180" step="5" class="thw-input thw-xmly-cfg-sleep" value="${s.sleepDefaultMin}"></div>
-      ${sliderRow('声优/陪伴主动撩你频率', '越高声优语态越贴耳暧昧（尺度仍受生态色情/肉欲阀约束）', 'thw-xmly-cfg-flirt', s.hostFlirt, 5, 1)}
+      ${sliderRow('声优/陪伴主动撩你频率', '越高声优语态越贴耳暧昧（尺度仍受生态色情/肉欲阀约束）', 'thw-xmly-cfg-flirt', s.hostFlirt, 5, 1, 1)}
     </div>`;
   }
   if (_setCat === 'auto') {
@@ -1128,7 +1134,7 @@ async function onClick(e: Event): Promise<void> {
   // 声音榜
   const rk = t.closest('[data-xm-rank]') as HTMLElement | null;
   if (rk) { void aiRank(rk.getAttribute('data-xm-rank') || ''); return; }
-  if (t.closest('[data-xm-rank-all]')) { for (const k of XM_RANK_KINDS) { await aiRank(k.id); } return; }
+  if (t.closest('[data-xm-rank-all]')) { for (const k of XM_RANK_KINDS) { if (!(await aiRank(k.id))) break; } return; }
   // 播放条
   if (await onPlayerClick(t, e)) return;
   // 专辑

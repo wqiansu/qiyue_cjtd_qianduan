@@ -1,4 +1,4 @@
-import { esc, escAttr, qs, qsa, __doc } from '../lib/dom-utils';
+import { esc, escAttr, qs, qs2, qsa, __doc } from '../lib/dom-utils';
 import { openModal2, closeModal2, closeAllModal2 } from '../lib/status-bar-bridge';
 import { safeGetWorldbook, getRoot } from '../lib/tavern-api';
 import { getCharWorldbookList } from './managed-modal-helpers';
@@ -314,7 +314,7 @@ function bindTaskpoolEvents(): void {
     (e.target as HTMLInputElement).value = '';
   });
   qs('#th-ai-plan-save')?.addEventListener('click', onSavePlan);
-  qs('#th-ai-plan-load')?.addEventListener('click', openLoadPlanModal);
+  qs('#th-ai-plan-load')?.addEventListener('click', () => openLoadPlanModal(false));
 }
 
 function bindPanelEvents(): void {
@@ -348,7 +348,7 @@ function onSavePlan(): void {
   });
 }
 
-function openLoadPlanModal(): void {
+function openLoadPlanModal(replace = false): void {
   const plans = getPlans();
   const rows = plans.length ? plans.map(p => `<div class="th-ai-plan-row" style="display:flex;gap:8px;align-items:center;padding:8px 10px;background:var(--bg3);border-radius:8px">
     <div style="flex:1;min-width:0">
@@ -363,7 +363,7 @@ function openLoadPlanModal(): void {
     <div style="display:flex;flex-direction:column;gap:6px;overflow:auto;padding-right:4px">${rows}</div>
     <div style="display:flex;justify-content:flex-end"><button class="th-btn" id="th-ai-plan-load-close">关闭</button></div>
   </div>`;
-  openModal2('载入提取方案', html);
+  openModal2('载入提取方案', html, replace ? { replace: true } : undefined);
   qs('#th-ai-plan-load-close')?.addEventListener('click', closeModal2);
   qs('.th-ai-plans')?.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
@@ -382,7 +382,7 @@ function openLoadPlanModal(): void {
       const id = delBtn.getAttribute('data-plan-del')!;
       deletePlan(id);
       toastr?.success?.('已删除方案');
-      openLoadPlanModal();
+      openLoadPlanModal(true);
     }
   });
 }
@@ -954,9 +954,15 @@ function requestDiagnosticsHtml(request: ReturnType<typeof buildBucketRequest>):
 async function dryRunPreview(buckets: Bucket[], contents: Map<string, string>): Promise<boolean> {
   const cfg = resolveGenerateApiConfig();
   const isMerged = buckets.length > 1;
-  const requests = isMerged
-    ? [adaptSummaryRequest(buildCombinedBucketsRequest(buckets, contents), cfg)]
-    : buckets.map(b => adaptSummaryRequest(buildBucketRequest(b, contents, promptById(b.tasks[0].promptId)), cfg));
+  let requests;
+  try {
+    requests = isMerged
+      ? [adaptSummaryRequest(buildCombinedBucketsRequest(buckets, contents), cfg)]
+      : buckets.map(b => adaptSummaryRequest(buildBucketRequest(b, contents, promptById(b.tasks[0].promptId)), cfg));
+  } catch (e) {
+    toastr?.error?.('构建提示词失败（可能引用了已删除的自定义提示词）：' + (e instanceof Error ? e.message : String(e)));
+    return false;
+  }
   if (requests.some(request => request.compiled.diagnostics.some(d => d.level === 'error'))) {
     toastr?.error?.('提示词编译存在错误，已阻止发送；请打开发送前预览查看诊断并修正段落');
     return false;
@@ -987,8 +993,15 @@ async function dryRunPreview(buckets: Bucket[], contents: Map<string, string>): 
   </div>`;
   openModal2('发送预览', html);
   return new Promise(resolve => {
-    qs('#th-dry-cancel')?.addEventListener('click', () => { closeModal2(); resolve(false); });
-    qs('#th-dry-go')?.addEventListener('click', () => { closeModal2(); resolve(true); });
+    let settled = false;
+    const finish = (v: boolean) => { if (settled) return; settled = true; obs?.disconnect(); resolve(v); };
+    const ov = qs2('.th-modal-overlay-2');
+    const obs = ov && typeof MutationObserver !== 'undefined' ? new MutationObserver(() => {
+      if (ov.style.display === 'none' || !qs('.th-ai-dry')) finish(false);
+    }) : null;
+    if (ov && obs) obs.observe(ov, { attributes: true, attributeFilter: ['style'], childList: true, subtree: true });
+    qs('#th-dry-cancel')?.addEventListener('click', () => { closeModal2(); finish(false); });
+    qs('#th-dry-go')?.addEventListener('click', () => { closeModal2(); finish(true); });
   });
 }
 
@@ -999,32 +1012,38 @@ async function openSendPreview(): Promise<void> {
   const contents = await loadTaskContents(tasks);
   const cfg = resolveGenerateApiConfig();
   const buckets = bucketTasks(tasks);
-  const blocks = buckets.map((b, i) => {
-    const prompt = promptById(b.tasks[0].promptId);
-    const request = adaptSummaryRequest(buildBucketRequest(b, contents, prompt), cfg);
-    const { userInput: userText, compiled } = request;
-    const tok = compiled.estimatedTokens;
-    const messagesHtml = request.orderedPrompts.map((m, idx) => m === 'user_input'
-      ? ''
-      : `<div style="font-size:11px;color:var(--tx3)">消息 ${idx + 1} · [${esc(m.role)}]</div><pre class="th-ai-raw" style="white-space:pre-wrap;word-break:break-word;font-size:11px;background:var(--bg2);padding:8px;max-height:200px;overflow:auto">${esc(m.content)}</pre>`).join('');
-    return `<div style="display:flex;flex-direction:column;gap:4px">
-      <div style="display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--bg3);border-radius:8px;font-size:12px">
-        <i class="${MANAGED_CFG[b.kind as ManagedKind].icon}" style="color:var(--pink)"></i>
-        <span style="flex:1;font-weight:600">桶 ${i + 1}：${esc(prompt?.label || b.kind)}（${b.tasks.length} 个任务）</span>
-        <span style="font-size:11px;color:var(--tx3)">≈${tok} tok</span>
-      </div>
-      ${messagesHtml}${requestDiagnosticsHtml(request)}
-      <div style="font-size:11px;color:var(--tx3);margin-top:2px">【user_input：提取模板 + 约束 + 各 task 条目原文】</div>
-      <pre class="th-ai-raw" style="white-space:pre-wrap;word-break:break-word;font-family:monospace;font-size:11px;background:var(--bg2);border-radius:8px;padding:8px 10px;max-height:220px;overflow:auto;margin:0">${esc(userText)}</pre>
-      <details><summary style="font-size:11px;color:var(--tx3)">本桶 JSON Schema（纯业务结构）</summary><pre class="th-ai-raw" style="white-space:pre-wrap;word-break:break-word;font-size:11px;background:var(--bg2);padding:8px;max-height:200px;overflow:auto">${esc(JSON.stringify(request.jsonSchema, null, 2))}</pre></details>
-    </div>`;
-  }).join('');
+  let blocks: string;
+  try {
+    blocks = buckets.map((b, i) => {
+      const prompt = promptById(b.tasks[0].promptId);
+      const request = adaptSummaryRequest(buildBucketRequest(b, contents, prompt), cfg);
+      const { userInput: userText, compiled } = request;
+      const tok = compiled.estimatedTokens;
+      const messagesHtml = request.orderedPrompts.map((m, idx) => m === 'user_input'
+        ? ''
+        : `<div style="font-size:11px;color:var(--tx3)">消息 ${idx + 1} · [${esc(m.role)}]</div><pre class="th-ai-raw" style="white-space:pre-wrap;word-break:break-word;font-size:11px;background:var(--bg2);padding:8px;max-height:200px;overflow:auto">${esc(m.content)}</pre>`).join('');
+      return `<div style="display:flex;flex-direction:column;gap:4px">
+        <div style="display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--bg3);border-radius:8px;font-size:12px">
+          <i class="${MANAGED_CFG[b.kind as ManagedKind].icon}" style="color:var(--pink)"></i>
+          <span style="flex:1;font-weight:600">桶 ${i + 1}：${esc(prompt?.label || b.kind)}（${b.tasks.length} 个任务）</span>
+          <span style="font-size:11px;color:var(--tx3)">≈${tok} tok</span>
+        </div>
+        ${messagesHtml}${requestDiagnosticsHtml(request)}
+        <div style="font-size:11px;color:var(--tx3);margin-top:2px">【user_input：提取模板 + 约束 + 各 task 条目原文】</div>
+        <pre class="th-ai-raw" style="white-space:pre-wrap;word-break:break-word;font-family:monospace;font-size:11px;background:var(--bg2);border-radius:8px;padding:8px 10px;max-height:220px;overflow:auto;margin:0">${esc(userText)}</pre>
+        <details><summary style="font-size:11px;color:var(--tx3)">本桶 JSON Schema（纯业务结构）</summary><pre class="th-ai-raw" style="white-space:pre-wrap;word-break:break-word;font-size:11px;background:var(--bg2);padding:8px;max-height:200px;overflow:auto">${esc(JSON.stringify(request.jsonSchema, null, 2))}</pre></details>
+      </div>`;
+    }).join('');
+  } catch (e) {
+    toastr?.error?.('预览失败（可能引用了已删除的自定义提示词）：' + (e instanceof Error ? e.message : String(e)));
+    return;
+  }
   const html = `<div class="th-ai-sendpv" style="padding:14px;display:flex;flex-direction:column;gap:10px;height:min(620px,80vh)">
     <div style="font-size:13px;color:var(--tx2);line-height:1.6">这是实际发送使用的编译顺序（${buckets.length} 桶，串行发送）。每桶独立计入全部段落与唯一 user_input；token 为粗估。</div>
     <div style="flex:1;overflow:auto;display:flex;flex-direction:column;gap:12px;padding-right:4px">${blocks}</div>
     <div style="display:flex;justify-content:flex-end"><button class="th-btn" id="th-ai-sendpv-close">关闭</button></div>
   </div>`;
-  openModal2('发送前预览（最终拼装文本）', html, { replace: true });
+  openModal2('发送前预览（最终拼装文本）', html);
   qs('#th-ai-sendpv-close')?.addEventListener('click', () => { closeModal2(); });
 }
 
@@ -1769,7 +1788,7 @@ function openSnapshotsModal(): void {
       <button class="th-btn" id="th-ai-snap-back" type="button">返回</button>
     </div>
   </div>`;
-  openModal2('注入快照 / 回滚', html, { replace: true });
+  openModal2('注入快照 / 回滚', html, { replace: true, revive: openSnapshotsModal });
   qs('#th-ai-snap-back')?.addEventListener('click', () => {
     if (LAST_SEND) openInjectConfirm(LAST_SEND.results); else { closeAllModal2(); renderPanel(); }
   });

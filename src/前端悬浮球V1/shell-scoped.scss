@@ -126,16 +126,16 @@
 .th-fab-panel {
   position: fixed;
   z-index: 99999;
-  /* 圆角分级：panel 用最大档 */
-  border-radius: var(--th-radius-panel);
+  /* 圆角分级：优先跟随外观令牌，默认回落 --th-radius-panel */
+  border-radius: var(--ap-r-panel, var(--th-radius-panel));
   /* 双层描边：内白边 + 外金雾边（box-sizing: border-box 让 border 算入 width，不撑破布局） */
-  border:  var(--th-stroke-inner);
+  border:  var(--ap-line-w, 1px) solid var(--ap-line-c, var(--pw-line, #f2ebf0));
   outline: var(--th-stroke-outer);
   box-sizing: border-box;
   /* 注意：不使用 backdrop-filter / transform / filter / perspective，否则会成为面板内 position:fixed
      子元素的 containing block，导致弹窗 / 悬停提示 / 大图覆盖层定位错乱。 */
   background: var(--th-bg);
-  box-shadow: var(--th-shadow);
+  box-shadow: var(--ap-sh-1, 0 2px 8px rgba(90, 40, 70, 0.06)), var(--ap-sh-3, var(--th-shadow));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -149,7 +149,8 @@
 .th-fab-panel.resizing { user-select: none; }
 /* 右皇冠折叠正文：窗口高度收成"只剩顶栏"，展开时回到 :style 的 panelH。
    缩放手柄在折叠态没有意义（高度不再由 panelH 决定）→ 只保留左右两侧。 */
-.th-fab-panel.folded { height: auto !important; }
+.th-fab-panel.folded { height: auto !important; overflow: visible; }
+.th-fab-panel.folded .th-fab-panel-body { overflow: visible; }
 .th-fab-panel.folded .th-fab-resize.n,
 .th-fab-panel.folded .th-fab-resize.s,
 .th-fab-panel.folded .th-fab-resize.ne,
@@ -208,7 +209,6 @@
 /* 由于 .th-status-wrapper 自己有 padding/border-radius，这里给 body 透明背景由 wrapper 负责视觉 */
 .th-fab-panel-body :deep(.th-status-wrapper) {
   max-height: none !important;
-  width: 100%;
   flex: 1 1 auto;
   border-radius: 0;
   border: none;

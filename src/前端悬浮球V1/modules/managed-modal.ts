@@ -714,13 +714,17 @@ function bindManagedModalEvents(kind:ManagedKind, idPrefix:string) {
     const nameInput = qs<HTMLInputElement>(`#${idPrefix}-new-name`); if (nameInput) nameInput.value = '';
     const descTextarea = qs<HTMLTextAreaElement>(`#${idPrefix}-new-desc`); if (descTextarea) descTextarea.value = '';
   });
-  qs(`#${idPrefix}-save-btn`)?.addEventListener('click', () => {
+  qs(`#${idPrefix}-save-btn`)?.addEventListener('click', async () => {
     const nameInput = qs<HTMLInputElement>(`#${idPrefix}-new-name`);
     const descTextarea = qs<HTMLTextAreaElement>(`#${idPrefix}-new-desc`);
     const name = (nameInput?.value || '').trim();
     const desc = (descTextarea?.value || '').trim();
     if (!name) { toastr?.warning?.(`请输入${cfg.label}名称`); return; }
     if (!desc) { toastr?.warning?.(`请输入${cfg.label}简介`); return; }
+    const existing = getManagedItems(kind);
+    if (Object.prototype.hasOwnProperty.call(existing, name)) {
+      if (!await thConfirm({ title: '覆盖同名卡片', message: `${cfg.label}「${name}」已存在，确定要用新内容覆盖它吗？`, confirmText: '覆盖', danger: true })) return;
+    }
     setCurrentManagedItems(kind,getManagedItems(kind));
     addManagedItem(kind, name, desc);
     void openManagedModal(kind);
@@ -728,7 +732,7 @@ function bindManagedModalEvents(kind:ManagedKind, idPrefix:string) {
   } catch(e) { console.error('[bindManagedModalEvents] error:', e); }
 }
 
-async function openLinksPanel(kind: ManagedKind, name: string) {
+async function openLinksPanel(kind: ManagedKind, name: string, replace = false) {
   const items = getCurrentManagedItems(kind);
   const item = items[name];
   if (!item) return;
@@ -805,7 +809,7 @@ async function openLinksPanel(kind: ManagedKind, name: string) {
   }
   h += `</div>`;
 
-  openModal2(`<i class="fa-solid fa-link"></i> 关联管理 · ${esc(name)}`, h);
+  openModal2(`<i class="fa-solid fa-link"></i> 关联管理 · ${esc(name)}`, h, { replace });
 
   // 绑定开关事件和折叠事件
   setTimeout(() => {
@@ -816,7 +820,7 @@ async function openLinksPanel(kind: ManagedKind, name: string) {
         const linkItem = getManagedItems(linkKind)[linkName];
         if (linkItem) {
           await toggleManagedWorldbookEntry(linkKind, linkName, linkItem.desc);
-          void openLinksPanel(kind, name); // 刷新面板
+          void openLinksPanel(kind, name, true); // 原地刷新面板，不叠 Modal 2 栈
         }
       });
     });
@@ -843,18 +847,24 @@ export function bindManagedCardEvents(kind:ManagedKind, idPrefix:string) {
   if(!grid||grid.dataset.managedEventsBound==='true') return;
   grid.dataset.managedEventsBound='true';
   grid.addEventListener('click',async(e:Event)=>{
-    // 标签色点：跳转到该标签筛选
+    // 标签色点：跳转到该标签筛选（在储藏间「全部」页点击时切到该卡所属子类别并带标签筛选，避免刷坏「全部」页）
     const dot=closestWithin<HTMLElement>(grid,e.target,'.th-card-tag-dot');
     if(dot){
       e.stopPropagation();
       const tagName=dot.getAttribute('data-jump-tag')||'';
       if(tagName){
+        const cardEl = dot.closest('.th-managed-card') as HTMLElement | null;
+        const cardKind = (cardEl?.getAttribute('data-managed-kind') || kind) as ManagedKind;
+        if (grid.getAttribute('data-kind') === 'all') {
+          openStashModal(cardKind, tagName);
+          return;
+        }
         setCurrentFilterTag(tagName);
         // 同步筛选栏 active 态
         qsa('.th-tag-filter-btn').forEach(b => {
           b.classList.toggle('active', b.dataset.filterTag === tagName || b.dataset.filterTag === '__all__' && getCurrentFilterTag() === null);
         });
-        rerenderManagedGrid(kind,idPrefix,(qs<HTMLInputElement>(`#${idPrefix}-search`)?.value||'').trim().toLowerCase());
+        rerenderManagedGrid(cardKind,idPrefix,(qs<HTMLInputElement>(`#${idPrefix}-search`)?.value||'').trim().toLowerCase());
       }
       return;
     }
@@ -1033,6 +1043,18 @@ function restoreMainModalState() {
   if (!mainModalSnapshot) return;
   const { scrollTop, filterTag, searchTerm, kind, showRecent, showFav, sortMode } = mainModalSnapshot;
   const idPrefix = idPrefixForKind(kind);
+  // 若当前处于储藏间「全部」视图，走 openStashModal('all') 重绘，绝不用单类桶刷掉「全部」平铺视图
+  if (kind.startsWith('stash-') && getStatusStashAllTab()) {
+    openStashModal('all');
+    if (searchTerm) {
+      const searchInput = qs<HTMLInputElement>(`#${idPrefix}-search`);
+      if (searchInput) { searchInput.value = searchTerm; searchInput.dispatchEvent(new Event('input')); }
+    }
+    const modalBody = qs('.th-modal-body');
+    if (modalBody) setTimeout(() => { modalBody.scrollTop = scrollTop; }, 50);
+    mainModalSnapshot = null;
+    return;
+  }
   // 恢复筛选和排序
   setCurrentFilterTag(filterTag);
   showRecentOnly[kind] = showRecent;
@@ -1893,7 +1915,7 @@ export function openDispatchByTagModal(kind: ManagedKind, idPrefix: string) {
         </div>
       </div>`;
 
-      openModal2('按标签配发：选择目标', targetsHtml);
+      openModal2('按标签配发：选择目标', targetsHtml, { replace: true });
 
       setTimeout(() => {
         qs('#th-dispatch-target-back')?.addEventListener('click', () => openDispatchByTagModal(kind, idPrefix));

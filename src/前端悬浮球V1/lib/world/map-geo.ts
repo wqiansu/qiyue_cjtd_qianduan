@@ -104,8 +104,8 @@ for (const r of MAP_REGION_LIST) {
   REGIONS[r.id] = { id: r.id, name: r.name, color: r.color, shape: r.shape, desc: r.desc, cx: 0, cy: 0 };
 }
 
-export function regionGeo(id: string): MapRegionGeo | undefined { return REGIONS[id]; }
-export function allRegionGeo(): MapRegionGeo[] { return Object.keys(REGIONS).map(k => REGIONS[k]); }
+export function regionGeo(id: string): MapRegionGeo | undefined { ensureMapGeo(); return REGIONS[id]; }
+export function allRegionGeo(): MapRegionGeo[] { ensureMapGeo(); return Object.keys(REGIONS).map(k => REGIONS[k]); }
 export { IYF, YF };
 
 // ---------------------------------------------------------------- 8 区块骨架
@@ -492,6 +492,7 @@ export const CELL_SYS: CellSystem = new Proxy({} as CellSystem, {
     const val = (sys as any)[prop];
     return typeof val === 'function' ? val.bind(sys) : val;
   },
+  has(_target, prop) { return Reflect.has(ensureMapGeo().cellSys, prop); },
   ownKeys() { return Reflect.ownKeys(ensureMapGeo().cellSys); },
   getOwnPropertyDescriptor(_target, prop) {
     return Object.getOwnPropertyDescriptor(ensureMapGeo().cellSys, prop);

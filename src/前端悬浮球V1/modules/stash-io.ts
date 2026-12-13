@@ -92,7 +92,7 @@ function normalizeImportItem(raw: any, _kind: string, kindTags: Record<string, T
   if (!raw || typeof raw !== 'object') return null;
   const name = String(raw.name ?? '').trim();
   const desc = String(raw.desc ?? '').trim();
-  if (!name || !desc) return null;
+  if (!name) return null;
   const rawTags: string[] = Array.isArray(raw.tags) ? raw.tags : [];
   const tags: string[] = [];
   const newTags: string[] = [];
@@ -557,9 +557,16 @@ export function openDiffPreviewModal(willAdd: { kind: string; name: string }[]):
       </div>
     </div>`;
     openModal2('读取前差异预览', h);
+    let settled = false;
+    const finish = (v: boolean) => { if (settled) return; settled = true; obs?.disconnect(); resolve(v); };
+    const ov = __doc.querySelector<HTMLElement>('.th-modal-overlay-2');
+    const obs = ov && typeof MutationObserver !== 'undefined' ? new MutationObserver(() => {
+      if (ov.style.display === 'none' || !qs('.th-init-diff')) finish(false);
+    }) : null;
+    if (ov && obs) obs.observe(ov, { attributes: true, attributeFilter: ['style'], childList: true, subtree: true });
     setTimeout(() => {
-      qs('#th-diff-cancel')?.addEventListener('click', () => { closeModal2(); resolve(false); });
-      qs('#th-diff-confirm')?.addEventListener('click', () => { closeModal2(); resolve(true); });
+      qs('#th-diff-cancel')?.addEventListener('click', () => { closeModal2(); finish(false); });
+      qs('#th-diff-confirm')?.addEventListener('click', () => { closeModal2(); finish(true); });
     }, 40);
   });
 }
@@ -762,10 +769,14 @@ export function openRuntimeImportModal(collected: Record<string, RuntimeStashCan
         // 3. 刷新储藏间面板
         for (const k of allTabs) setCurrentManagedItems(k, getManagedItems(k));
         closeModal2();
-        // 刷新当前储藏间 tab 显示
+        // 刷新当前储藏间 tab 显示（「全部」页走 openStashModal('all') 避免被单类桶覆写）
         const curTab = getCurrentStashTab();
         const stashIdPrefix = 'th-stash';
-        rerenderManagedGrid(curTab, stashIdPrefix, (qs<HTMLInputElement>(`#${stashIdPrefix}-search`)?.value || '').trim().toLowerCase());
+        if (qs(`#${stashIdPrefix}-grid`)?.getAttribute('data-kind') === 'all') {
+          openStashModal('all');
+        } else {
+          rerenderManagedGrid(curTab, stashIdPrefix, (qs<HTMLInputElement>(`#${stashIdPrefix}-search`)?.value || '').trim().toLowerCase());
+        }
 
         let msg = `已导入 ${added} 张到储藏间`;
         if (skipped) msg += `，跳过 ${skipped} 张（已存在）`;
@@ -1066,14 +1077,22 @@ export async function importAllStashKinds(allTabs: ManagedKind[], text: string, 
   let imported = 0;
   let failed = 0;
   let skippedOverwrite = 0;
+  const registeredTagKinds = new Set<ManagedKind>();
+  const existingTags = applyTag ? loadTags() : null;
   for (const { kind, name, item } of plan) {
     try {
       const existing = getManagedItems(kind);
       if (existing[name]) {
         if (!overwrite) { skippedOverwrite++; continue; }
       }
-      // 应用自动打标签
+      // 应用自动打标签，并为「全部」导入时的新标签补注册到对应 kind 的标签库（避免成为未注册幽灵标签）
       if (applyTag) {
+        if (!registeredTagKinds.has(kind)) {
+          registeredTagKinds.add(kind);
+          if (!existingTags?.[kind]?.[applyTag]) {
+            saveImportTag(kind, applyTag, { color: 'lav', desc: '导入时新建' });
+          }
+        }
         const newTags = [...(item.tags || [])];
         if (!newTags.includes(applyTag)) newTags.push(applyTag);
         item.tags = newTags;

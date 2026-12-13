@@ -13,7 +13,8 @@
 /* ============================================================================
    1. 色阶（糖果甜：粉为主，薰衣草/天蓝/薄荷只做点缀，正解冷调近白）
    ============================================================================ */
-:where(:root, .th-status-wrapper, .thw-app, .th-modal, .th-fab-dock, .th-fab-panel, .th-fab-snap, .th-tap-overlay, .th-tap-modal, .th-phone, .th-toast-host) {
+/* 默认令牌仅在 :root 声明：由 #th-ap-vars 统一覆写并自然继承到全部表面（避免直接声明在子表面上覆盖 :root 继承） */
+:root {
   /* —— 玫瑰粉：主色（500 是品牌粉，600 是「点」用的实心玫瑰） —— */
   --pw-rose-50:  #fff7fa;
   --pw-rose-100: #ffeff5;
@@ -84,8 +85,9 @@
    2. 字阶与字体
    展示字：团圆体（内嵌子集，见 status-bar-粉白-fonts.css）；正文：系统无衬线
    ============================================================================ */
-:where(:root, .th-status-wrapper, .thw-app, .th-modal, .th-fab-dock, .th-fab-panel, .th-fab-snap, .th-tap-overlay, .th-tap-modal, .th-phone, .th-toast-host) {
-  --pw-font-display: "PW Round", "ChillRoundF", "寒蝉全圆体", "PingFang SC", "Microsoft YaHei", sans-serif;
+/* 默认令牌仅在 :root 声明：由 #th-ap-vars 统一覆写并自然继承到全部表面（避免直接声明在子表面上覆盖 :root 继承） */
+:root {
+  --pw-font-display: "PW Round", "ChillRoundF", "寒蝉全圆体", "YouYuan", "幼圆", "PingFang SC", "Microsoft YaHei", sans-serif;
   --pw-font-body: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", system-ui, sans-serif;
   --pw-font-num: "DIN Alternate", "SF Pro Display", "PingFang SC", system-ui, sans-serif;
 
@@ -109,7 +111,8 @@
 /* ============================================================================
    3. 间距 / 圆角 / 阴影 / 层级
    ============================================================================ */
-:where(:root, .th-status-wrapper, .thw-app, .th-modal, .th-fab-dock, .th-fab-panel, .th-fab-snap, .th-tap-overlay, .th-tap-modal, .th-phone, .th-toast-host) {
+/* 默认令牌仅在 :root 声明：由 #th-ap-vars 统一覆写并自然继承到全部表面（避免直接声明在子表面上覆盖 :root 继承） */
+:root {
   --pw-s-1: 2px;
   --pw-s-2: 4px;
   --pw-s-3: 6px;
@@ -148,7 +151,8 @@
    四档跟随外观设置（data-motion 写在 .th-status-wrapper 与 <html> 上，两处都兜）
      off 关 / light 轻 / normal 标准 / strong 强
    ============================================================================ */
-:where(:root, .th-status-wrapper, .thw-app, .th-modal, .th-fab-dock, .th-fab-panel, .th-fab-snap, .th-tap-overlay, .th-tap-modal, .th-phone, .th-toast-host) {
+/* 默认令牌仅在 :root 声明：由 #th-ap-vars 统一覆写并自然继承到全部表面（避免直接声明在子表面上覆盖 :root 继承） */
+:root {
   --pw-dur-fast:   160ms; /* 微交互：hover / press */
   --pw-dur-base:   240ms; /* 常规：颜色、位移、展开 */
   --pw-dur-slow:   380ms; /* 场景：弹窗、页面切换 */
@@ -183,7 +187,7 @@
   --pw-dur-slow: 0ms;
   --pw-dur-stagger: 0ms;
 }
-:where([data-motion="off"]) :where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-snap, .th-snap-inline-host, .th-snap-qr-pop-host, #th-snap-qr-btn) :where(*, *::before, *::after) {
+:where([data-motion="off"]) :where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-toast-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-snap, .th-snap-inline-host, .th-snap-qr-pop-host, #th-snap-qr-btn) :where(*, *::before, *::after) {
   animation-duration: 1ms !important;
   animation-delay: 0ms !important;
   animation-iteration-count: 1 !important;
@@ -194,13 +198,13 @@
 
 /* 系统级降级：用户明确要求减少动态，永远优先 */
 @media (prefers-reduced-motion: reduce) {
-  :where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .thw-app, .th-modal) {
+  :root {
     --pw-dur-fast: 0ms;
     --pw-dur-base: 0ms;
     --pw-dur-slow: 0ms;
     --pw-dur-stagger: 0ms;
   }
-  :where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-snap, .th-snap-inline-host, .th-snap-qr-pop-host, #th-snap-qr-btn) :where(*, *::before, *::after) {
+  :where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-toast-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-snap, .th-snap-inline-host, .th-snap-qr-pop-host, #th-snap-qr-btn) :where(*, *::before, *::after) {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;

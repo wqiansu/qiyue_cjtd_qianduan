@@ -1,4 +1,4 @@
-import { readWorldJson, readWorldRaw, writeWorldJson, hasPendingWorldWrite, WORLD_LS_KEYS } from './world-store';
+import { readWorldJson, readWorldRaw, writeWorldJson, hasPendingWorldWrite, WORLD_LS_KEYS, readChatFloorMark, writeChatFloorMark } from './world-store';
 
 // ---- 枚举（兼容轻松日常、正剧博弈与危机暗涌）----
 export const THREAD_STAGES = ['苗头', '发酵', '僵持', '高潮', '收尾'] as const;
@@ -188,17 +188,23 @@ let _wcfg: WStateConfig | null = null;
 let _wcfgRaw: string | null | undefined = null;
 export function getWStateConfig(): WStateConfig {
   const raw = readWorldRaw(WCFG_KEY);
-  if (raw === undefined && _wcfg) return _wcfg;
-  if (_wcfg && !hasPendingWorldWrite(WCFG_KEY) && raw === _wcfgRaw) return _wcfg;
-  _wcfgRaw = raw;
-  const parsed = readWorldJson<Partial<WStateConfig>>(WCFG_KEY, {});
-  _wcfg = { ...DEFAULT_WSTATE_CONFIG, ...(parsed || {}) };
-  if (!Array.isArray(_wcfg.globalWbKeys)) _wcfg.globalWbKeys = [];
-  if (!Array.isArray(_wcfg.hiddenDims)) _wcfg.hiddenDims = [];
-  return _wcfg;
+  let base: WStateConfig;
+  if (raw === undefined && _wcfg) base = _wcfg;
+  else if (_wcfg && !hasPendingWorldWrite(WCFG_KEY) && raw === _wcfgRaw) base = _wcfg;
+  else {
+    _wcfgRaw = raw;
+    const parsed = readWorldJson<Partial<WStateConfig>>(WCFG_KEY, {});
+    _wcfg = { ...DEFAULT_WSTATE_CONFIG, ...(parsed || {}) };
+    if (!Array.isArray(_wcfg.globalWbKeys)) _wcfg.globalWbKeys = [];
+    if (!Array.isArray(_wcfg.hiddenDims)) _wcfg.hiddenDims = [];
+    base = _wcfg;
+  }
+  const floor = typeof readChatFloorMark === 'function' ? readChatFloorMark('wstate', base.lastFloor || 0) : (base.lastFloor || 0);
+  return { ...base, lastFloor: floor };
 }
 export function saveWStateConfig(patch: Partial<WStateConfig>): WStateConfig {
   const next = { ...getWStateConfig(), ...patch };
+  if ('lastFloor' in patch && typeof writeChatFloorMark === 'function') writeChatFloorMark('wstate', next.lastFloor || 0);
   _wcfg = next;
   _wcfgRaw = writeWorldJson(WCFG_KEY, next) ? readWorldRaw(WCFG_KEY) : undefined;
   return next;

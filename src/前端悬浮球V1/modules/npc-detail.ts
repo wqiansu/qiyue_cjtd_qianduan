@@ -775,7 +775,9 @@ export function openGalleryModal(npcName:string, displayName?:string) {
   let h=`<div class="th-gallery-grid">`;
   if(!images.length) h+=`<div class="th-empty" style="grid-column:1/-1"><i class="fa-solid fa-images"></i> 画卷尚未上色，点 + 上色</div>`;
   images.forEach((url,idx)=>{
-    h+=`<div class="th-gallery-item" data-gidx="${idx}"><img src="${escAttr(url)}" alt="画廊图片${idx+1}" data-gfull="${escAttr(url)}"><button class="th-gallery-delete" data-gdel="${idx}" data-gnpc="${escAttr(npcName)}" data-gdisplay="${escAttr(shown)}"><i class="fa-solid fa-xmark"></i></button></div>`;
+    const safe=safeImgUrl(url);
+    if(!safe) return;
+    h+=`<div class="th-gallery-item" data-gidx="${idx}"><img src="${escAttr(safe)}" alt="画廊图片${idx+1}" data-gfull="${escAttr(safe)}"><button class="th-gallery-delete" data-gdel="${idx}" data-gnpc="${escAttr(npcName)}" data-gdisplay="${escAttr(shown)}"><i class="fa-solid fa-xmark"></i></button></div>`;
   });
   h+=`<div class="th-gallery-add" data-gadd="${escAttr(npcName)}" data-gdisplay="${escAttr(shown)}"><i class="fa-solid fa-plus"></i></div>`;
   h+=`</div>`;
@@ -802,7 +804,12 @@ export function openGalleryModal(npcName:string, displayName?:string) {
       const nm=this.getAttribute('data-gadd')||'';
       const gd=this.getAttribute('data-gdisplay')||'';
       const fi=qs<HTMLInputElement>('.th-avatar-file-input');
-      if(fi){ (window as any).__galleryTarget__=nm; (window as any).__galleryDisplay__=gd; fi.setAttribute('multiple','multiple'); fi.click(); fi.removeAttribute('multiple'); }
+      if(fi){
+        (window as any).__galleryTarget__=nm; (window as any).__galleryDisplay__=gd;
+        const onCancel = () => { (window as any).__galleryTarget__=''; (window as any).__galleryDisplay__=''; };
+        fi.addEventListener('cancel', onCancel, { once: true });
+        fi.setAttribute('multiple','multiple'); fi.click(); fi.removeAttribute('multiple');
+      }
     }));
   },40);
 }

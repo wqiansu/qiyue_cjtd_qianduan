@@ -7,7 +7,7 @@ import { iconHtml } from '../../lib/icons';
 import { renderEcoScopeNotice } from '../../lib/world/eco-kit';
 import { backfeedToastText } from '../../lib/world/backfeed-kit';
 import { getRoot } from '../../lib/tavern-api';
-import { registerWorldApp, syncWorldAppView, WORLD_LS_KEYS } from '../../lib/world/world-store';
+import { registerWorldApp, syncWorldAppView, WORLD_LS_KEYS, floorDeltaSince } from '../../lib/world/world-store';
 import { worldRuntime } from '../../lib/runtime-scope';
 import { captureEvolutionBase, stageEvolutionCandidate, commitStagedEvolution, listEvolutionSnapshots, restoreEvolutionSnapshot, readStagedEvolution, clearStagedEvolution, recoverStagedEvolution, isEvolutionLocked, setEvolutionLocked, evolutionChatId } from '../../lib/world/evolution-snapshot';
 import { registerAutoAgent, shouldAutoTrigger } from '../../lib/world/auto-registry';
@@ -975,11 +975,11 @@ async function maybeRipple(o: { actorName: string; isWorld: boolean; reflow: Evo
     // ① 公域讨论（rumor / intrude 都发；直接推入世界论坛，保留旧桥兜底）
     if (rc.rippleWeibo !== false) {
       try {
-        const forumFn = (window as any).__th_world_forum__?.forumEchoEvent;
+        const forumApi = (window as any).__th_world_forum__;
+        const forumFn = forumApi?.forumSilentEcho;
         if (typeof forumFn === 'function') {
           const text = o.isWorld ? publicGist : `【${o.actorName}】${publicGist}`;
-          await forumFn(text);
-          spread.push('世界论坛');
+          if (await forumFn(text)) spread.push('世界论坛');
         } else {
           const wb = (window as any).__th_world_weibo__?.weiboEchoEvent;
           if (typeof wb === 'function') { await wb(publicGist, { actor: o.isWorld ? undefined : o.actorName }); spread.push('世界论坛'); }
@@ -1844,13 +1844,13 @@ export async function maybeAutoEvolve(): Promise<boolean> {
   const cur = currentFloorCount();
   const subs = getSubscriptions().filter(s => s.enabled && s.everyFloors > 0 && s.actorIds.length);
   // 找出已到期的组，挑「超期最多」的那个先推（最久没动优先）
-  const due = subs.filter(s => cur - (s.lastFloor || 0) >= s.everyFloors)
-    .sort((a, b) => (cur - (a.lastFloor || 0)) / a.everyFloors < (cur - (b.lastFloor || 0)) / b.everyFloors ? 1 : -1);
+  const due = subs.filter(s => floorDeltaSince(cur, s.lastFloor || 0) >= s.everyFloors)
+    .sort((a, b) => floorDeltaSince(cur, a.lastFloor || 0) / a.everyFloors < floorDeltaSince(cur, b.lastFloor || 0) / b.everyFloors ? 1 : -1);
   if (due.length) return await runSubscription(due[0].id);
   // 兼容旧设置：世界背景线全局自动推进（保留）
   const cfg = getEvoConfig();
   if (!cfg.autoInterval || cfg.autoInterval <= 0) return false;
-  if (cur - (cfg.lastFloor || 0) < cfg.autoInterval) return false;
+  if (floorDeltaSince(cur, cfg.lastFloor || 0) < cfg.autoInterval) return false;
   const worldActors = getActors().filter(a => a.source === 'world');
   if (!worldActors.length) { saveEvoConfig({ lastFloor: cur }); return true; }
   const wt = worldTimeLabel();
@@ -1908,7 +1908,7 @@ registerApiPlan({
     { btn: '世界线推进', icon: 'globe', feats: ['world'] },
     { btn: '联合推演', icon: 'people-group', feats: ['coadvance'] },
     { btn: '回归简报', icon: 'file-lines', feats: ['return'] },
-    { btn: '演化主动消息', icon: 'message', feats: ['message'] },
+    { btn: '演化主动消息', icon: 'comment-dots', feats: ['message'] },
     { btn: '涟漪外溢', icon: 'water', feats: ['ripple'] },
     { btn: '世界书同步', icon: 'book', feats: ['syncWb'] },
   ],

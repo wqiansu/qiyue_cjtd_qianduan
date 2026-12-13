@@ -68,9 +68,16 @@ function validate(schema: ActionJsonSchema, value: unknown, path = 'data'): unkn
       const extra = Object.keys(value).filter(key => !declared.has(key));
       if (extra.length) throw new Error(`${path} 含未声明字段：${extra.join('、')}`);
     }
+    const requiredSet = new Set(schema.required || []);
     const copy = { ...value };
     for (const [key, child] of Object.entries(schema.properties || {})) {
-      if (key in copy) copy[key] = validate(child, copy[key], `${path}.${key}`);
+      if (key in copy) {
+        if (!requiredSet.has(key) && (copy[key] === null || copy[key] === undefined)) {
+          delete copy[key];
+        } else {
+          copy[key] = validate(child, copy[key], `${path}.${key}`);
+        }
+      }
     }
     return copy;
   }
@@ -261,7 +268,7 @@ prose('xmly.asmr', '沉浸口播');
 
 prose('wkb.craft', '工作台造物');
 
-const entry = object({ summary: nonempty, mood: text, events: strings(), rumor: text, goals: array(object({ text: nonempty, stage: number, status: text, secret: bool, resolved: bool }, ['text']), 0), relations: array(requiredText('to tie'), 0), worldEvents: array(requiredText('name', 'phase stage desc visibility publicTrace'), 0), growth: array(object({ text: nonempty, kind: { ...text, enum: ['skill', 'realm', 'knot', 'past', 'bond', 'cost'] } }, ['text']), 0), collided: strings() }, ['summary']);
+const entry = object({ summary: nonempty, mood: text, events: strings(), rumor: text, goals: array(object({ text: nonempty, stage: number, status: text, secret: bool, resolved: bool }, ['text']), 0), relations: array(requiredText('to tie'), 0), worldEvents: array(requiredText('name', 'phase stage desc visibility publicTrace'), 0), growth: array(object({ text: nonempty, kind: text }, ['text']), 0), collided: strings() }, ['summary']);
 register('evolution.advance', '单人演化', entry, '{summary,events?,goals?,relations?,worldEvents?,growth?,...}');
 register('evolution.world', '世界演化', entry, '{summary,events?,worldEvents?,...}');
 register('evolution.coadvance', '联合演化', object({ actors: array({ ...entry, properties: { ...entry.properties, name: nonempty }, required: ['name', 'summary'] }) }, ['actors']), '{actors}');

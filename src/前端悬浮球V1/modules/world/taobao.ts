@@ -958,7 +958,7 @@ function render(): void {
   }
   // 分类管理里的分类绑世界书复选器
   if (_view.name === 'settings' && _setCat === 'cats') {
-    const scope = root.querySelector('.thw-tb-set-detail') as HTMLElement | null;
+    const scope = (root.querySelector('.thw-set2-detail') || root.querySelector('.thw-tb-set-detail')) as HTMLElement | null;
     if (scope) bindCatWbHost(scope);
   }
   // 提示词编辑浮层的绑世界书复选器

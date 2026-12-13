@@ -19,6 +19,7 @@ import {
   addManagedItem,
 } from '../lib/managed-store';
 import { renderTagFilterBar, openTagManagerModal } from './tag-manager';
+import { autoSeedInitialWorldbookData } from './init-manager';
 import { thConfirm } from '../lib/world/ui-kit';
 import {
   collectRuntimeStashData,
@@ -67,16 +68,22 @@ export const STASH_UNCATEGORIZED_KIND: ManagedKind = 'stash-uncategorized';
 let currentStashTab: ManagedKind = 'stash-item';
 let isStashAllTab: boolean = false; // 是否在"全部"tab
 let _stashModalBusy = false;
+let _stashModalSeq = 0;
 
 export function getCurrentStashTab(): ManagedKind { return currentStashTab; }
 export function getStatusStashAllTab(): boolean { return isStashAllTab; }
 
-export function openStashModal(initialTab?: ManagedKind | 'all') {
+export async function openStashModal(initialTab?: ManagedKind | 'all', filterTag: string | null = null): Promise<void> {
+  const seq = ++_stashModalSeq;
+  await autoSeedInitialWorldbookData();
+  if (seq !== _stashModalSeq) return;
   if (_stashModalBusy) { console.warn('[openStashModal] re-entrant call blocked'); return; }
   _stashModalBusy = true;
   try {
   currentStashTab = initialTab === 'all' ? 'stash-item' : (initialTab || 'stash-item');
   isStashAllTab = initialTab === 'all';
+  // 切换储藏间子 tab 时重置旧标签筛选（除非显式传入目标标签），避免残留他类标签造成目标页看似为空
+  setCurrentFilterTag(isStashAllTab ? null : filterTag);
   const customKinds = loadStashKinds();
   const allTabs: ManagedKind[] = [...STASH_FIXED_KINDS, STASH_UNCATEGORIZED_KIND, ...Object.keys(customKinds).map(k => `stash-custom-${k}` as ManagedKind)];
 
@@ -184,9 +191,9 @@ function bindStashModalEvents(idPrefix: string, allTabs: ManagedKind[]) {
       openTagManagerModal(currentStashTab, idPrefix);
     });
 
-    // 按标签配发按钮
+    // 按标签配发按钮（仅物品/技能/状态/衣物 4 个固定类支持配发，阻断未分类/自定义类）
     qs(`#${idPrefix}-dispatch-tag-btn`)?.addEventListener('click', () => {
-      if (isStashAllTab) { toastr?.warning?.('请先切换到具体的物品/技能 tab'); return; }
+      if (isStashAllTab || !STASH_FIXED_KINDS.includes(currentStashTab)) { toastr?.warning?.('请先切换到「物品 / 技能 / 状态 / 衣物」分类后再配发'); return; }
       if (!getCurrentStatusData()) { toastr?.warning?.('当前没有角色数据'); return; }
       openDispatchByTagModal(currentStashTab, idPrefix);
     });
@@ -286,6 +293,7 @@ function bindStashModalEvents(idPrefix: string, allTabs: ManagedKind[]) {
         const grid = qs(`#${idPrefix}-grid`);
         if (grid) grid.innerHTML = renderManagedBuckets(currentStashTab, idPrefix, (qs<HTMLInputElement>(`#${idPrefix}-search`)?.value || '').trim().toLowerCase());
         bindManagedCardEvents(currentStashTab, idPrefix);
+        bindCollapseToggleEvents(currentStashTab, idPrefix);
       });
 
       // 只看收藏按钮
@@ -301,6 +309,7 @@ function bindStashModalEvents(idPrefix: string, allTabs: ManagedKind[]) {
         const grid = qs(`#${idPrefix}-grid`);
         if (grid) grid.innerHTML = renderManagedBuckets(currentStashTab, idPrefix, (qs<HTMLInputElement>(`#${idPrefix}-search`)?.value || '').trim().toLowerCase());
         bindManagedCardEvents(currentStashTab, idPrefix);
+        bindCollapseToggleEvents(currentStashTab, idPrefix);
       });
 
       // 标签筛选按钮
@@ -409,11 +418,15 @@ function openStashAddItemForm(kind: ManagedKind) {
 
     root.querySelector('.th-btn-add-cancel')?.addEventListener('click', () => { closeModal2(); });
 
-    root.querySelector('.th-btn-add-confirm')?.addEventListener('click', () => {
+    root.querySelector('.th-btn-add-confirm')?.addEventListener('click', async () => {
       const name = getVal('名称').trim();
       if (!name) { toastr?.warning?.('请输入名称'); return; }
 
       if (isFixed) {
+        const existing = getManagedItems(kind);
+        if (Object.prototype.hasOwnProperty.call(existing, name)) {
+          if (!await thConfirm({ title: '覆盖同名卡片', message: `${cfg.label}「${name}」已存在，确定要用新内容覆盖它吗？`, confirmText: '覆盖', danger: true })) return;
+        }
         // 固定 kind: 构建结构化 payload（与背包一致）
         const addKind: AddKind = kind === 'stash-item' ? 'item' : kind === 'stash-skill' ? 'skill' : kind === 'stash-status' ? 'status' : 'clothing';
         const payload: Record<string, any> = { ...getDefaultEntry(addKind) };
@@ -433,13 +446,17 @@ function openStashAddItemForm(kind: ManagedKind) {
         // 自定义 kind: 简单 name+desc
         const desc = getVal('简介').trim();
         if (!desc) { toastr?.warning?.('请输入简介'); return; }
+        const existing = getManagedItems(kind);
+        if (Object.prototype.hasOwnProperty.call(existing, name)) {
+          if (!await thConfirm({ title: '覆盖同名卡片', message: `${cfg.label}「${name}」已存在，确定要用新内容覆盖它吗？`, confirmText: '覆盖', danger: true })) return;
+        }
         setCurrentManagedItems(kind, getManagedItems(kind));
         addManagedItem(kind, name, { desc, tags: [], inject: cfg.defaultInject });
       }
 
       toastr?.success?.(`已添加：${name}`);
       closeModal2();
-      openStashModal(kind);
+      void openStashModal(kind);
     });
 
     (root.querySelector('[data-add-field="名称"]') as HTMLInputElement | null)?.focus();

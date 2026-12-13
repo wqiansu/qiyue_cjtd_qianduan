@@ -10,7 +10,7 @@
 //   · 默认 triggerMode = 'manual'（仅用户手动一键触发，绝不暗中偷跑 API）
 //   · 可在设置中切为 'auto_floor'，跟随主剧情每 N 楼自动后台跑 1 次。
 // ============================================================================
-import { WORLD_LS_KEYS, readWorldJson, writeWorldJson } from './world-store';
+import { WORLD_LS_KEYS, readWorldJson, writeWorldJson, readChatFloorMark, writeChatFloorMark, floorDeltaSince } from './world-store';
 import { chatGenerate, readTavernFloors, getTavernFloorCount, parseLooseJson } from './ai-chat';
 import { QUALITY_EVOLUTION, QUALITY_PROSE } from './prompt-kit';
 import { registerPromptTemplate, getPromptText, fillTemplate } from './world-prompts';
@@ -269,12 +269,18 @@ export function getPulseConfig(): WorldPulseConfig {
     const cleaned = merged.enabledSocialApps.filter(id => valid.has(id));
     merged.enabledSocialApps = cleaned.length ? cleaned : DEFAULT_PULSE_CONFIG.enabledSocialApps.slice();
   }
+  merged.lastWorldFloor = readChatFloorMark('pulse.world', merged.lastWorldFloor || 0);
+  merged.lastSocialFloor = readChatFloorMark('pulse.social', merged.lastSocialFloor || 0);
   return merged;
 }
 
 export function savePulseConfig(patch: Partial<WorldPulseConfig>): WorldPulseConfig {
-  const next = { ...getPulseConfig(), ...patch };
-  writeWorldJson(LS_PULSE_CFG, next);
+  const prev = getPulseConfig();
+  const next = { ...prev, ...patch };
+  if ('lastWorldFloor' in patch) writeChatFloorMark('pulse.world', next.lastWorldFloor || 0);
+  if ('lastSocialFloor' in patch) writeChatFloorMark('pulse.social', next.lastSocialFloor || 0);
+  const { lastWorldFloor: _lw, lastSocialFloor: _ls, ...globalPart } = next;
+  writeWorldJson(LS_PULSE_CFG, globalPart);
   return next;
 }
 
@@ -954,12 +960,12 @@ export async function maybeAutoPulse(curFloor: number): Promise<boolean> {
   if (_pulseBusy || !Number.isFinite(curFloor) || curFloor <= 0) return false;
   const interval = Math.max(1, cfg.intervalFloors || 5);
   if (cfg.autoTarget === 'world' || cfg.autoTarget === 'both') {
-    if (curFloor - (cfg.lastWorldFloor || 0) >= interval) {
+    if (floorDeltaSince(curFloor, cfg.lastWorldFloor || 0) >= interval) {
       return await runWorldPulse({ silent: true });
     }
   }
   if (cfg.autoTarget === 'social' || cfg.autoTarget === 'both') {
-    if (curFloor - (cfg.lastSocialFloor || 0) >= interval) {
+    if (floorDeltaSince(curFloor, cfg.lastSocialFloor || 0) >= interval) {
       return await runSocialPulse({ silent: true });
     }
   }

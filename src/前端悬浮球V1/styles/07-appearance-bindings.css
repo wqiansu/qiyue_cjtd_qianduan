@@ -57,9 +57,15 @@
 .th-fab-panel {
   border-radius: var(--ap-r-panel, 24px);
 }
+.th-modal,
+.th-modal.th-modal-2,
 .th-modal-2,
 .th-modal-2 .th-modal-body-2 {
   border-radius: var(--ap-r-modal, 20px);
+}
+.th-modal > .th-modal-header,
+.th-modal.th-modal-2 > .th-modal-header {
+  border-radius: var(--ap-r-modal, 20px) var(--ap-r-modal, 20px) 0 0;
 }
 .th-modal-2 .th-modal-body-2 {
   border-top-left-radius: 0;
@@ -112,6 +118,8 @@
 .th-fab-panel {
   box-shadow: var(--ap-sh-1, 0 2px 8px rgba(90, 40, 70, .06)), var(--ap-sh-3, 0 24px 64px rgba(90, 40, 70, .16));
 }
+.th-modal,
+.th-modal.th-modal-2,
 .th-modal-2 {
   box-shadow: var(--ap-sh-3, 0 24px 64px rgba(90, 40, 70, .16));
 }
@@ -268,17 +276,38 @@
    而 app 在 phone 框里，所以「进 app 就看不见底色」。这里把同一张渐变
    补到 phone 屏上，并用一层白纱实现「背景浓度」（0% = 全白纱 → 看不见底色）。
    白纱用 linear-gradient 叠在渐变之前，不需要 color-mix，老内核也认。 */
+.th-phone.th-phone-pad .th-phone-screen,
+.th-phone.th-phone-pad .th-phone-frame,
 .th-phone-screen,
 .th-phone-frame {
   background-image:
     linear-gradient(rgba(255, 255, 255, var(--ap-bg-veil, 0)), rgba(255, 255, 255, var(--ap-bg-veil, 0))),
     var(--ap-bg-img, none);
-  background-size: auto, auto;
+  background-size: var(--ap-bg-size, auto);
 }
-.th-status-wrapper {
+.th-status-wrapper,
+.th-status-wrapper[data-bg] {
   background-image:
     linear-gradient(rgba(255, 255, 255, var(--ap-bg-veil, 0)), rgba(255, 255, 255, var(--ap-bg-veil, 0))),
     var(--ap-bg-img, none);
+  background-size: var(--ap-bg-size, auto);
+}
+/* 头像光环三档：static 停呼吸（含 NPC 与 portal 一级弹窗）；off 彻底隐去光环边框与柔光 */
+:root[data-ring="static"] :is(.th-avatar-ring, .th-npc-avatar-ring, .th-modal-avatar-ring),
+:root[data-ring="static"] :is(.th-avatar-ring, .th-npc-avatar-ring, .th-modal-avatar-ring)::before,
+:root[data-ring="static"] :is(.th-avatar-ring, .th-npc-avatar-ring, .th-modal-avatar-ring)::after {
+  animation: none !important;
+}
+:root[data-ring="off"] :is(.th-avatar-ring, .th-npc-avatar-ring, .th-modal-avatar-ring) {
+  animation: none !important;
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+:root[data-ring="off"] :is(.th-avatar-ring, .th-npc-avatar-ring, .th-modal-avatar-ring)::before,
+:root[data-ring="off"] :is(.th-avatar-ring, .th-npc-avatar-ring, .th-modal-avatar-ring)::after {
+  display: none !important;
 }
 /* 没有实底色的 app 也不要紧：给出极淡的底色反光即可（.thw-app 自己多为白底） */
 
@@ -464,9 +493,15 @@
 }
 
 /* ==================== Phase 2: 外观令牌全表面覆盖（悬浮球面板 / 速览卡 / 注入台） ==================== */
-.th-fab-panel, .th-fab-snap, .th-tap-modal {
+.th-fab-panel,
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap,
+.th-tap-modal {
+  border-width: var(--ap-line-w, 1px);
   border-color: var(--ap-line-c, var(--pw-line, #f2ebf0));
   box-shadow: var(--ap-sh-3, var(--pw-sh-3, 0 24px 64px rgba(146, 58, 104, 0.16)));
+}
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap:not(.is-inline) {
+  background-color: var(--ap-surf, var(--pw-surface, #fffdfe));
 }
 .th-tap-modal {
   border-radius: var(--ap-r-modal, 22px);

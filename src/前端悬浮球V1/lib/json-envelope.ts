@@ -161,7 +161,8 @@ export function isLikelyTruncatedJson(value: string): boolean {
   return inStr || depth > 0;
 }
 
-function extractFirstBalancedJson(text: string): string | null {
+function extractBalancedJsonCandidates(text: string): string[] {
+  const out: string[] = [];
   for (let i = 0; i < text.length; i++) {
     const open = text[i];
     if (open !== '{' && open !== '[') continue;
@@ -180,12 +181,16 @@ function extractFirstBalancedJson(text: string): string | null {
         depth++;
       } else if (c === '}' || c === ']') {
         depth--;
-        if (depth === 0) return text.slice(i, j + 1);
+        if (depth === 0) {
+          out.push(text.slice(i, j + 1));
+          i = j;
+          break;
+        }
         if (depth < 0) break;
       }
     }
   }
-  return null;
+  return out;
 }
 
 function trySafeParse(candidate: string, repairJson?: (raw: string) => string): { ok: true; value: unknown } | { ok: false } {
@@ -224,10 +229,19 @@ export function parseRecoverableJson(value: string, repairJson?: (raw: string) =
     if (inner.ok) return inner.value;
     text = fenced[1].trim();
   }
-  const balanced = extractFirstBalancedJson(text);
-  if (balanced) {
-    const recovered = trySafeParse(balanced, repairJson);
-    if (recovered.ok) return recovered.value;
+  const candidates = extractBalancedJsonCandidates(text);
+  // 第一轮：先在全部闭合候选上尝试严格 JSON.parse + 温和清洗，避免前导中文括号 `[提示]` 被 jsonrepair 误当合法 JSON 拦截
+  for (const cand of candidates) {
+    const strict = trySafeParse(cand);
+    if (strict.ok) return strict.value;
+  }
+  // 第二轮：再尝试 repairJson，优先处理对象 `{...}` 候选
+  if (typeof repairJson === 'function') {
+    const ordered = [...candidates.filter(c => c.startsWith('{')), ...candidates.filter(c => !c.startsWith('{'))];
+    for (const cand of ordered) {
+      const recovered = trySafeParse(cand, repairJson);
+      if (recovered.ok) return recovered.value;
+    }
   }
   if (typeof repairJson === 'function') {
     const first = text.search(/[{[]/);

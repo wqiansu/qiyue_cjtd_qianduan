@@ -212,6 +212,7 @@ async function disableManagedByTag(kind: ManagedKind, tagName: string) {
   }
 
   toastr?.success?.(`已关闭 ${success} 个世界书条目${failed > 0 ? `，${failed} 个失败` : ''}`);
+  refreshUnderlyingAssetModal(kind);
 }
 
 async function enableManagedByTag(kind: ManagedKind, tagName: string) {
@@ -232,6 +233,7 @@ async function enableManagedByTag(kind: ManagedKind, tagName: string) {
   }
 
   toastr?.success?.(`已开启 ${success} 个世界书条目${failed > 0 ? `，${failed} 个失败` : ''}`);
+  refreshUnderlyingAssetModal(kind);
 }
 
 function filterTagList(query: string) {
@@ -250,9 +252,8 @@ function selectTagForItemCheck(kind: ManagedKind, tagName: string, _idPrefix: st
   const right = qs('#th-tag-manager-right');
   if (!right) return;
 
-  // 高亮选中的标签
-  qsa('.th-tag-item').forEach(el => el.classList.remove('active'));
-  qs(`.th-tag-item[data-tag-name="${escAttr(tagName)}"]`)?.classList.add('active');
+  // 高亮选中的标签（直接比对 attribute 值，避免 HTML 转义破坏含 &/"/'/</>/\ 的 CSS 选择器）
+  qsa('.th-tag-item').forEach(el => el.classList.toggle('active', el.getAttribute('data-tag-name') === tagName));
 
   const items = getManagedItems(kind);
   const itemList = Object.entries(items);
@@ -333,11 +334,14 @@ function selectTagForItemCheck(kind: ManagedKind, tagName: string, _idPrefix: st
       const itemName = this.getAttribute('data-item-name') || '';
       if (this.checked) addItemTag(kind, itemName, tagName);
       else removeItemTag(kind, itemName, tagName);
-      // 同步该行的打标态（供「已打标/未打标」筛选用）
-      this.closest('.th-tag-check-item')?.setAttribute('data-tagged', this.checked ? '1' : '0');
-      // 更新左侧标签计数
+      // 同步该行的打标态与色点预览（供「已打标/未打标」筛选与行内色点实时生效）
+      const rowEl = this.closest('.th-tag-check-item');
+      rowEl?.setAttribute('data-tagged', this.checked ? '1' : '0');
+      syncTagRowSwatches(kind, rowEl, itemName);
+      // 更新左侧标签计数/总统计并同步底层 Modal 1
       updateTagCount(kind, tagName);
       applyCheckFilter();
+      refreshUnderlyingAssetModal(kind);
     });
   });
 
@@ -345,28 +349,59 @@ function selectTagForItemCheck(kind: ManagedKind, tagName: string, _idPrefix: st
     qsa<HTMLInputElement>('.th-tag-check-item').forEach(item => {
       if ((item as HTMLElement).style.display === 'none') return; // 仅对当前可见(筛选后)的卡片操作
       const cb = item.querySelector('.th-tag-item-checkbox') as HTMLInputElement | null;
-      if (cb && !cb.checked) { cb.checked = true; const itemName = cb.getAttribute('data-item-name') || ''; addItemTag(kind, itemName, tagName); item.setAttribute('data-tagged', '1'); }
+      if (cb && !cb.checked) {
+        cb.checked = true;
+        const itemName = cb.getAttribute('data-item-name') || '';
+        addItemTag(kind, itemName, tagName);
+        item.setAttribute('data-tagged', '1');
+        syncTagRowSwatches(kind, item, itemName);
+      }
     });
     updateTagCount(kind, tagName);
     applyCheckFilter();
+    refreshUnderlyingAssetModal(kind);
   });
 
   qs('#th-deselect-all-items')?.addEventListener('click', () => {
     qsa<HTMLInputElement>('.th-tag-check-item').forEach(item => {
       if ((item as HTMLElement).style.display === 'none') return;
       const cb = item.querySelector('.th-tag-item-checkbox') as HTMLInputElement | null;
-      if (cb && cb.checked) { cb.checked = false; const itemName = cb.getAttribute('data-item-name') || ''; removeItemTag(kind, itemName, tagName); item.setAttribute('data-tagged', '0'); }
+      if (cb && cb.checked) {
+        cb.checked = false;
+        const itemName = cb.getAttribute('data-item-name') || '';
+        removeItemTag(kind, itemName, tagName);
+        item.setAttribute('data-tagged', '0');
+        syncTagRowSwatches(kind, item, itemName);
+      }
     });
     updateTagCount(kind, tagName);
     applyCheckFilter();
+    refreshUnderlyingAssetModal(kind);
   });
 
   qs('#th-tag-item-search')?.addEventListener('input', applyCheckFilter);
 }
 
+function syncTagRowSwatches(kind: ManagedKind, rowEl: Element | null, itemName: string) {
+  const wrap = rowEl?.querySelector('.th-tag-check-item-tags');
+  if (!wrap) return;
+  const allTags = loadTags();
+  const itemTags = getManagedItems(kind)[itemName]?.tags || [];
+  wrap.innerHTML = itemTags.map(t => {
+    const tColor = allTags[kind]?.[t]?.color || 'tx3';
+    return `<span class="th-tag-mini-swatch" style="background:var(--${tColor})" title="${escAttr(t)}"></span>`;
+  }).join('');
+}
+
 function updateTagCount(kind: ManagedKind, tagName: string) {
-  const item = qs(`.th-tag-item[data-tag-name="${escAttr(tagName)}"] .th-tag-count`);
+  const row = Array.from(qsa('.th-tag-item')).find(el => el.getAttribute('data-tag-name') === tagName);
+  const item = row?.querySelector('.th-tag-count');
   if (item) item.textContent = String(countItemsWithTag(kind, tagName));
+  const stats = qs('.th-tag-manager-stats');
+  if (stats) {
+    const tagTotal = Object.keys(loadTags()[kind] || {}).length;
+    stats.textContent = `${tagTotal} 个标签，共 ${countTaggedItems(kind)} 张卡片已打标`;
+  }
 }
 
 // 新建/编辑标签共用的表单渲染

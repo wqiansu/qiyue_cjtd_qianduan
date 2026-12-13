@@ -150,21 +150,21 @@ function writeIncrMap(m: Record<string, string>): void {
   try { localStorage.setItem(LS_INCR_MAP, JSON.stringify(m)); } catch (e) { console.warn('[ai-summary] 写增量记录失败', e); }
 }
 
-export function getIncrEnabled(): boolean { return localStorage.getItem(LS_INCR_ENABLED) === '1'; }
+export function getIncrEnabled(): boolean { try { return localStorage.getItem(LS_INCR_ENABLED) === '1'; } catch { return false; } }
 export function setIncrEnabled(on: boolean): void {
-  if (on) localStorage.setItem(LS_INCR_ENABLED, '1'); else localStorage.removeItem(LS_INCR_ENABLED);
+  try { if (on) localStorage.setItem(LS_INCR_ENABLED, '1'); else localStorage.removeItem(LS_INCR_ENABLED); } catch { /* ignore */ }
 }
 
 const LS_LAST_PROMPT = '_th_ai_last_prompt_v1';
-export function getLastPromptId(): string { return localStorage.getItem(LS_LAST_PROMPT) || ''; }
+export function getLastPromptId(): string { try { return localStorage.getItem(LS_LAST_PROMPT) || ''; } catch { return ''; } }
 export function setLastPromptId(id: string): void {
-  if (id) localStorage.setItem(LS_LAST_PROMPT, id); else localStorage.removeItem(LS_LAST_PROMPT);
+  try { if (id) localStorage.setItem(LS_LAST_PROMPT, id); else localStorage.removeItem(LS_LAST_PROMPT); } catch { /* ignore */ }
 }
 
 const LS_LAST_DRILL = '_th_ai_last_drill_v1';
-export function getLastDrillBook(): string { return localStorage.getItem(LS_LAST_DRILL) || ''; }
+export function getLastDrillBook(): string { try { return localStorage.getItem(LS_LAST_DRILL) || ''; } catch { return ''; } }
 export function setLastDrillBook(book: string | null): void {
-  if (book) localStorage.setItem(LS_LAST_DRILL, book); else localStorage.removeItem(LS_LAST_DRILL);
+  try { if (book) localStorage.setItem(LS_LAST_DRILL, book); else localStorage.removeItem(LS_LAST_DRILL); } catch { /* ignore */ }
 }
 
 // 判断该条目相对上次发送是否变更（无记录视为变更，需发送）

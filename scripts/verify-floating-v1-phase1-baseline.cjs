@@ -20,9 +20,10 @@ const apCss = read('styles/07-appearance-bindings.css');
 assert.doesNotMatch(apCss, /\.thw-app\s+\.th-phone-screen/, 'appearance CSS must not invert .thw-app > .th-phone-screen selector');
 assert.match(apCss, /\.th-phone-screen,\s*\r?\n\.th-phone-frame\s*\{/, 'appearance CSS must style .th-phone-screen/.th-phone-frame');
 
-// 3b. Phase 2 CSS 7-layer stack & lifted :root --pw-* token scope
+// 3b. Phase 2 CSS 7-layer stack & single-source :root --pw-* token scope (no descendant shadowing)
 const tokensCss = read('styles/02-tokens.css');
-assert.match(tokensCss, /:where\(:root,[^)]*\.th-fab-panel[^)]*\.th-tap-modal/, 'tokens CSS must cover :root, .th-fab-panel and .th-tap-modal');
+assert.match(tokensCss, /^:root\s*\{/m, 'tokens CSS must declare default --pw-* tokens on :root');
+assert.doesNotMatch(tokensCss, /:where\(:root,[^)]*\.th-modal[^)]*\)\s*\{\s*--pw-/, 'tokens CSS must not shadow :root --pw-* tokens on descendant roots');
 assert.match(tokensCss, /--pw-font-display:\s*"PW Round"/, 'tokens CSS must default display font to "PW Round"');
 assert.equal(fs.existsSync(path.join(root, 'status-bar.css')), false, 'legacy fragmented status-bar.css should be consolidated into styles/');
 

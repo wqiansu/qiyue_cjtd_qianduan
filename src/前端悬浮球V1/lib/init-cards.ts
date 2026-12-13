@@ -31,7 +31,7 @@ function readStore(): InitCardsStore {
       if (o.cards && typeof o.cards === 'object') {
         for (const k of INIT_CARD_KINDS) if (o.cards[k] && typeof o.cards[k] === 'object') base.cards[k] = o.cards[k];
       }
-      if (o.links && typeof o.links === 'object') base.links = o.links;
+      if (o.links && typeof o.links === 'object' && o.links.links && typeof o.links.links === 'object') base.links = o.links;
     }
     return base;
   } catch (e) { console.warn('[init-cards] 读取失败', e); return emptyStore(); }
@@ -65,8 +65,8 @@ export function getInitLinks(): LinksGraph | null {
 }
 export function getInitLinksCount(): number {
   const g = readStore().links;
-  if (!g) return 0;
-  return Object.values(g.links).reduce((s, m) => s + Object.keys(m).length, 0);
+  if (!g || !g.links || typeof g.links !== 'object') return 0;
+  return Object.values(g.links).reduce((s, m) => s + (m && typeof m === 'object' ? Object.keys(m).length : 0), 0);
 }
 export function setInitLinks(graph: LinksGraph | null): void {
   const s = readStore();

@@ -34,13 +34,13 @@ export function openUserBag(data:Record<string,any>) {
 
 // --- NPC 背包 ---
 // 用 openModal2 叠加,关闭后回 NPC 详情而非回状态栏
-export function openNPCBag(npcName:string) {
+export function openNPCBag(npcName:string, replace = false) {
   const currentData = getCurrentStatusData();
   const info=getNPCInfo(currentData,npcName); if(!info) return;
   const items=_.get(info,'拥有物品',{})||{}; const entries=Object.entries(items);
   const basePath=`NPC.${npcName}.拥有物品`;
   const h=renderItemGrid(entries,basePath,npcName);
-  openModal2(`<i class="fa-solid fa-box-open"></i> `+esc(npcName)+' · 背包',h,{ revive:()=>openNPCBag(npcName) });
+  openModal2(`<i class="fa-solid fa-box-open"></i> `+esc(npcName)+' · 背包',h,{ revive:()=>openNPCBag(npcName), replace });
   bindGridItemClicks(npcName, entries, basePath, 'npc');
 }
 
@@ -56,13 +56,13 @@ export function openUserSkill(data:Record<string,any>) {
 
 // --- NPC 技能 ---
 // 用 openModal2 叠加,关闭后回 NPC 详情而非回状态栏
-export function openNPCSkill(npcName:string) {
+export function openNPCSkill(npcName:string, replace = false) {
   const currentData = getCurrentStatusData();
   const info=getNPCInfo(currentData,npcName); if(!info) return;
   const skills=_.get(info,'拥有技能',{})||{}; const entries=Object.entries(skills);
   const basePath=`NPC.${npcName}.拥有技能`;
   const h=renderSkillGrid(entries,basePath,npcName);
-  openModal2(`<i class="fa-solid fa-scroll"></i> `+esc(npcName)+' · 技能',h,{ revive:()=>openNPCSkill(npcName) });
+  openModal2(`<i class="fa-solid fa-scroll"></i> `+esc(npcName)+' · 技能',h,{ revive:()=>openNPCSkill(npcName), replace });
   bindGridSkillClicks(npcName, entries, basePath, 'npc');
 }
 
@@ -179,7 +179,7 @@ function showItemDetail(name:string, it:any, editPath:string, ownerName:string, 
       saveData(currentData);
       // 本地编辑统一采集
       try { collectStatDataChange(currentData, { snapshot: true, label: 'discardItem:npc' }); } catch(e) { void e; }
-      renderCurrent(); openNPCBag(on);
+      renderCurrent(); openNPCBag(on, true);
     } else {
       const uu=getUser(currentData); const its=_.get(uu,'拥有物品',{})||{}; delete its[it]; _.set(uu,'拥有物品',its); setUser(currentData,uu);
       saveData(currentData);
@@ -235,7 +235,7 @@ function showSkillDetail(name:string, sk:any, editPath:string, ownerName:string,
       const nps=_.get(currentData,'NPC',{})||{}; const sks=_.get(nps[on],'拥有技能',{})||{}; delete sks[skName]; _.set(nps[on],'拥有技能',sks); _.set(currentData,'NPC',nps);
       saveData(currentData);
       try { collectStatDataChange(currentData, { snapshot: true, label: 'deleteSkill:npc' }); } catch(e) { void e; }
-      renderCurrent(); openNPCSkill(on);
+      renderCurrent(); openNPCSkill(on, true);
     } else {
       const uu=getUser(currentData); const sks=_.get(uu,'拥有技能',{})||{}; delete sks[skName]; _.set(uu,'拥有技能',sks); setUser(currentData,uu);
       saveData(currentData);

@@ -847,7 +847,7 @@ async function genCharDiary(contactId: string): Promise<boolean> {
     thToast(`${c.name} 写下了一篇日记`, 'success');
     openEntry(e.id);
     return true;
-  } catch (err) { console.error('[diary] genCharDiary', err); thToast('生成失败，请检查 API 设置', 'error'); return false; }
+  } catch (err) { if (err instanceof Error && err.name === 'StaleWorldRequestError') return false; console.error('[diary] genCharDiary', err); thToast('生成失败，请检查 API 设置', 'error'); return false; }
   finally { _busy = false; render(); }
 }
 
@@ -875,7 +875,7 @@ async function genGhost(): Promise<void> {
     maybeSyncEntry(e);
     thToast('已代笔今天的日记', 'success');
     openEntry(e.id);
-  } catch (err) { console.error('[diary] genGhost', err); thToast('生成失败，请检查 API 设置', 'error'); }
+  } catch (err) { if (err instanceof Error && err.name === 'StaleWorldRequestError') return; console.error('[diary] genGhost', err); thToast('生成失败，请检查 API 设置', 'error'); }
   finally { _busy = false; render(); }
 }
 
@@ -898,7 +898,7 @@ async function genContinue(id: string): Promise<void> {
     updateEntry(id, { body: e.body + '\n\n' + append });
     thToast('已续写', 'success');
     openEntry(id);
-  } catch (err) { console.error('[diary] genContinue', err); thToast('生成失败，请检查 API 设置', 'error'); }
+  } catch (err) { if (err instanceof Error && err.name === 'StaleWorldRequestError') return; console.error('[diary] genContinue', err); thToast('生成失败，请检查 API 设置', 'error'); }
   finally { _busy = false; render(); }
 }
 
@@ -919,7 +919,7 @@ async function genPolish(id: string): Promise<void> {
     const parsed = parsePlainDiaryOutput(out, e.title);
     if (parsed.body) { updateEntry(id, { body: parsed.body, title: parsed.title || e.title }); thToast('已润色', 'success'); openEntry(id); }
     else thToast('润色结果为空', 'error');
-  } catch (err) { console.error('[diary] genPolish', err); thToast('生成失败，请检查 API 设置', 'error'); }
+  } catch (err) { if (err instanceof Error && err.name === 'StaleWorldRequestError') return; console.error('[diary] genPolish', err); thToast('生成失败，请检查 API 设置', 'error'); }
   finally { _busy = false; render(); }
 }
 
@@ -943,7 +943,7 @@ async function genDigest(id: string): Promise<void> {
     updateEntry(id, { tags: merged, mood, summary: summary || e.summary });
     thToast(summary ? `要点：${summary}` : '已补全心情与关键词', 'success');
     openEntry(id);
-  } catch (err) { console.error('[diary] genDigest', err); thToast('生成失败，请检查 API 设置', 'error'); }
+  } catch (err) { if (err instanceof Error && err.name === 'StaleWorldRequestError') return; console.error('[diary] genDigest', err); thToast('生成失败，请检查 API 设置', 'error'); }
   finally { _busy = false; render(); }
 }
 
@@ -1066,25 +1066,44 @@ function bindRoot(): void {
   });
 
   let _searchTimer: ReturnType<typeof setTimeout> | null = null;
+  let _searchComposing = false;
+  const scheduleDiarySearch = (inp: HTMLInputElement) => {
+    _searchQ = inp.value;
+    if (_searchTimer) clearTimeout(_searchTimer);
+    _searchTimer = setTimeout(() => {
+      _searchTimer = null;
+      const focused = rootEl()?.ownerDocument?.activeElement === inp;
+      const prevPos = inp.selectionStart;
+      render();
+      if (focused) {
+        const nextInp = rootEl()?.querySelector<HTMLInputElement>('.thw-diary-search-q');
+        if (nextInp) { nextInp.focus(); if (prevPos != null) try { nextInp.setSelectionRange(prevPos, prevPos); } catch { /* ignore */ } }
+      }
+    }, 200);
+  };
+  root.addEventListener('compositionstart', (ev) => {
+    if ((ev.target as HTMLElement)?.classList?.contains('thw-diary-search-q')) _searchComposing = true;
+  });
+  root.addEventListener('compositionend', (ev) => {
+    const t = ev.target as HTMLInputElement | null;
+    if (t?.classList?.contains('thw-diary-search-q')) { _searchComposing = false; scheduleDiarySearch(t); }
+  });
   root.addEventListener('input', (ev) => {
     const t = ev.target as HTMLElement;
     if (t.matches('[class*="thw-diary-ed-"]')) snapshotEditDraft();
     if (t.classList.contains('thw-diary-search-q')) {
-      _searchQ = (t as HTMLInputElement).value.trim();
-      if (_searchTimer) clearTimeout(_searchTimer);
-      _searchTimer = setTimeout(() => {
-        const prevPos = (t as HTMLInputElement).selectionStart;
-        render();
-        const nextInp = rootEl()?.querySelector<HTMLInputElement>('.thw-diary-search-q');
-        if (nextInp) { nextInp.focus(); if (prevPos != null) try { nextInp.setSelectionRange(prevPos, prevPos); } catch { /* ignore */ } }
-      }, 200);
+      if (_searchComposing || (ev as InputEvent).isComposing) return;
+      scheduleDiarySearch(t as HTMLInputElement);
     }
     const ecoCls = ['thw-diary-eco-erotic', 'thw-diary-eco-carnal', 'thw-diary-eco-daily'].find(c => t.classList.contains(c));
     if (ecoCls) { const lbl = rootEl()?.querySelector(`[data-eco-for="${ecoCls}"]`); if (lbl) lbl.textContent = ecoValueText(normEco((t as HTMLInputElement).value)); }
   });
   root.addEventListener('keydown', (ev) => {
     const t = ev.target as HTMLElement;
-    if (t && t.classList.contains('thw-diary-search-q') && (ev as KeyboardEvent).key === 'Enter') { _searchQ = (t as HTMLInputElement).value.trim(); render(); }
+    if (t && t.classList.contains('thw-diary-search-q') && (ev as KeyboardEvent).key === 'Enter' && !_searchComposing) {
+      if (_searchTimer) { clearTimeout(_searchTimer); _searchTimer = null; }
+      _searchQ = (t as HTMLInputElement).value; render();
+    }
   });
 
   root.addEventListener('change', (ev) => {
@@ -1208,24 +1227,24 @@ function maybeAutoTrigger(): void {
 }
 
 // ==================== 入口 ====================
-function openApp(): void {
+function openApp(skipAuto = false): void {
   openModal2(`${iconHtml('fa-book')} 日记`, phoneShellHtml({ rid: RID, appClass: 'th-diary' }), {
-    maxWidth: DIARY_MODAL_MAXW, reset: true, revive: openApp, phone: true,
+    maxWidth: DIARY_MODAL_MAXW, reset: true, revive: () => openApp(), phone: true,
   });
   startPhoneClock();
   bindRoot();
   render();
-  maybeAutoTrigger();
+  if (!skipAuto) maybeAutoTrigger();
 }
-export function openDiary(): void {
+export function openDiary(skipAuto = false): void {
   if (_ghostTimer) { clearTimeout(_ghostTimer); _ghostTimer = null; }
-  _center = { name: 'empty' }; _sheet = null; _showSettings = false; _filterTag = null; _filterAuthor = null; _filterMood = null; _searchQ = ''; openApp();
+  _center = { name: 'empty' }; _sheet = null; _showSettings = false; _filterTag = null; _filterAuthor = null; _filterMood = null; _searchQ = ''; openApp(skipAuto);
 }
-// 供日历「生成今日日记」联动：带当日素材种子打开日记并直接代笔。
+// 供日历「生成今日日记」联动：带当日素材种子打开日记并直接代笔（跳过自动触发避免抢占 _busy 锁）。
 export function openDiaryWithSeed(p: { dateLabel?: string; seed?: string }): void {
   _seedText = p.seed || '';
   _seedDateLabel = p.dateLabel || '';
-  openDiary();
+  openDiary(true);
   // 打开后直接代笔今日（用种子）
   if (_ghostTimer) clearTimeout(_ghostTimer);
   _ghostTimer = setTimeout(() => { _ghostTimer = null; void genGhost(); }, 60);

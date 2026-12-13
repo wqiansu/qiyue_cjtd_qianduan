@@ -44,7 +44,7 @@ export function bindReviewDrawer(deps: ReviewDrawerDeps): void {
         panel.classList.add('open');
         btn.classList.add('active');
         btn.setAttribute('aria-expanded', 'true');
-        renderReviewList();
+        renderActiveReviewTab();
         const raf = typeof __win.requestAnimationFrame === 'function'
           ? __win.requestAnimationFrame.bind(__win)
           : (cb: FrameRequestCallback) => __win.setTimeout(() => cb(Date.now()), 16);
@@ -83,18 +83,18 @@ export function bindReviewDrawer(deps: ReviewDrawerDeps): void {
       });
     });
     // 全部同意 / 全部拒绝 / 清空全部（破坏性动作接入二次确认）
-    qs('.th-review-approve-all')?.addEventListener('click', () => { approveAllPending(); renderReviewList(); });
+    qs('.th-review-approve-all')?.addEventListener('click', () => { approveAllPending(); renderActiveReviewTab(); });
     qs('.th-review-reject-all')?.addEventListener('click', async () => {
       const n = getPendingCount();
       if (!n) return;
       if (!await thConfirm({ title: '全部拒绝并回滚', message: `确定拒绝全部 ${n} 条待审核变更并回滚对应变量？`, confirmText: '全部回滚', danger: true })) return;
       try { await rejectAllPending(); } catch(e) { void e; }
-      renderReviewList();
+      renderActiveReviewTab();
     });
     qs('.th-review-clear-all')?.addEventListener('click', async () => {
       if (!await thConfirm({ title: '清空审核与快照', message: '确定清空全部审核记录与历史快照？此操作不可撤销。', confirmText: '清空', danger: true })) return;
       clearReviewAll();
-      renderReviewList();
+      renderActiveReviewTab();
     });
     // 审核列表事件委托（✓/✗/修改/跳 NPC）
     const list = qs('.th-review-list');
@@ -121,7 +121,7 @@ export function bindReviewDrawer(deps: ReviewDrawerDeps): void {
           jumpToNpc(btn.getAttribute('data-npc') || '');
           return;
         }
-        renderReviewList();
+        renderActiveReviewTab();
       });
     }
     // 快照列表事件委托（覆盖 / 删除）

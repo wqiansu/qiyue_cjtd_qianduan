@@ -3,7 +3,7 @@ import { worldRuntime } from '../../lib/runtime-scope';
 import { iconHtml } from '../../lib/icons';
 import { thToast, thConfirm, thFormSheet, thChoose } from '../../lib/world/ui-kit';
 import { getWorldApiPresetNames as getApiPresetNames } from '../../lib/world/world-api';
-import { chatGenerate, readTavernFloors, injectWorldPersistent, uninjectWorld } from '../../lib/world/ai-chat';
+import { chatGenerate, readTavernFloors, uninjectWorld } from '../../lib/world/ai-chat';
 import { getPromptText } from '../../lib/world/world-prompts';
 import { isWorldbookAvailable, buildInjectFromKeys, parseWbEntryKey } from '../../lib/world/worldbook';
 import { wbPickerHtml, bindWbPicker } from '../../lib/world/wb-picker';
@@ -12,6 +12,7 @@ import { getActiveWorldPack, buildWorldPackToneDirective } from '../../lib/world
 import { QUALITY_EVOLUTION } from '../../lib/world/prompt-kit';
 import { registerInjectPlan, addToStash } from '../../lib/world/inject-plan';
 import { registerAutoAgent, shouldAutoTrigger } from '../../lib/world/auto-registry';
+import { floorDeltaSince } from '../../lib/world/world-store';
 import { formatWorldClock } from '../../lib/world/world-clock';
 import { getChronicle, addChronicle, getActors as getEvoActors } from '../../lib/world/evolution-store';
 import {
@@ -395,15 +396,10 @@ async function runGroupAdvance(group: 'palaces' | 'mirror'): Promise<void> {
 }
 
 export function refreshWorldInject(): void {
+  // 旧版独立持久注入已停用（统一收口到 inject-plan 面板），此处强制清理历史残留避免老存档双重注入
   const cfg = getWStateConfig();
-  if (!cfg.injectOn) {
-    uninjectWorld(WS_INJECT_ID);
-    return;
-  }
-  const s = getWorldState();
-  const summary = buildWorldStateSummary(s, cfg.hiddenDims);
-  const tpl = getPromptText('wstate.inject').replace(/\{\{\s*summary\s*\}\}/g, summary);
-  injectWorldPersistent(WS_INJECT_ID, tpl);
+  if (cfg.injectOn) saveWStateConfig({ injectOn: false });
+  uninjectWorld(WS_INJECT_ID);
 }
 
 // PLACEHOLDER_WS_VIEW
@@ -1208,7 +1204,7 @@ export async function maybeAutoWorldAdvance(getFloorCount: () => number): Promis
   const cfg = getWStateConfig();
   if (!cfg.autoInterval || cfg.autoInterval <= 0) return false;
   const cur = getFloorCount();
-  if (cur - (cfg.lastFloor || 0) < cfg.autoInterval) return false;
+  if (floorDeltaSince(cur, cfg.lastFloor || 0) < cfg.autoInterval) return false;
   const ok = await runWorldAdvance();
   if (ok) saveWStateConfig({ lastFloor: cur });
   return ok;
@@ -1323,16 +1319,16 @@ function segBody(kind: 'all' | 'ambiance' | 'ranking' | 'gossip' | 'threads'): s
     return out.length ? out.join('\n') : null;
   }
   if (isHidden('thread', 'threads')) return null;
-  // threads（严格过滤 hidden，trace 仅暴露 publicTrace，守住信息隔离纪律）
+  // threads（严格过滤 hidden，trace 绝不回退泄露内部 t.desc，守住信息隔离纪律）
   const th = s.threads
-    .filter(t => !t.stall && (t as any).visibility !== 'hidden')
+    .filter(t => !t.stall && (t as any).visibility !== 'hidden' && ((t as any).visibility !== 'trace' || !!(t as any).publicTrace))
     .sort((a, b) => b.heat - a.heat)
     .slice(0, 6);
   if (!th.length) return null;
   return th.map(t => {
     const vis = (t as any).visibility;
     const trace = (t as any).publicTrace;
-    const body = vis === 'trace' && trace ? `外溢端倪：${trace}` : t.desc;
+    const body = vis === 'trace' ? `外溢端倪：${trace}` : t.desc;
     return `· 「${t.name}」(${t.stage}) ${body}`;
   }).join('\n');
 }

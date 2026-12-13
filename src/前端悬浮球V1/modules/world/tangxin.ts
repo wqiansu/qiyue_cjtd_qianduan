@@ -1205,7 +1205,7 @@ async function genRecommend(count = planCount('tangxin', 'recommendCount'), opts
         const title = (it?.title || '').toString().trim();
         if (!host || !title) return;
         const ref = cs.find(c => c.name === host);
-        const onlineNum = parseInt(String(it?.online || '').replace(/[^\d]/g, ''), 10);
+        const onlineNum = parseFloat(String(it?.online || '').replace(/[^\d.]/g, ''));
         const onlineMul = /w|万/i.test(String(it?.online || '')) ? 10000 : (/k|千/i.test(String(it?.online || '')) ? 1000 : 1);
         const tag = (it?.tag || '').toString().trim();
         const room = createRoom({
@@ -1214,7 +1214,7 @@ async function genRecommend(count = planCount('tangxin', 'recommendCount'), opts
           category: cat || (it?.category || '').toString().trim() || undefined,
           tags: tag ? [tag] : undefined,
           notice: (it?.notice || '').toString().trim() || undefined,
-          online: Number.isFinite(onlineNum) && onlineNum > 0 ? onlineNum * onlineMul : undefined,
+          online: Number.isFinite(onlineNum) && onlineNum > 0 ? Math.round(onlineNum * onlineMul) : undefined,
           scene: (it?.scene || '').toString().trim() || undefined,
           sceneDesc: (it?.sceneDesc || '').toString().trim() || undefined,
         });
@@ -1291,10 +1291,10 @@ function applyUserLiveResult(roomId: string, out: string): void {
   const r = getRoom(roomId);
   if (!r) return;
   const patch: any = {};
-  const onlineNum = parseInt(String(obj?.online || '').replace(/[^\d]/g, ''), 10);
+  const onlineNum = parseFloat(String(obj?.online || '').replace(/[^\d.]/g, ''));
   if (Number.isFinite(onlineNum) && onlineNum > 0) {
     const mul = /w|万/i.test(String(obj?.online)) ? 10000 : (/k|千/i.test(String(obj?.online)) ? 1000 : 1);
-    patch.online = onlineNum * mul;
+    patch.online = Math.round(onlineNum * mul);
     patch.peakOnline = Math.max(r.peakOnline || 0, patch.online);
   }
   if (Number.isFinite(Number(obj?.fansNow))) patch.fans = Number(obj.fansNow);
@@ -1385,7 +1385,7 @@ function bindRoot(): void {
 
   root.addEventListener('click', (ev) => {
     const t = ev.target as HTMLElement;
-    if (!t) return;
+    if (!t || t.closest('[data-my-audio-host]')) return;
     if (_sheet && onSheetClick(t, ev)) return;
     // API 利用面板（设置内联）：reset 按钮 / feature 复选框。bindApiPlanPanel 处理后需重渲染反映状态。
     if (!_sheet && t.closest('[data-apiplan-app]')) {
@@ -1595,9 +1595,14 @@ function bindRoot(): void {
       onChange({ target } as unknown as Event);
     }
   };
-  root.addEventListener('change', (ev) => { flushSliderSave(); onChange(ev); });
+  root.addEventListener('change', (ev) => {
+    const t = ev.target as HTMLElement | null;
+    if (t?.closest('[data-my-audio-host]')) return;
+    flushSliderSave(); onChange(ev);
+  });
   root.addEventListener('input', (ev) => {
     const t = ev.target as HTMLInputElement;
+    if (t?.closest('[data-my-audio-host]')) return;
     const isEco = t && (t.classList.contains('thw-my-set-erotic') || t.classList.contains('thw-my-set-carnal') || t.classList.contains('thw-my-set-daily'));
     if (t && (t.classList.contains('thw-my-set-spicy') || t.classList.contains('thw-my-set-flirt') || t.classList.contains('thw-my-set-difficulty') || isEco)) {
       const valEl = t.closest('.thw-my-toggle')?.querySelector('.thw-my-range-val') as HTMLElement | null;

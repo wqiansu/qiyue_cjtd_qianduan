@@ -146,8 +146,7 @@ function renderWorldbookInspectorList(items:InspectorEntry[]): string {
 }
 
 function bindWorldbookInspectorEvents(filter:string, entries:InspectorEntry[]) {
-  qs('#th-wb-refresh')?.addEventListener('click',()=>{ void openWorldbookInspectorModal((qs<HTMLInputElement>('#th-wb-search')?.value||filter)); });
-  qs('#th-wb-title-refresh')?.addEventListener('click',()=>{ void openWorldbookInspectorModal((qs<HTMLInputElement>('#th-wb-search')?.value||filter)); });
+  qs('#th-wb-refresh')?.addEventListener('click',()=>{ void openWorldbookInspectorModal((qs<HTMLInputElement>('#th-wb-search')?.value ?? filter)); });
   qs('#th-wb-search')?.addEventListener('compositionstart',()=>{ wbSearchComposing=true; });
   qs('#th-wb-search')?.addEventListener('compositionend',function(this:HTMLInputElement){
     wbSearchComposing=false;
@@ -198,7 +197,7 @@ function bindWorldbookRows(filter:string) {
     if(!v||v===wbQuick) return;
     wbQuick=v;
     const body=qs('.th-wb-body');
-    const val=qs<HTMLInputElement>('#th-wb-search')?.value||filter;
+    const val=qs<HTMLInputElement>('#th-wb-search')?.value ?? filter;
     if(body) body.outerHTML=renderWorldbookInspectorBody(wbEntries, val);
     bindWorldbookRows(val);
   }));
@@ -227,8 +226,10 @@ function bindWorldbookRows(filter:string) {
         return {...entry,strategy:{...entry.strategy,type:next,keys:next==='selective'&&(!entry.strategy.keys||!entry.strategy.keys.length)?[fallback]:entry.strategy.keys}};
       });
     }
+    const bodyWrap = qs('.th-modal-body-2') || qs('.th-modal-body');
+    wbLastScrollTop = bodyWrap?.scrollTop || 0;
     await refreshManagedStatesAfterWorldbookEdit();
-    void openWorldbookInspectorModal((qs<HTMLInputElement>('#th-wb-search')?.value||filter));
+    void openWorldbookInspectorModal((qs<HTMLInputElement>('#th-wb-search')?.value ?? filter));
   }));
 }
 

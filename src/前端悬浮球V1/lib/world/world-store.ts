@@ -431,10 +431,33 @@ export function getWorldApp(id: string): WorldAppDef | undefined {
   return _appRegistry.get(id);
 }
 
+const FLOOR_MARKS_KEY = '_th_world_floor_marks_v1';
+
+/** 读取当前聊天隔离的自动触发楼层水位（首次/首聊平滑回退 legacyFallback，非首聊独立从 0 起步） */
+export function readChatFloorMark(name: string, legacyFallback = 0): number {
+  const m = readWorldJson<Record<string, number>>(FLOOR_MARKS_KEY, {});
+  if (typeof m[name] === 'number' && Number.isFinite(m[name])) return m[name];
+  return resolvePhysicalKey(FLOOR_MARKS_KEY) === FLOOR_MARKS_KEY ? (Number(legacyFallback) || 0) : 0;
+}
+
+/** 写入当前聊天隔离的自动触发楼层水位 */
+export function writeChatFloorMark(name: string, floor: number): void {
+  const m = readWorldJson<Record<string, number>>(FLOOR_MARKS_KEY, {});
+  m[name] = Math.max(0, Math.floor(Number(floor) || 0));
+  writeWorldJson(FLOOR_MARKS_KEY, m);
+}
+
+/** 计算距上次自动触发经过的楼层差（若发生删楼/回退导致 curFloor < lastFloor，按 curFloor 恢复节拍） */
+export function floorDeltaSince(curFloor: number, lastFloor: number): number {
+  if (!Number.isFinite(curFloor) || curFloor <= 0) return 0;
+  const last = Number.isFinite(lastFloor) && lastFloor > 0 ? lastFloor : 0;
+  return curFloor < last ? curFloor : (curFloor - last);
+}
+
 // ==================== 整包导出 key 汇总 ====================
-// 返回所有应纳入整包导出的 _th_world_* key（固定 key + 按前缀扫描出的记忆 key）。
+// 返回所有应纳入整包导出的 _th_world_* key（固定 key + 按前缀扫描出的记忆/分槽/地图键）。
 export function getWorldStorageKeys(): string[] {
-  const keys: string[] = [WORLD_LS_KEYS.config, WORLD_LS_KEYS.wallet, WORLD_LS_KEYS.contacts, WORLD_LS_KEYS.wechat, WORLD_LS_KEYS.evolution, WORLD_LS_KEYS.evoSnapshots, WORLD_LS_KEYS.evoStaged, WORLD_LS_KEYS.evoLocks, WORLD_LS_KEYS.ledger, WORLD_LS_KEYS.theater, WORLD_LS_KEYS.theaterCfg, WORLD_LS_KEYS.forum, WORLD_LS_KEYS.weibo, WORLD_LS_KEYS.tangxin, WORLD_LS_KEYS.mofang, WORLD_LS_KEYS.call, WORLD_LS_KEYS.bili, WORLD_LS_KEYS.red, WORLD_LS_KEYS.cal, WORLD_LS_KEYS.diary, WORLD_LS_KEYS.browser, WORLD_LS_KEYS.taobao, WORLD_LS_KEYS.meituan, WORLD_LS_KEYS.fanfan, WORLD_LS_KEYS.xmly, WORLD_LS_KEYS.zui, WORLD_LS_KEYS.places, WORLD_LS_KEYS.prompts, WORLD_LS_KEYS.wstate, WORLD_LS_KEYS.wstateCfg, WORLD_LS_KEYS.wbsync, WORLD_LS_KEYS.apiplan, WORLD_LS_KEYS.api, WORLD_LS_KEYS.apiActive, WORLD_LS_KEYS.readcfg, WORLD_LS_KEYS.injectsel, WORLD_LS_KEYS.injectstash, WORLD_LS_KEYS.injectcustom, WORLD_LS_KEYS.injectpersist, WORLD_LS_KEYS.injectledger, WORLD_LS_KEYS.memAppCfg, WORLD_LS_KEYS.catwb, WORLD_LS_KEYS.wkb, '_th_world_promptwb_v1', '_th_world_promptflags_v1', '_th_world_qualitycustom_v1', '_th_world_writer_persona_v1', '_th_world_evo_config_v1', '_th_world_clock_v1', '_th_world_pack_v1', '_th_world_pulse_cfg_v1', '_th_world_api_tiers_v1', '_th_world_mem_provenance_v1', '_th_map_custom_nodes_v1', '_th_world_cijian_v2_seed_v1', '_th_world_backfeed_pref_v1', '_th_world_cloud_prefs_v1', '_th_world_auto_v1', '_th_world_eco_v1', '_th_nsfw_toggle_scope_v1'];
+  const keys: string[] = [WORLD_LS_KEYS.config, WORLD_LS_KEYS.wallet, WORLD_LS_KEYS.contacts, WORLD_LS_KEYS.wechat, WORLD_LS_KEYS.evolution, WORLD_LS_KEYS.evoSnapshots, WORLD_LS_KEYS.evoStaged, WORLD_LS_KEYS.evoLocks, WORLD_LS_KEYS.ledger, WORLD_LS_KEYS.theater, WORLD_LS_KEYS.theaterCfg, WORLD_LS_KEYS.forum, WORLD_LS_KEYS.weibo, WORLD_LS_KEYS.tangxin, WORLD_LS_KEYS.mofang, WORLD_LS_KEYS.call, WORLD_LS_KEYS.bili, WORLD_LS_KEYS.red, WORLD_LS_KEYS.cal, WORLD_LS_KEYS.diary, WORLD_LS_KEYS.browser, WORLD_LS_KEYS.taobao, WORLD_LS_KEYS.meituan, WORLD_LS_KEYS.fanfan, WORLD_LS_KEYS.xmly, WORLD_LS_KEYS.zui, WORLD_LS_KEYS.places, WORLD_LS_KEYS.prompts, WORLD_LS_KEYS.wstate, WORLD_LS_KEYS.wstateCfg, WORLD_LS_KEYS.wbsync, WORLD_LS_KEYS.apiplan, WORLD_LS_KEYS.api, WORLD_LS_KEYS.apiActive, WORLD_LS_KEYS.readcfg, WORLD_LS_KEYS.injectsel, WORLD_LS_KEYS.injectstash, WORLD_LS_KEYS.injectcustom, WORLD_LS_KEYS.injectpersist, WORLD_LS_KEYS.injectledger, WORLD_LS_KEYS.memAppCfg, WORLD_LS_KEYS.catwb, WORLD_LS_KEYS.wkb, '_th_world_promptwb_v1', '_th_world_promptflags_v1', '_th_world_qualitycustom_v1', '_th_world_writer_persona_v1', '_th_world_evo_config_v1', '_th_world_clock_v1', '_th_world_pack_v1', '_th_world_pulse_cfg_v1', '_th_world_pulse_reports_v1', '_th_world_theater_custom_v1', FLOOR_MARKS_KEY, '_th_world_api_tiers_v1', '_th_world_mem_provenance_v1', '_th_map_custom_nodes_v1', '_th_world_cijian_v2_seed_v1', '_th_world_backfeed_pref_v1', '_th_world_cloud_prefs_v1', '_th_world_auto_v1', '_th_world_eco_v1', '_th_nsfw_toggle_scope_v1'];
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
@@ -443,8 +466,8 @@ export function getWorldStorageKeys(): string[] {
       if (k.startsWith(WORLD_LS_KEYS.memPrefix)) keys.push(k);
       // 角色记忆池：池索引 + 每角色池 blob 都以 poolPrefix 开头，一并纳入
       else if (k.startsWith(WORLD_LS_KEYS.poolPrefix)) keys.push(k);
-      // 非首聊分槽数据（含分槽记忆/角色池/各应用存档）一并纳入整包导出
-      else if (k.startsWith(CHAT_SLOT_PREFIX)) keys.push(k);
+      // 非首聊分槽数据（含分槽记忆/角色池/各应用存档）与分槽地图日志/自建节点一并纳入整包导出
+      else if (k.startsWith(CHAT_SLOT_PREFIX) || k.startsWith('_th_map_log_v1::') || k.startsWith('_th_map_custom_nodes_v1::')) keys.push(k);
     }
   } catch (e) { void e; }
   return keys;

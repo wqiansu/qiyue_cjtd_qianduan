@@ -684,7 +684,7 @@ function openEditor(id: string | null, copyFrom = false): void {
   };
   const guardClick = (event: Event) => {
     if (!qs2('.th-pe2')) { releaseGuard(); return; }
-    if (qs2('.th-ps-confirm')) return;
+    if (__doc.querySelector('.th-dlg-overlay:not([aria-hidden="true"])')) return;
     const target = event.target as HTMLElement | null;
     if (!target?.closest('.th-modal-close-2') && !target?.matches('.th-modal-overlay-2')) return;
     if (dirty()) { event.preventDefault(); event.stopImmediatePropagation(); requestClose(); }
@@ -692,7 +692,7 @@ function openEditor(id: string | null, copyFrom = false): void {
   };
   const guardKey = (event: KeyboardEvent) => {
     if (!qs2('.th-pe2')) { releaseGuard(); return; }
-    if (qs2('.th-ps-confirm')) return;
+    if (__doc.querySelector('.th-dlg-overlay:not([aria-hidden="true"])')) return;
     if (event.key !== 'Escape') return;
     if (dirty()) { event.preventDefault(); event.stopImmediatePropagation(); requestClose(); }
     else releaseGuard();
@@ -768,7 +768,7 @@ function openStyleEditor(id: string | null): void {
   };
   const guardClick = (event: Event) => {
     if (!qs2('.th-pe2')) { releaseGuard(); return; }
-    if (qs2('.th-ps-confirm')) return;
+    if (__doc.querySelector('.th-dlg-overlay:not([aria-hidden="true"])')) return;
     const target = event.target as HTMLElement | null;
     if (!target?.closest('.th-modal-close-2') && !target?.matches('.th-modal-overlay-2')) return;
     if (styleDirty()) { event.preventDefault(); event.stopImmediatePropagation(); requestClose(); }
@@ -776,7 +776,7 @@ function openStyleEditor(id: string | null): void {
   };
   const guardKey = (event: KeyboardEvent) => {
     if (!qs2('.th-pe2')) { releaseGuard(); return; }
-    if (qs2('.th-ps-confirm')) return;
+    if (__doc.querySelector('.th-dlg-overlay:not([aria-hidden="true"])')) return;
     if (event.key !== 'Escape') return;
     if (styleDirty()) { event.preventDefault(); event.stopImmediatePropagation(); requestClose(); }
     else releaseGuard();

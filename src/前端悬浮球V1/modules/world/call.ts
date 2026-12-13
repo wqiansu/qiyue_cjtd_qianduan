@@ -352,7 +352,7 @@ function settingsDetailHtml(cat = _callSetCat): string {
     return `<div class="th-cl-form">
       <div class="th-cl-set-sec">${iconHtml('fa-bolt')} 楼层自动触发</div>
       ${row('启用自动触发', '正文每推进设定楼数，随机一位联系人拨来一通未接来电', 'th-cl-set-autoen', s.autoInterval > 0)}
-      <label class="th-cl-frow"><span>每隔 N 楼</span><input type="number" min="1" max="200" class="th-cl-set-auto th-cl-field" value="${esc(String(s.autoInterval))}"></label>
+      ${s.autoInterval > 0 ? `<label class="th-cl-frow"><span>每隔 N 楼</span><input type="number" min="1" max="200" class="th-cl-set-auto th-cl-field" value="${esc(String(s.autoInterval))}"></label>` : ''}
     </div>`;
   }
   if (cat === 'api') {

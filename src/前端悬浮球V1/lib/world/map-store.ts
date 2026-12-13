@@ -13,7 +13,7 @@ export const MAP_LS_KEYS = {
   customNodes: '_th_map_custom_nodes_v1',
 } as const;
 
-function currentMapChatSlot(): string {
+export function currentMapChatSlot(): string {
   try {
     const g = (typeof window !== 'undefined' ? window : globalThis) as any;
     const roots = [g, g?.parent, g?.top].filter(Boolean);

@@ -154,7 +154,7 @@ export function getAvatarFullUrl(u: string): string {
 }
 export function getStatusEditMode(): boolean { return isEditMode; }
 // uploadingTarget 模块只写（NPC 头像点击上传），走 setter 防止 import 侧赋值断开引用
-export function setUploadingTarget(t:string): void { uploadingTarget = t; }
+export function setUploadingTarget(t:string): void { uploadingTarget = t; (window as any).__galleryTarget__ = ''; }
 
 // NPC 筛选持久化到 parent localStorage（跨聊天/角色卡保留）
 function applyPresenceBtn() {
@@ -743,7 +743,8 @@ export function openClothingListModal(npcName:string, clothing:Record<string,any
 // ================================================================
 function syncModalOpenClass(){
   const o1=qs('.th-modal-overlay'), o2=qs2('.th-modal-overlay-2');
-  try{ __body.classList.toggle('th-modal-open', Boolean((o1&&o1.style.display==='flex')||(o2&&o2.style.display==='flex'))); }catch(e){ void e; }
+  const m1Open = Boolean(o1 && o1.style.display==='flex'), m2Open = Boolean(o2 && o2.style.display==='flex');
+  try{ __body.classList.toggle('th-modal-open', m1Open || m2Open); __body.classList.toggle('th-modal2-open', m2Open); }catch(e){ void e; }
 }
 export function openModal(t:string,b:string){
   hideHoverTipNow(); hideMetricWheel();
@@ -924,25 +925,15 @@ export function closeModal2(){
       try { top.revive(); }
       finally { _modal2Restoring = false; }
       focusModal2(top.returnFocus);
-    } else {
-      // 父级未登记 revive（旧模块）：无法恢复，按旧行为隐藏+清栈。
-      if(overlay) { overlay.style.display='none'; overlay.classList.remove('th-phone-overlay'); }
-      const modal2Fallback=qs2<HTMLElement>('.th-modal-2');
-      if(modal2Fallback) { modal2Fallback.style.maxWidth=''; modal2Fallback.classList.remove('th-phone-host', 'th-center', 'th-map-host'); }
-      try { __body.classList.remove('th-world-active'); } catch(e){ void e; }
-      _modal2Stack = [];
-      _modal2CurrentRevive = undefined;
-      focusModal2(_modal2Opener);
+      return;
     }
-    return;
+    _modal2Stack = [];
   }
-  if(overlay) overlay.style.display='none';
+  if(overlay) { overlay.style.display='none'; overlay.classList.remove('th-phone-overlay'); }
   syncModalOpenClass();
   const titleEl=qs2('.th-modal-title-2'); if(titleEl) titleEl.innerHTML='';
   const bodyEl=qs2('.th-modal-body-2'); if(bodyEl) bodyEl.innerHTML='';
-  // 复位宽度，确保下次 openModal2 不带 opts 时回到默认宽度
-  const modal2=qs2<HTMLElement>('.th-modal-2'); if(modal2) { modal2.style.maxWidth=''; modal2.classList.remove('th-phone-host', 'th-center', 'th-map-host'); }
-  const ov2=qs2<HTMLElement>('.th-modal-overlay-2'); if(ov2) ov2.classList.remove('th-phone-overlay');
+  const modal2=qs2<HTMLElement>('.th-modal-2'); if(modal2) { modal2.style.maxWidth=''; modal2.removeAttribute('data-wtheme'); modal2.classList.remove('th-phone-host', 'th-center', 'th-map-host'); }
   try { __body.classList.remove('th-world-active'); } catch(e){ void e; }
   _modal2CurrentRevive = undefined;
   focusModal2(_modal2Opener);
@@ -953,10 +944,11 @@ export function closeAllModal2(){
   _modal2FocusCleanup?.();
   stopPhoneDrag();
   worldRuntime.closeModal();
-  const overlay=qs2('.th-modal-overlay-2'); if(overlay) overlay.style.display='none';
+  const overlay=qs2('.th-modal-overlay-2'); if(overlay) { overlay.style.display='none'; overlay.classList.remove('th-phone-overlay'); }
   syncModalOpenClass();
-  const modal2=qs2<HTMLElement>('.th-modal-2'); if(modal2) { modal2.style.maxWidth=''; modal2.classList.remove('th-phone-host', 'th-center', 'th-map-host'); }
-  if(overlay) overlay.classList.remove('th-phone-overlay');
+  const titleEl=qs2('.th-modal-title-2'); if(titleEl) titleEl.innerHTML='';
+  const bodyEl=qs2('.th-modal-body-2'); if(bodyEl) bodyEl.innerHTML='';
+  const modal2=qs2<HTMLElement>('.th-modal-2'); if(modal2) { modal2.style.maxWidth=''; modal2.removeAttribute('data-wtheme'); modal2.classList.remove('th-phone-host', 'th-center', 'th-map-host'); }
   try { __body.classList.remove('th-world-active'); } catch(e){ void e; }
   _modal2Stack = [];
   _modal2CurrentRevive = undefined;
@@ -998,7 +990,7 @@ function bindGlobalEditDelegation() {
   __doc.addEventListener('click',(e:Event)=>{
     const target=e.target as HTMLElement;
     const trigger=target.closest('[data-add-trigger]') as HTMLElement|null;
-    const inOwned=!!trigger && (!!gw()?.contains(trigger) || !!qs2('.th-modal-overlay-2')?.contains(trigger));
+    const inOwned=!!trigger && (!!gw()?.contains(trigger) || !!qs('.th-modal-overlay')?.contains(trigger) || !!qs2('.th-modal-overlay-2')?.contains(trigger));
     if(!trigger||!inOwned) return;
     e.stopPropagation();
     const kind=trigger.getAttribute('data-add-trigger') as AddKind;
@@ -1203,8 +1195,9 @@ function openAddDialog(kind:AddKind,basePath:string,ownerLabel:string,afterCommi
         } else payload[f]=raw;
       }
       if(commitAdd(basePath,getVal('名称'),payload)){
+        const hadParentRevive = useModal2 && _modal2Stack.length > 0 && Boolean(_modal2Stack[_modal2Stack.length - 1]?.revive);
         if(useModal2) closeModal2(); else closeModal();
-        setTimeout(()=>{ try{ afterCommit(); }catch(e){ console.warn('[此间天地] add afterCommit failed',e); } },60);
+        if(!hadParentRevive) setTimeout(()=>{ try{ afterCommit(); }catch(e){ console.warn('[此间天地] add afterCommit failed',e); } },60);
       }
     });
     root.querySelector('.th-btn-add-cancel')?.addEventListener('click',()=>{ if(useModal2) closeModal2(); else closeModal(); });
@@ -1324,12 +1317,12 @@ function bindEvents() {
   qs('.th-btn-activation-monitor')?.removeAttribute('disabled');
   qs('.th-btn-activation-monitor')?.addEventListener('click',()=>{ try { openActivationMonitor(); } catch(e){ console.error('[此间天地] openActivationMonitor error:',e); toastr?.error?.('激活监控打开失败'); } });
   // NPC在场筛选按钮（含持久化）
-  qsa('.th-npc-filter-btn').forEach(btn=>btn.addEventListener('click',function(this:HTMLElement){
+  qsa('.th-npc-filter-btn[data-filter]').forEach(btn=>btn.addEventListener('click',function(this:HTMLElement){
     const f=this.getAttribute('data-filter') as 'all'|'present'|'absent';
     if(!f) return;
     npcFilter=f;
     savePersistedNpcFilter(f);
-    qsa('.th-npc-filter-btn').forEach(b=>b.classList.remove('active'));
+    qsa('.th-npc-filter-btn[data-filter]').forEach(b=>b.classList.remove('active'));
     this.classList.add('active');
     applyPresenceBtn();
     renderNpcView();
@@ -1596,19 +1589,16 @@ function bindEvents() {
       if(gridEl) gridEl.style.display='';
       return;
     }
-    // 检查折叠式衣物详情是否打开
-    const foldDetail=qs('.th-fold-detail');
-    if(foldDetail&&foldDetail.style.display!=='none'){
-      foldDetail.style.display='none'; foldDetail.innerHTML='';
-      // 恢复箭头
-      const arrow=(foldDetail.previousElementSibling as HTMLElement|null)?.querySelector('.th-fold-arrow');
-      if(arrow) arrow.innerHTML='<i class="fa-solid fa-chevron-down"></i>';
+    // 检查所有折叠式衣物详情是否打开（不只检查第一条）
+    const openFolds=Array.from(this.querySelectorAll<HTMLElement>('.th-fold-detail')).filter(d=>d.style.display!=='none');
+    if(openFolds.length){
+      openFolds.forEach(d=>{ d.style.display='none'; d.innerHTML=''; const arrow=(d.previousElementSibling as HTMLElement|null)?.querySelector('.th-fold-arrow'); if(arrow) arrow.innerHTML='<i class="fa-solid fa-chevron-down"></i>'; });
       return;
     }
     closeModal();
   });
-  // 点击弹窗主体空白处（非详情区域）→ 回退到网格
-  qs('.th-modal-body')?.addEventListener('click',function(this:HTMLElement,e:Event){
+  // 点击弹窗主体空白处（非详情区域）→ 回退到网格（overlay-1 初始 display:none，需经 _ov1CloseHost 定位）
+  (_ov1CloseHost?.querySelector('.th-modal-body')||qs('.th-modal-body'))?.addEventListener('click',function(this:HTMLElement,e:Event){
     const target=e.target as HTMLElement;
     // 不干扰按钮、输入框、方块、折叠触发器等控件的点击
     if(target.closest('button')||target.closest('input')||target.closest('textarea')||target.closest('.th-block')||target.closest('.th-fold-trigger')||target.closest('.th-fold-detail')||target.closest('#th-grid-detail')) return;
@@ -1622,10 +1612,14 @@ function bindEvents() {
   qs('.th-image-overlay')?.addEventListener('click',hideImage);
   qs('.th-image-close')?.addEventListener('click',(e:Event)=>{e.stopPropagation();hideImage();});
   __doc.addEventListener('keydown',(e:KeyboardEvent)=>{
-    if (e.defaultPrevented || __doc.querySelector('.th-dlg-overlay:not([aria-hidden="true"])') || __doc.querySelector('.th-review-edit-modal')) return;
+    if (e.defaultPrevented || __doc.querySelector('.th-dlg-overlay:not([aria-hidden="true"])') || __doc.querySelector('.th-review-edit-modal') || __doc.querySelector('.th-tap-overlay')) return;
+    // 严格按 z-index 降序处理：大图(100400) > 二级弹窗(100300) > 一级弹窗(100200)
+    const img = qs<HTMLElement>('.th-image-overlay');
+    if (e.key === 'Escape' && img && img.style.display !== 'none') {
+      e.preventDefault(); e.stopPropagation(); hideImage(); return;
+    }
     if (_modal2OverlayVisible()) {
       if (e.key === 'Escape') {
-        // 地图内的子抽屉/L3 地点卡优先消费 Esc，避免捕获阶段直接关闭整张云海舆图
         const mapSubClose = qs2<HTMLElement>('[data-thm-set]:not([hidden]) [data-cfg-act="close"], [data-thm-books]:not([hidden]) [data-bk="close"], [data-thm-l3].show [data-l3-act="close"]');
         e.preventDefault(); e.stopPropagation();
         if (mapSubClose) { mapSubClose.click(); return; }
@@ -1642,13 +1636,9 @@ function bindEvents() {
       }
       return;
     }
-    if(e.key==='Escape'){
+    if (e.key === 'Escape') {
       const m1 = qs<HTMLElement>('.th-modal-overlay');
-      const img = qs<HTMLElement>('.th-image-overlay');
-      if ((m1 && m1.style.display !== 'none') || (img && img.style.display !== 'none')) {
-        e.preventDefault(); e.stopPropagation();
-        closeModal(); hideImage();
-      }
+      if (m1 && m1.style.display !== 'none') { e.preventDefault(); e.stopPropagation(); closeModal(); }
     }
   }, __sigOptCapture());
 
@@ -1790,6 +1780,44 @@ export async function setupStatusBar(signal?: AbortSignal): Promise<{ destroy: (
     } catch(e){ void e; }
   }
 
+  let __nsfwOff: (() => void) | null = null;
+  const teardown = () => {
+    try { disposeUiKit(); } catch(e){ void e; }
+    _modal2FocusRevision += 1;
+    _modal2FocusCleanup?.();
+    _modal2Stack = []; _modal2Opener = null; _modal2CurrentRevive = undefined;
+    try { getAbortController().abort(); } catch(e){ void e; }
+    if (__lowPollTimer !== null) { try { window.clearInterval(__lowPollTimer); } catch(e){ void e; } __lowPollTimer = null; }
+    if (__initPollTimer !== null) { try { window.clearInterval(__initPollTimer); } catch(e){ void e; } __initPollTimer = null; }
+    if (_renderTimer !== null) { try { clearTimeout(_renderTimer); } catch(e){ void e; } _renderTimer = null; _renderScheduled = false; }
+    if (_npcSearchTimer !== null) { try { window.clearTimeout(_npcSearchTimer); } catch(e){ void e; } _npcSearchTimer = null; }
+    try { __nsfwOff?.(); } catch(e){ void e; }
+    __nsfwOff = null;
+    try { destroyMap(); } catch(e){ void e; }
+    try { __mvuOff?.destroy?.(); } catch(e){ void e; }
+    __mvuOff = null;
+    try { __reviewPanelUnsub?.(); } catch(e){ void e; }
+    __reviewPanelUnsub = null;
+    try { __doc.querySelector('.th-review-edit-modal')?.remove(); } catch(e){ void e; }
+    try { destroyHoverTips(); } catch(e){ void e; }
+    try { removePortaledModal1(); removePortaledModal2(); removePortaledImageOverlay(); } catch(e){ void e; }
+    try { stopActivationMonitor(); } catch(e){ void e; }
+    try { stopPhoneClock(); } catch(e){ void e; }
+    try { stopPhoneDrag(); } catch(e){ void e; }
+    try { delete (getRoot() as any).__thStatusBarData; } catch(e){ void e; }
+    try { disposeWorldAppBridge(); } catch(e){ void e; }
+    try { disposeAiChatBridge(); } catch(e){ void e; }
+    try {
+      const pw = (() => { try { return window.parent as any; } catch(e){ void e; return null; } })();
+      for (const w of [window as any, pw]) {
+        if (!w) continue;
+        try { delete w.__deleteAvatar__; delete w.__uploadTarget__; delete w.__galleryTarget__; delete w.__galleryDisplay__; } catch(e){ void e; }
+      }
+    } catch(e){ void e; }
+    try { __body.classList.remove('th-world-active', 'th-modal2-open'); } catch(e){ void e; }
+    try { restoreFaStrip(); } catch(e){ void e; }
+  };
+
   try {
     // 正则替换环境不一定有 MVU iframe 对象；主数据读取优先依赖酒馆助手变量 API。
     if (!(window as any).Mvu) {
@@ -1832,9 +1860,10 @@ export async function setupStatusBar(signal?: AbortSignal): Promise<{ destroy: (
     try {
       configureReview({
         getMvu,
-        getCurrentMessageId: () => {
-          try { return getLastMessageId(); } catch (e) { void e; return -1; }
-        },
+        getCurrentMessageId: () => { try { return getLastMessageId(); } catch (e) { void e; return -1; } },
+        getChatId: () => { try { return String(getRoot()?.SillyTavern?.getCurrentChatId?.() || ''); } catch { return ''; } },
+        readStatData: () => readData(),
+        writeStatData: (next) => { currentData = next; saveData(next); return true; },
         onWriteback: () => { scheduleRender(); },
       });
     } catch(e) { void e; }
@@ -1909,9 +1938,8 @@ export async function setupStatusBar(signal?: AbortSignal): Promise<{ destroy: (
         };
       }
     }catch(e){ void e; }
-  } catch(e) { disposeUiKit(); throw e; }
+  } catch(e) { teardown(); throw e; }
 
-  let __nsfwOff: (() => void) | null = null;
   try { __nsfwOff = bindNsfwToggleControl(); } catch(e) { void e; }
 
   // 把数据/函数暴露到 parent window，让 Shell.vue 能访问
@@ -1936,47 +1964,7 @@ export async function setupStatusBar(signal?: AbortSignal): Promise<{ destroy: (
     bindBlockHoverAndClick
   };
 
-  return {
-    destroy: () => {
-      try { disposeUiKit(); } catch(e){ void e; }
-      _modal2FocusRevision += 1;
-      _modal2FocusCleanup?.();
-      _modal2Stack = []; _modal2Opener = null; _modal2CurrentRevive = undefined;
-      try { getAbortController().abort(); } catch(e){ void e; }
-      if (__lowPollTimer !== null) { try { window.clearInterval(__lowPollTimer); } catch(e){ void e; } __lowPollTimer = null; }
-      if (__initPollTimer !== null) { try { window.clearInterval(__initPollTimer); } catch(e){ void e; } __initPollTimer = null; }
-      if (_renderTimer !== null) { try { clearTimeout(_renderTimer); } catch(e){ void e; } _renderTimer = null; _renderScheduled = false; }
-      if (_npcSearchTimer !== null) { try { window.clearTimeout(_npcSearchTimer); } catch(e){ void e; } _npcSearchTimer = null; }
-      try { __nsfwOff?.(); } catch(e){ void e; }
-      __nsfwOff = null;
-      try { destroyMap(); } catch(e){ void e; }
-      try { __mvuOff?.destroy?.(); } catch(e){ void e; }
-      __mvuOff = null;
-      try { __reviewPanelUnsub?.(); } catch(e){ void e; }
-      __reviewPanelUnsub = null;
-      try { __doc.querySelector('.th-review-edit-modal')?.remove(); } catch(e){ void e; }
-      // 清理 body 上额外创建的浮动元素（已抽至 hover-tip，由模块自回收）
-      try { destroyHoverTips(); } catch(e){ void e; }
-      // 回收 portal 到父页 body 的世界壳/二级 modal overlay（按 _wrapperId 归属，避免多次挂载堆叠）
-      try { removePortaledModal1(); removePortaledModal2(); removePortaledImageOverlay(); } catch(e){ void e; }
-      try { stopActivationMonitor(); } catch(e){ void e; }
-      try { stopPhoneClock(); } catch(e){ void e; }
-      try { stopPhoneDrag(); } catch(e){ void e; }
-      // 父页上的桥与原型拦截器必须撤掉：留着会让父页持有整个 iframe 模块图
-      try { delete (getRoot() as any).__thStatusBarData; } catch(e){ void e; }
-      try { disposeWorldAppBridge(); } catch(e){ void e; }
-      try { disposeAiChatBridge(); } catch(e){ void e; }
-      try {
-        const pw = (() => { try { return window.parent as any; } catch(e){ void e; return null; } })();
-        for (const w of [window as any, pw]) {
-          if (!w) continue;
-          try { delete w.__deleteAvatar__; delete w.__uploadTarget__; delete w.__galleryTarget__; delete w.__galleryDisplay__; } catch(e){ void e; }
-        }
-      } catch(e){ void e; }
-      try { __body.classList.remove('th-world-active'); } catch(e){ void e; }
-      try { restoreFaStrip(); } catch(e){ void e; }
-    },
-  };
+  return { destroy: teardown };
 }
 
 registerStatusBarBridge({

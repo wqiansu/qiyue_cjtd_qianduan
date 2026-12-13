@@ -2822,9 +2822,9 @@ select.th-edit-select:focus {
   color: var(--pw-ink);
   white-space: nowrap;
 }
-/* 图标章：把标题里第一个 <i> 变成 26px 白瓷方章（设计稿 .mh-icon 的替代） */
-.th-modal-title > i:first-child,
-.th-modal-title-2 > i:first-child {
+/* 图标章：把标题里第一个 <i> 或 Lucide <svg> 变成 26px 白瓷方章（设计稿 .mh-icon 的替代） */
+.th-modal-title > :is(i, svg):first-child,
+.th-modal-title-2 > :is(i, svg):first-child {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
@@ -2837,6 +2837,11 @@ select.th-edit-select:focus {
   background: var(--pw-accent-soft);
   border: 1px solid #ffe1ea;
   box-shadow: none;
+}
+.th-modal-title > svg:first-child,
+.th-modal-title-2 > svg:first-child {
+  padding: 5px;
+  box-sizing: border-box;
 }
 /* 操作组：float → flex 尾对齐；32×32 白瓷方钮 */
 .th-modal-title-actions {
@@ -3184,8 +3189,8 @@ select.th-edit-select:focus {
   border-color: transparent;
 }
 .th-stash-kind-tab.active::before { height: 18px; }
-.th-stash-kind-tab.active i { color: var(--pw-accent); }
-.th-stash-kind-tab i { color: var(--pw-faint); font-size: 11px; width: 14px; text-align: center; }
+.th-stash-kind-tab.active :is(i, svg) { color: var(--pw-accent); }
+.th-stash-kind-tab :is(i, svg) { color: var(--pw-faint); font-size: 11px; width: 14px; text-align: center; }
 .th-stash-kind-new-btn {
   margin-top: 8px;
   padding: 7px 10px;
@@ -3382,7 +3387,7 @@ select.th-edit-select:focus {
 .th-menu-item:hover:not(:disabled) { background: var(--pw-surface-2); }
 .th-menu-item:disabled { opacity: 0.45; }
 /* 图标芯片：26px，按分组给色（场景=蓝 / 内容=玫瑰 / 设置=灰紫），只在 hover 变实心 */
-.th-menu-item > i {
+.th-menu-item > :is(i, svg) {
   flex: 0 0 auto;
   width: 26px;
   height: 26px;
@@ -3399,10 +3404,14 @@ select.th-edit-select:focus {
               color var(--pw-dur-fast) var(--pw-ease-smooth),
               border-color var(--pw-dur-fast) var(--pw-ease-smooth);
 }
-.th-menu-group:nth-of-type(1) .th-menu-item > i { color: var(--pw-info); }
-.th-menu-group:nth-of-type(2) .th-menu-item > i { color: var(--pw-accent); }
-.th-menu-group:nth-of-type(3) .th-menu-item > i { color: #8a72c8; }
-.th-menu-item:hover:not(:disabled) > i {
+.th-menu-item > svg {
+  padding: 5px;
+  box-sizing: border-box;
+}
+.th-menu-group:nth-of-type(1) .th-menu-item > :is(i, svg) { color: var(--pw-info); }
+.th-menu-group:nth-of-type(2) .th-menu-item > :is(i, svg) { color: var(--pw-accent); }
+.th-menu-group:nth-of-type(3) .th-menu-item > :is(i, svg) { color: #8a72c8; }
+.th-menu-item:hover:not(:disabled) > :is(i, svg) {
   background: var(--pw-accent);
   border-color: transparent;
   color: #fff;
@@ -3530,7 +3539,7 @@ select.th-edit-select:focus {
   font-weight: 700;
   letter-spacing: 0.02em;
 }
-.th-modal-hero-birthday i { font-size: 9.5px; }
+.th-modal-hero-birthday :is(i, svg) { font-size: 9.5px; }
 .th-modal-hero-loc {
   font-size: 11.5px;
   color: var(--pw-muted);
@@ -3540,7 +3549,7 @@ select.th-edit-select:focus {
   gap: 5px;
   flex-wrap: wrap;
 }
-.th-modal-hero-loc i { font-size: 9.5px; color: var(--pw-faint); }
+.th-modal-hero-loc :is(i, svg) { font-size: 9.5px; color: var(--pw-faint); }
 .th-modal-hero-mood { margin-top: 2px; }
 .th-npc-mood-tags { display: flex; flex-wrap: wrap; gap: 5px; }
 .th-mood-tag {
@@ -3619,7 +3628,7 @@ select.th-edit-select:focus {
   letter-spacing: 0.04em;
   color: var(--pw-ink-2);
 }
-.th-modal-label > i { font-size: 10.5px; color: var(--pw-accent); }
+.th-modal-label > :is(i, svg) { font-size: 10.5px; color: var(--pw-accent); }
 /* 去掉标签后的粉色装饰块（原来像被压扁的按钮） */
 .th-modal-label::after { display: none; }
 .th-mind-note { background: var(--pw-surface); }
@@ -3680,7 +3689,7 @@ select.th-edit-select:focus {
   font-size: 11px;
   color: var(--pw-muted);
 }
-.th-modal-counts i { color: var(--pw-faint); font-size: 9.5px; }
+.th-modal-counts :is(i, svg) { color: var(--pw-faint); font-size: 9.5px; }
 .th-modal-counts b { font-family: var(--pw-font-num); color: var(--pw-ink-2); }
 
 /* —— 姿态动作 / 身体状态：两张内嵌面 —— */
@@ -3705,7 +3714,7 @@ select.th-edit-select:focus {
   font-weight: 700;
   color: var(--pw-accent-ink);
 }
-.th-modal-pop-head i { font-size: 9.5px; color: var(--pw-accent); }
+.th-modal-pop-head :is(i, svg) { font-size: 9.5px; color: var(--pw-accent); }
 .th-modal-pop-body {
   font-size: 12px;
   line-height: 1.75;
@@ -3743,7 +3752,7 @@ select.th-edit-select:focus {
   color: var(--pw-muted);
   font-size: 12px;
 }
-.th-empty i { color: var(--pw-accent-2); }
+.th-empty :is(i, svg) { color: var(--pw-accent-2); }
 
 /* ============================================================================
    6. 舆图（地点总览）：顶栏降噪 + 地形描边加深 + 地名可读
@@ -3900,7 +3909,7 @@ select.th-edit-select:focus {
   box-shadow: none;
 }
 .th-modal-section.th-mind-note .th-modal-label { color: var(--pw-ink-2); }
-.th-modal-section.th-mind-note .th-modal-label i { color: var(--pw-accent); }
+.th-modal-section.th-mind-note .th-modal-label :is(i, svg) { color: var(--pw-accent); }
 .th-modal-section.th-mind-note .th-modal-text {
   font-size: 13px;
   line-height: 1.85;
@@ -4192,11 +4201,7 @@ select.th-edit-select:focus {
   background: var(--pw-surface-2);
   border: 1px solid var(--pw-line-soft);
 }
-/* 卡片 hover 浮窗在弹窗打开时应消失（否则挡住编辑区） */
-.th-status-wrapper:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover,
-.th-status-wrapper:has(.th-modal-overlay[style*="flex"]) .th-loc-hover {
-  display: none !important;
-}
+/* 卡片 hover 浮窗由 body.th-modal2-open 统一在二级弹窗打开时隐藏（不再使用无效的内部 :has） */
 
 
 
@@ -4248,11 +4253,7 @@ select.th-edit-select:focus {
 }
 .th-edit-actions .th-btn-edit-save:hover { background: #e15c73; color: #fff; }
 .th-edit-actions .th-btn-edit-cancel { color: var(--pw-muted); }
-/* 卡片 hover 浮窗真名是 .th-loc-hover-tip，弹窗打开时藏掉（否则挡住编辑区） */
-.th-status-wrapper:has(.th-modal-overlay[style*="flex"]) .th-loc-hover-tip,
-.th-status-wrapper:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
-  display: none !important;
-}
+/* 卡片 hover 浮窗真名是 .th-loc-hover-tip，仅在二级弹窗（编辑/关联等）打开时藏掉，一级弹窗中正常悬停预览 */
 
 /* 14. 修订五：图例数字恢复 / 操作条真吸底 / 浮窗按 body 级隐藏 */
 .thm-ribbon .rbn {
@@ -4267,7 +4268,7 @@ select.th-edit-select:focus {
   border-radius: 0 0 20px 20px;
 }
 .th-modal-body-2:has(.th-edit-actions) { padding-bottom: 0; }
-body.th-modal-open .th-loc-hover-tip {
+body.th-modal2-open .th-loc-hover-tip {
   display: none !important;
 }
 
@@ -4347,7 +4348,7 @@ body.th-modal-open .th-loc-hover-tip {
    ══════════════════════════════════════════════════════════════════════════ */
 .th-fab-panel {
   background: var(--pw-bg, #fdf8fb) !important;
-  border: 1px solid var(--pw-line, #f2ebf0) !important;
+  border: var(--ap-line-w, 1px) solid var(--ap-line-c, var(--pw-line, #f2ebf0)) !important;
   outline: none !important;
   box-shadow:0 1px 2px rgba(90, 40, 70, 0.05),
     0 18px 48px rgba(90, 40, 70, 0.14);
@@ -4418,7 +4419,7 @@ body.th-modal-open .th-loc-hover-tip {
   align-items:center;
   justify-content:center;
   border-radius:9px;
-  border: 1px solid var(--pw-line, #f2ebf0) !important;
+  border: var(--ap-line-w, 1px) solid var(--ap-line-c, var(--pw-line, #f2ebf0)) !important;
   background: #ffffff !important;
   color: var(--pw-muted, #8b6d8e) !important;
   box-shadow:none;
@@ -4463,7 +4464,7 @@ body.th-modal-open .th-loc-hover-tip {
   height:26px;
   padding:0 10px;
   border-radius:999px;
-  border: 1px solid var(--pw-line, #f2ebf0) !important;
+  border: var(--ap-line-w, 1px) solid var(--ap-line-c, var(--pw-line, #f2ebf0)) !important;
   background: #ffffff !important;
   box-shadow:none;
   font-size:11.5px;
@@ -4534,7 +4535,7 @@ body.th-modal-open .th-loc-hover-tip {
 .th-status-wrapper .th-npc-search-wrap {
   height:26px;
   border-radius:999px;
-  border: 1px solid var(--pw-line, #f2ebf0) !important;
+  border: var(--ap-line-w, 1px) solid var(--ap-line-c, var(--pw-line, #f2ebf0)) !important;
   background: #ffffff !important;
   box-shadow:none;
 }
