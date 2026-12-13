@@ -53,11 +53,12 @@ assert.doesNotMatch(css06, /\.th-status-wrapper\[data-bg="dream"\]/, '06-world-a
 assert.match(css07, /:root\[data-ring="off"\]/, '07-appearance-bindings.css must define [data-ring="off"] rules');
 assert.match(css07, /\.th-phone\.th-phone-pad\s+\.th-phone-frame/, '07-appearance-bindings.css must match tablet .th-phone-frame specificity');
 
-// P1-6 & P1-7: Host dark-theme isolation covers .th-modal-overlay & .th-tap-overlay (no .th-fab-tap typo); .th-topbar z-index above review drawer
+// P1-6 & P1-7: Host dark-theme isolation covers .th-modal-overlay & .th-tap-overlay (no .th-fab-tap typo); .th-review-panel sits above .th-topbar
 const css01 = read('styles/01-legacy-base.css');
 assert.doesNotMatch(css01, /\.th-fab-tap\b/, '01-legacy-base.css must not contain .th-fab-tap typo');
 assert.match(css01, /:where\([^)]*\.th-modal-overlay[^)]*\.th-tap-overlay/, '01-legacy-base.css dark-host isolation must include .th-modal-overlay and .th-tap-overlay');
-assert.match(css01, /\.th-topbar\s*\{[^}]*z-index\s*:\s*calc\(var\(--z-popover/, '01-legacy-base.css .th-topbar z-index must sit above .th-review-panel');
+assert.match(css01, /\.th-review-panel\s*\{[^}]*z-index\s*:\s*calc\(var\(--z-popover,\s*9000\)\s*\+\s*20\)/, '01-legacy-base.css .th-review-panel z-index must sit above .th-topbar');
+assert.match(css04, /\.th-review-panel\s*\{[^}]*z-index\s*:\s*calc\(var\(--z-popover,\s*9000\)\s*\+\s*20\)/, '04-panels-and-shell.css must reinforce .th-review-panel z-index above .th-topbar');
 
 // P1-8: .th-modal-body bound via _ov1CloseHost, Escape prioritizes .th-image-overlay before Modal 2 & yields to .th-tap-overlay
 assert.match(sbi, /_ov1CloseHost\?\.querySelector\('\.th-modal-body'\)/, 'status-bar-init.ts must bind .th-modal-body via _ov1CloseHost');
@@ -201,4 +202,16 @@ assert.match(read('modules/world/map-roster.ts'), /data-mkr-act="atlas"/, 'map-r
 assert.match(read('modules/world/map-roster.ts'), /allRegionGeo\(\)/, 'map-roster.ts must categorize places strictly by the 9 atlas regions');
 assert.match(read('styles/05-atlas.css'), /\.mkr-body \{[\s\S]{0,80}position: relative;/, '05-atlas.css .mkr-body must establish positioning context for L3 card and drawers');
 
-console.log('PASS full-audit-fixes: all Batch 1-4 + default map roster regression guards verified');
+// ==================== Centered Topbar, Tabbed Full-MVU WorldSnapshotCard, Auto Calendar WB Sync ====================
+assert.match(read('status-bar.html'), /<div class="th-topbar-center">[\s\S]*th-world-pill-date[\s\S]*th-world-time[\s\S]*th-world-weather/, 'status-bar.html must place Date/Time/Weather in .th-topbar-center');
+assert.match(read('status-bar.html'), /th-btn-calendar-sync/, 'status-bar.html menu must include calendar auto-sync trigger');
+assert.match(read('components/WorldSnapshotCard.vue'), /class="th-snap-tabs"/, 'WorldSnapshotCard.vue must render tabbed character pages');
+assert.match(read('components/WorldSnapshotCard.vue'), /activeActor\.items\.length \|\| activeActor\.skills\.length/, 'WorldSnapshotCard.vue must expose full items/skills');
+assert.match(read('components/WorldSnapshotCard.vue'), /activeActor\.extra\.length/, 'WorldSnapshotCard.vue must render catch-all extra MVU variables');
+assert.match(read('status-bar-snapshot.ts'), /export function buildFullWorldSnapshot\(/, 'status-bar-snapshot.ts must export buildFullWorldSnapshot');
+assert.match(read('lib/world/calendar-wb-sync.ts'), /export function computeCalendarWbPlan\(/, 'calendar-wb-sync.ts must export computeCalendarWbPlan');
+assert.match(read('lib/world/calendar-wb-sync.ts'), /safeUpdateWorldbookWith\(/, 'calendar-wb-sync.ts must batch-update worldbook via safeUpdateWorldbookWith');
+assert.match(read('status-bar-init.ts'), /syncCalendarWorldbookForDate\(/, 'status-bar-init.ts must auto-sync calendar worldbook on date render');
+assert.match(read('status-bar-init.ts'), /openCalendarSyncModal\(/, 'status-bar-init.ts must wire calendar sync control modal');
+
+console.log('PASS full-audit-fixes: all Batch 1-4 + roster + tabbed snapshot + calendar auto-sync guards verified');

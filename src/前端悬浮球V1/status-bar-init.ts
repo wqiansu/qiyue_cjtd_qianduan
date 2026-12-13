@@ -3,9 +3,11 @@ export { tavernMacro, getUser, setUser, getNPCs, getNPCInfo };
 import { registerStatusBarBridge, showRecentOnly, showFavOnly, type AddKind, type CenterNavItem, type CenterNavGroup, type CenterNav } from './lib/status-bar-bridge';
 import { disposeAiChatBridge } from './lib/world/ai-chat';
 export { showRecentOnly, showFavOnly, type AddKind, type CenterNavItem, type CenterNavGroup, type CenterNav };
-import { SNAP_NPC_HEADLINE, SNAP_NPC_BODY, SNAP_USER_HEADLINE, SNAP_USER_BODY, snapVal, extractStatus, extractClothing, extractAttrs, extractMetrics, extractCounts, buildActorFields, extractMoodTags, emptyActor, snapExtraAttrColor, type SnapStatus, type SnapClothing, type SnapAttr, type SnapMetric, type SnapCount, type SnapActor, type WorldSnapshot } from './status-bar-snapshot';
+import { emptySnapshot, buildFullWorldSnapshot, snapExtraAttrColor, type SnapStatus, type SnapClothing, type SnapAttr, type SnapMetric, type SnapCount, type SnapActor, type WorldSnapshot } from './status-bar-snapshot';
 export { snapExtraAttrColor, type SnapStatus, type SnapClothing, type SnapAttr, type SnapMetric, type SnapCount, type SnapActor, type WorldSnapshot };
 import { bindReviewDrawer } from './status-bar-review-ui';
+import { syncCalendarWorldbookForDate, resetCalendarSyncCache } from './lib/world/calendar-wb-sync';
+import { openCalendarSyncModal } from './modules/calendar-sync-modal';
 // 状态栏 DOM 由外壳 Shell.vue 挂载到酒馆主页面 body 上，
 // 因此本模块所有 DOM 查询、事件注册都必须作用于 parent.document。
 // ================================================================
@@ -314,56 +316,18 @@ export function getUN(d:Record<string,any>) { return getUK(d)||'主角'; }
 export function getUserKey(d:Record<string,any>): string { return getUK(d)||tavernMacro('user'); }
 
 export function getWorldSnapshot(): WorldSnapshot {
-  const empty: WorldSnapshot = { world: [], user: emptyActor(), present: [], hasData: false };
-  let data: Record<string,any> | null;
+  let data: Record<string, any> | null;
   try { data = readData(); } catch (e) { void e; data = null; }
-  if (!data) return empty;
-  const imgs = getAvatarImages();
-  const w = getWorld(data);
-  const worldRows: { label: string; value: string }[] = [];
-  const pushW = (label: string, key: string) => { const v = snapVal(w[key]).trim(); if (v) worldRows.push({ label, value: v }); };
-  pushW('日期', '日期'); pushW('时间', '时间'); pushW('天气', '天气'); pushW('所处区域', '当前所处区域名称'); pushW('具体位置', '具体位置');
-  // 主角（头像 key='user'，属性遍历；无情感/亲密）
-  const user = getUser(data) || {};
-  const uname = getUN(data);
-  const uActor: SnapActor = {
-    name: uname,
-    avatar: imgs['user'] || '',
-    initial: (uname || '?').charAt(0),
-    color: getAvatarColor(uname || 'user', 0),
-    headline: buildActorFields(user, SNAP_USER_HEADLINE),
-    moodTags: [],
-    fields: buildActorFields(user, SNAP_USER_BODY),
-    attrs: extractAttrs(user),
-    metrics: [],
-    counts: [],
-    status: extractStatus(user),
-    clothing: extractClothing(user),
-    galleryCount: 0,
-    // 金钱/背包/技能：与 renderUserPanel / renderMiniActions 同口径（明细不进快照，靠 hover 浮窗现读）
-    money: Number(_.get(user, '货币.金钱', 0)) || 0,
-    itemCount: Object.keys(_.get(user, '拥有物品', {}) || {}).length,
-    skillCount: Object.keys(_.get(user, '拥有技能', {}) || {}).length,
-  };
-  // 在场角色（是否在场===true），沿用主状态栏排序；头像 key='npc:'+name，情感/亲密复用现成常量口径
-  const present: SnapActor[] = sortNPCs(getNPCs(data)).filter(n => n.info['是否在场'] === true).map((n, idx) => ({
-    name: n.name,
-    avatar: imgs['npc:' + n.name] || '',
-    initial: (n.name || '?').charAt(0),
-    color: getAvatarColor(n.name, idx),
-    headline: buildActorFields(n.info, SNAP_NPC_HEADLINE),
-    moodTags: extractMoodTags(n.info),
-    fields: buildActorFields(n.info, SNAP_NPC_BODY),
-    attrs: [],
-    metrics: extractMetrics(n.info),
-    counts: extractCounts(n.info),
-    status: extractStatus(n.info),
-    clothing: extractClothing(n.info),
-    galleryCount: getNPCGallery(n.name).length,
-    money: 0, itemCount: 0, skillCount: 0,   // 金钱/背包/技能只给主角
-  }));
-  const hasData = worldRows.length > 0 || uActor.headline.length > 0 || uActor.fields.length > 0 || uActor.status.length > 0 || uActor.clothing.length > 0 || present.length > 0;
-  return { world: worldRows, user: uActor, present, hasData };
+  if (!data) return emptySnapshot();
+  return buildFullWorldSnapshot({
+    data,
+    imgs: getAvatarImages(),
+    user: getUser(data) || {},
+    uname: getUN(data),
+    npcs: sortNPCs(getNPCs(data)),
+    getAvatarColor,
+    getNPCGallery,
+  });
 }
 // 从速览卡点角色名 → 打开该 NPC 详情（复用状态栏现成弹窗）。
 export function openNpcFromSnapshot(name: string): void {
@@ -446,6 +410,7 @@ function renderWorldInfo(data:Record<string,any>) {
   setH('.th-world-date', `<i class="fa-solid fa-calendar-days"></i> ${isEditMode?editableInput(w['日期']||'','世界信息.日期'):date}`);
   setH('.th-world-time', `<i class="${timeIcon}"></i> ${isEditMode?editableInput(w['时间']||'','世界信息.时间'):time}`);
   setH('.th-world-weather', `<i class="fa-solid fa-cloud-sun"></i> ${isEditMode?editableInput(w['天气']||'','世界信息.天气'):weather}`);
+  if (w['日期']) void syncCalendarWorldbookForDate(String(w['日期']));
 }
 
 // ================================================================
@@ -1282,6 +1247,10 @@ function bindEvents() {
     menuBtn.addEventListener('click',(e:MouseEvent)=>{
       e.stopPropagation();
       const open=menuPopover.style.display==='block';
+      if (!open) {
+        qs('.th-review-panel')?.classList.remove('shown', 'open');
+        qs('.th-btn-review')?.classList.remove('active');
+      }
       menuPopover.style.display=open?'none':'block';
       menuBtn.classList.toggle('active',!open);
     });
@@ -1313,9 +1282,11 @@ function bindEvents() {
   qs('.th-btn-ai-summarize')?.addEventListener('click',()=>{ try { openAiSummarize(); } catch(e){ console.error('[此间天地] openAiSummarize error:',e); toastr?.error?.('AI 总结注入打开失败'); } });
   qs('.th-btn-prompt-settings')?.removeAttribute('disabled');
   qs('.th-btn-prompt-settings')?.addEventListener('click',()=>{ try { openPromptSettings(); } catch(e){ console.error('[此间天地] openPromptSettings error:',e); toastr?.error?.('提示词编辑打开失败'); } });
-  // 激活监控
+  // 激活监控 & 历法节日自动调度
   qs('.th-btn-activation-monitor')?.removeAttribute('disabled');
   qs('.th-btn-activation-monitor')?.addEventListener('click',()=>{ try { openActivationMonitor(); } catch(e){ console.error('[此间天地] openActivationMonitor error:',e); toastr?.error?.('激活监控打开失败'); } });
+  qs('.th-btn-calendar-sync')?.addEventListener('click',()=>{ try { void openCalendarSyncModal(); } catch(e){ console.error('[此间天地] openCalendarSyncModal error:',e); toastr?.error?.('历法调度面板打开失败'); } });
+  qs('.th-world-pill-date')?.addEventListener('click',(e:MouseEvent)=>{ if(isEditMode) return; e.stopPropagation(); try { void openCalendarSyncModal(); } catch(err){ console.error('[此间天地] openCalendarSyncModal error:',err); } });
   // NPC在场筛选按钮（含持久化）
   qsa('.th-npc-filter-btn[data-filter]').forEach(btn=>btn.addEventListener('click',function(this:HTMLElement){
     const f=this.getAttribute('data-filter') as 'all'|'present'|'absent';
@@ -1760,6 +1731,7 @@ export async function setupStatusBar(signal?: AbortSignal): Promise<{ destroy: (
   }
   // 重置 AbortController（多次挂载需要新的 controller），随后安装图标替换并挂全局委托监听
   resetAbortController();
+  resetCalendarSyncCache();
   installFaStrip();
   bindGlobalEditDelegation();
 

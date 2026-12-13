@@ -26,11 +26,8 @@
       <span class="th-fab-snap-rz se" title="拖动缩放（双击复原）" @pointerdown.stop="emit('resize-start', $event, 'se')" @dblclick.stop="emit('reset-size')"></span>
     </template>
 
-    <!-- 表头：世界信息胶囊 + 操作钮；最后一楼固定模式下点击整行表头可展开/收起 -->
-    <div
-      class="th-fab-snap-head"
-      @click="onHeadClick"
-    >
+    <!-- 表头：世界信息胶囊 + 快捷操作；最后一楼模式下点击整行表头可展开/收起 -->
+    <div class="th-fab-snap-head" @click="onHeadClick">
       <div class="th-fab-snap-wchips">
         <span v-if="dockMode === 'message'" class="th-fab-snap-inline-tag">
           世界速览
@@ -42,7 +39,6 @@
         </span>
       </div>
       <div class="th-fab-snap-acts" @click.stop>
-        <!-- 快捷切换显示位置（同步外观设置：悬浮球 Hover / QR 栏 / 正文最后一楼） -->
         <button
           class="th-fab-snap-act th-fab-snap-act-dock"
           type="button"
@@ -52,7 +48,6 @@
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18"/></svg>
           <span>{{ dockShortLabel }}</span>
         </button>
-        <!-- 仅 hover 态：钉住 + 尺寸复原 -->
         <template v-if="dockMode === 'hover'">
           <button class="th-fab-snap-act" type="button" :class="{ on: snapPinned }" :title="snapPinned ? '取消钉住' : '钉住卡片（可选中复制长文）'" @click.stop="emit('toggle-pin')">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16.5V22"/><path d="M8 3h8l-1.4 7 2.9 3.5H6.5L9.4 10z"/></svg>
@@ -64,7 +59,6 @@
         <button class="th-fab-snap-act" type="button" title="刷新" @click.stop="onRefreshClick">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v5h-5"/></svg>
         </button>
-        <!-- 最后一楼模式：展开/收起按钮 -->
         <button
           v-if="dockMode === 'message'"
           class="th-fab-snap-act"
@@ -75,7 +69,6 @@
         >
           <svg class="th-fab-snap-chev" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
         </button>
-        <!-- hover 钉住态 或 qr 弹窗态：关闭按钮 -->
         <button
           v-if="(dockMode === 'hover' && snapPinned) || dockMode === 'qr'"
           class="th-fab-snap-act"
@@ -88,104 +81,189 @@
       </div>
     </div>
 
-    <div v-show="dockMode !== 'message' || inlineOpen" ref="snapBodyEl" class="th-fab-snap-body">
+    <div v-show="dockMode !== 'message' || inlineOpen" ref="snapBodyEl" class="th-fab-snap-body th-snap-tabbed-body">
       <div v-if="!snapshot.hasData" class="th-fab-snap-empty">暂时读不到世界/角色数据。开始对话或让状态栏更新后再看。</div>
       <template v-else>
-        <!-- 第一排：主角通栏 -->
-        <div v-if="snapHasUser" class="th-fab-snap-col-u">
-          <div class="th-fab-snap-ucard">
-            <div class="th-fab-snap-uhead">
+        <!-- 分页切换栏：点击即切主角 / 各在场 NPC / 离场名册，彻底告别长页面上下狂滑 -->
+        <div class="th-snap-tabs" role="tablist" aria-label="角色页面切换">
+          <button
+            class="th-snap-tab"
+            :class="{ active: resolvedTab === 'user' }"
+            type="button"
+            role="tab"
+            :aria-selected="String(resolvedTab === 'user')"
+            @click.stop="selectTab('user')"
+          >
+            <span class="th-snap-tab-ava" :style="{ '--ava-c': snapshot.user.color }">
+              <img v-if="snapshot.user.avatar && !brokenAvatars[snapshot.user.avatar]" :src="snapshot.user.avatar" alt="" @error="markBrokenAvatar(snapshot.user.avatar)" />
+              <span v-else>{{ snapshot.user.initial || '主' }}</span>
+            </span>
+            <span class="th-snap-tab-name">{{ snapshot.user.name || '主角' }}</span>
+            <em class="th-snap-tab-tag th-snap-tab-tag-user">主角</em>
+          </button>
+
+          <button
+            v-for="n in snapshot.present"
+            :key="'tab-' + n.name"
+            class="th-snap-tab"
+            :class="{ active: resolvedTab === 'npc:' + n.name }"
+            type="button"
+            role="tab"
+            :aria-selected="String(resolvedTab === 'npc:' + n.name)"
+            @click.stop="selectTab('npc:' + n.name)"
+          >
+            <span class="th-snap-tab-ava" :style="{ '--ava-c': n.color }">
+              <img v-if="n.avatar && !brokenAvatars[n.avatar]" :src="n.avatar" alt="" @error="markBrokenAvatar(n.avatar)" />
+              <span v-else>{{ n.initial }}</span>
+            </span>
+            <span class="th-snap-tab-name">{{ n.name }}</span>
+            <span class="th-snap-tab-dot" title="在场"></span>
+          </button>
+
+          <button
+            v-if="snapshot.absent.length"
+            class="th-snap-tab th-snap-tab-roster"
+            :class="{ active: resolvedTab === 'absent' }"
+            type="button"
+            role="tab"
+            :aria-selected="String(resolvedTab === 'absent')"
+            @click.stop="selectTab('absent')"
+          >
+            <span class="th-snap-tab-name">离场名册</span>
+            <em class="th-snap-tab-cnt">{{ snapshot.absent.length }}</em>
+          </button>
+        </div>
+
+        <!-- 离场名册选人条（仅切换到「离场名册」页时出现） -->
+        <div v-if="resolvedTab === 'absent' && snapshot.absent.length" class="th-snap-roster-bar">
+          <button
+            v-for="n in snapshot.absent"
+            :key="'abs-' + n.name"
+            class="th-snap-roster-chip"
+            :class="{ active: selectedAbsentName === n.name }"
+            type="button"
+            @click.stop="selectedAbsentName = n.name"
+          >
+            <span class="th-snap-tab-ava" :style="{ '--ava-c': n.color }">
+              <img v-if="n.avatar && !brokenAvatars[n.avatar]" :src="n.avatar" alt="" @error="markBrokenAvatar(n.avatar)" />
+              <span v-else>{{ n.initial }}</span>
+            </span>
+            <span>{{ n.name }}</span>
+          </button>
+        </div>
+
+        <!-- 当前选中角色的全量变量页面卡 -->
+        <div v-if="activeActor" class="th-snap-page" :class="{ 'is-user': isUserPage, 'is-npc': !isUserPage }" :style="isUserPage ? undefined : snapNpcStyle(activeActor)">
+          <!-- 1. 头部档案卡：头像 + 基本信息 + 货币/背包/技能/详情入口 + 心情 + 五维情感 -->
+          <div class="th-snap-hero">
+            <div class="th-snap-hero-left">
               <div
-                class="th-fab-snap-ava th-fab-snap-ava-user"
-                :class="{ ph: !snapshot.user.avatar, zoom: !!snapshot.user.avatar }"
-                :style="{ '--ava-c': snapshot.user.color }"
-                :title="snapshot.user.avatar ? '点击看大图' : ''"
-                @click.stop="emit('avatar-view', snapshot.user.avatar)"
+                class="th-fab-snap-ava th-snap-hero-ava"
+                :class="{ ph: !activeActor.avatar, zoom: !!activeActor.avatar }"
+                :style="{ '--ava-c': activeActor.color }"
+                :title="activeActor.avatar ? '点击看大图' : (isUserPage ? '' : '点击去详情设置头像')"
+                @click.stop="activeActor.avatar ? emit('avatar-view', activeActor.avatar) : (!isUserPage && emit('npc-click', activeActor.name))"
               >
-                <img v-if="snapshot.user.avatar && !brokenAvatars[snapshot.user.avatar]" :src="snapshot.user.avatar" alt="" @error="markBrokenAvatar(snapshot.user.avatar)" />
-                <span v-else>{{ snapshot.user.initial }}</span>
+                <img v-if="activeActor.avatar && !brokenAvatars[activeActor.avatar]" :src="activeActor.avatar" alt="" @error="markBrokenAvatar(activeActor.avatar)" />
+                <span v-else>{{ activeActor.initial || '?' }}</span>
+                <span class="th-fab-snap-plate">{{ activeActor.name || '主角' }}</span>
+                <button
+                  v-if="!isUserPage"
+                  class="th-fab-snap-gallery"
+                  type="button"
+                  :class="{ empty: !activeActor.galleryCount }"
+                  :title="activeActor.galleryCount ? '画廊 (' + activeActor.galleryCount + ')' : '画廊（暂无图片，可添加）'"
+                  @click.stop="emit('gallery-click', activeActor.name)"
+                >
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+                  <span v-if="activeActor.galleryCount" class="th-fab-snap-gallery-cnt">{{ activeActor.galleryCount }}</span>
+                </button>
               </div>
-              <div class="th-fab-snap-uside">
-                <div class="th-fab-snap-urow">
-                  <span class="th-fab-snap-uname">{{ snapshot.user.name || '主角' }}<em>你</em></span>
-                  <div v-if="snapshot.user.headline.length" class="th-fab-snap-hls">
-                    <span v-for="(f, i) in snapshot.user.headline" :key="'uh'+i" class="th-fab-snap-hl"><b>{{ f.label }}</b>{{ f.value }}</span>
-                  </div>
-                  <div class="th-fab-snap-ubag">
-                    <span class="th-fab-snap-money" title="金钱">
-                      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l3 6-9 12L3 9z"/><path d="M3 9h18"/></svg>
-                      {{ snapshot.user.money }}
-                    </span>
-                    <button class="th-fab-snap-mini" type="button" title="背包（悬停看明细，点击直达背包）" @mouseenter="emit('bag-enter', $event, 'item')" @mouseleave="emit('bag-leave')" @click.stop="emit('bag-jump', 'item')">
+            </div>
+
+            <div class="th-snap-hero-main">
+              <div class="th-snap-hero-top">
+                <span class="th-snap-hero-name">
+                  {{ activeActor.name || '主角' }}
+                  <em v-if="isUserPage" class="th-snap-role-badge is-user">主角</em>
+                  <em v-else class="th-snap-role-badge" :class="activeActor.present ? 'is-present' : 'is-absent'">{{ activeActor.present ? '在场' : '离场' }}</em>
+                </span>
+                <div class="th-snap-hero-meta">
+                  <span v-for="(f, i) in activeActor.headline" :key="'hl'+i" class="th-fab-snap-hl"><b>{{ f.label }}</b>{{ f.value }}</span>
+                  <span v-for="(c, i) in activeActor.currencies" :key="'cur'+i" class="th-fab-snap-money" :title="c.label">
+                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l3 6-9 12L3 9z"/><path d="M3 9h18"/></svg>
+                    <span>{{ c.label === '金钱' ? c.value : `${c.label} ${c.value}` }}</span>
+                  </span>
+                </div>
+                <div class="th-snap-hero-btns">
+                  <template v-if="isUserPage">
+                    <button class="th-fab-snap-mini" type="button" title="直达背包管理" @mouseenter="emit('bag-enter', $event, 'item')" @mouseleave="emit('bag-leave')" @click.stop="emit('bag-jump', 'item')">
                       <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v13H3z"/><path d="M8 7V5a4 4 0 0 1 8 0v2"/></svg>
-                      背包<i>{{ snapshot.user.itemCount }}</i>
+                      背包<i>{{ activeActor.itemCount }}</i>
                     </button>
-                    <button class="th-fab-snap-mini" type="button" title="技能（悬停看明细，点击直达技能）" @mouseenter="emit('bag-enter', $event, 'skill')" @mouseleave="emit('bag-leave')" @click.stop="emit('bag-jump', 'skill')">
+                    <button class="th-fab-snap-mini" type="button" title="直达技能管理" @mouseenter="emit('bag-enter', $event, 'skill')" @mouseleave="emit('bag-leave')" @click.stop="emit('bag-jump', 'skill')">
                       <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h11a2 2 0 0 1 2 2v14H8a2 2 0 0 1-2-2z"/><path d="M6 4a2 2 0 0 0-2 2v12"/></svg>
-                      技能<i>{{ snapshot.user.skillCount }}</i>
+                      技能<i>{{ activeActor.skillCount }}</i>
                     </button>
-                  </div>
+                  </template>
+                  <button v-else class="th-fab-snap-npc-name" type="button" :title="'打开 ' + activeActor.name + ' 完整编辑弹窗'" @click.stop="emit('npc-click', activeActor.name)">
+                    打开详情
+                    <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+                  </button>
                 </div>
-                <div v-if="snapshot.user.attrs.length" class="th-fab-snap-grp">
-                  <span class="th-fab-snap-grp-t">修行属性</span>
-                  <div class="th-fab-snap-attrs">
-                    <span
-                      v-for="(a, i) in snapshot.user.attrs"
-                      :key="'ua'+i"
-                      class="th-fab-snap-attr"
-                      :class="[a.cls, { top: i < 3 }]"
-                      :style="snapAttrStyle(a, i)"
-                    >
-                      <b>{{ a.name }}</b><i>{{ a.value }}</i>
-                    </span>
-                  </div>
+              </div>
+
+              <!-- 情绪标签 + 亲密计数 -->
+              <div v-if="activeActor.moodTags.length || activeActor.counts.length" class="th-snap-subrow">
+                <div v-if="activeActor.moodTags.length" class="th-fab-snap-moods">
+                  <span v-for="(t, ti) in activeActor.moodTags" :key="'mt'+ti" class="th-fab-snap-mood">{{ t }}</span>
                 </div>
-                <div v-if="snapshot.user.status.length || snapshot.user.clothing.length" class="th-fab-snap-urow2">
-                  <div v-if="snapshot.user.status.length" class="th-fab-snap-grp">
-                    <span class="th-fab-snap-grp-t">状态</span>
-                    <div class="th-fab-snap-cards">
-                      <span v-for="(s, i) in snapshot.user.status" :key="'us'+i" class="th-fab-snap-card th-fab-snap-card-st">
-                        <span class="th-fab-snap-card-r1"><b>{{ s.name }}</b><em v-if="s.duration">{{ s.duration }}</em></span>
-                        <span v-if="s.effect || s.source" class="th-fab-snap-card-r2"><i v-if="s.effect">{{ s.effect }}</i><u v-if="s.source">{{ s.source }}</u></span>
-                      </span>
-                    </div>
-                  </div>
-                  <div v-if="snapshot.user.clothing.length" class="th-fab-snap-grp th-fab-snap-grp-cl">
-                    <span class="th-fab-snap-grp-t">穿着</span>
-                    <div class="th-fab-snap-cards">
-                      <span
-                        v-for="(c, i) in snapshot.user.clothing"
-                        :key="'uc'+i"
-                        class="th-fab-snap-card th-fab-snap-card-cl"
-                        :class="[snapDmgCls(c.dmg), { off: c.wear === '脱下' }]"
-                        title="悬停看外观详情"
-                        @mouseenter="emit('cloth-enter', $event, '', c.name)"
-                        @mouseleave="emit('bag-leave')"
-                      >
-                        <span class="th-fab-snap-cl-r1">
-                          <svg class="th-fab-snap-cl-ico" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3l4 3 4-3 3 2-2 5v11H7V10L5 5z"/></svg>
-                          <b>{{ c.name }}</b>
-                          <span v-if="c.part" class="th-fab-snap-cl-part">{{ c.part }}</span>
-                        </span>
-                        <span class="th-fab-snap-cl-r2">
-                          <span class="th-fab-snap-cl-wear">{{ c.wear || '穿着' }}</span>
-                          <span class="th-fab-snap-cl-dmg" :title="'破损状态：' + (c.dmg || '完好无缺')">
-                            <s class="th-fab-snap-pips"><i></i><i></i><i></i></s>{{ c.dmg || '完好无缺' }}
-                          </span>
-                        </span>
-                        <span v-if="c.state" class="th-fab-snap-cl-state" :title="'衣物状态：' + c.state">
-                          <em>{{ c.state }}</em>
-                        </span>
-                      </span>
-                    </div>
-                  </div>
+                <div v-if="activeActor.counts.length" class="th-snap-counts">
+                  <span v-for="(c, ci) in activeActor.counts" :key="'cnt'+ci" class="th-fab-snap-cnt">
+                    <b>{{ c.label }}</b><i>{{ c.value }}</i>
+                  </span>
+                </div>
+              </div>
+
+              <!-- 情感五维条（NPC） -->
+              <div v-if="activeActor.metrics.length" class="th-fab-snap-metrics">
+                <span
+                  v-for="(m, mi) in activeActor.metrics"
+                  :key="'m'+mi"
+                  class="th-fab-snap-metric"
+                  :class="[m.cls, { hi: m.value >= 80 }]"
+                  :style="{ '--p': m.value + '%' }"
+                  :title="m.key + ' ' + m.value + ' / 100'"
+                >
+                  <b>{{ m.label }}</b><s></s><i>{{ m.value }}</i>
+                </span>
+              </div>
+
+              <!-- 修行属性（主角 & NPC 全量展示） -->
+              <div v-if="activeActor.attrs.length" class="th-fab-snap-grp">
+                <span class="th-fab-snap-grp-t">修行属性<em>{{ activeActor.attrs.length }}</em></span>
+                <div class="th-fab-snap-attrs">
+                  <span
+                    v-for="(a, i) in activeActor.attrs"
+                    :key="'at'+i"
+                    class="th-fab-snap-attr"
+                    :class="[a.cls, { top: i < 3 && a.value > 0 }]"
+                    :style="snapAttrStyle(a, i)"
+                  >
+                    <b>{{ a.name }}</b><i>{{ a.value }}</i>
+                  </span>
                 </div>
               </div>
             </div>
-            <div v-if="snapshot.user.fields.length" class="th-fab-snap-ubody">
+          </div>
+
+          <!-- 2. 实时状态描写与内心（零截断全展开） -->
+          <div v-if="activeActor.fields.length" class="th-snap-sec">
+            <span class="th-fab-snap-grp-t">当前状态与描写</span>
+            <div class="th-snap-fields-grid">
               <div
-                v-for="(f, i) in snapshot.user.fields"
-                :key="'u'+i"
+                v-for="(f, fi) in activeActor.fields"
+                :key="'f'+fi"
                 class="th-fab-snap-field"
                 :class="snapFieldCls(f.label)"
               >
@@ -194,133 +272,90 @@
               </div>
             </div>
           </div>
-        </div>
 
-        <!-- 在场角色 -->
-        <div v-if="snapshot.present.length" class="th-fab-snap-col-n">
-          <div class="th-fab-snap-sec-h">
-            <span class="th-fab-snap-sec-t">在场角色<em>{{ snapshot.present.length }}</em></span>
-            <span v-if="snapshot.present.length > 1" class="th-fab-snap-nav">
-              <button
-                v-for="(n, ni) in snapshot.present"
-                :key="'nav'+ni"
-                class="th-fab-snap-navdot"
-                type="button"
-                :class="{ ph: !n.avatar }"
-                :style="{ '--ava-c': n.color }"
-                :title="n.name"
-                @click.stop="scrollToNpc(ni)"
-              >
-                <img v-if="n.avatar && !brokenAvatars[n.avatar]" :src="n.avatar" alt="" @error="markBrokenAvatar(n.avatar)" />
-                <span v-else>{{ n.initial }}</span>
-              </button>
-            </span>
+          <!-- 3. 状态 & 当前穿着（双列 Bento，含完整衣物外观/评价） -->
+          <div v-if="activeActor.status.length || activeActor.clothing.length" class="th-snap-bento">
+            <div v-if="activeActor.status.length" class="th-snap-box">
+              <span class="th-fab-snap-grp-t">当前状态<em>{{ activeActor.status.length }}</em></span>
+              <div class="th-fab-snap-cards">
+                <span v-for="(s, si) in activeActor.status" :key="'st'+si" class="th-fab-snap-card th-fab-snap-card-st">
+                  <span class="th-fab-snap-card-r1"><b>{{ s.name }}</b><em v-if="s.duration">{{ s.duration }}</em></span>
+                  <span v-if="s.effect || s.source" class="th-fab-snap-card-r2"><i v-if="s.effect">{{ s.effect }}</i><u v-if="s.source">{{ s.source }}</u></span>
+                </span>
+              </div>
+            </div>
+
+            <div v-if="activeActor.clothing.length" class="th-snap-box th-snap-box-wide">
+              <span class="th-fab-snap-grp-t">当前穿着<em>{{ activeActor.clothing.length }}</em></span>
+              <div class="th-fab-snap-cards">
+                <span
+                  v-for="(c, ci) in activeActor.clothing"
+                  :key="'cl'+ci"
+                  class="th-fab-snap-card th-fab-snap-card-cl"
+                  :class="[snapDmgCls(c.dmg), { off: c.wear === '脱下' }]"
+                  title="悬停看外观浮窗"
+                  @mouseenter="emit('cloth-enter', $event, isUserPage ? '' : activeActor.name, c.name)"
+                  @mouseleave="emit('bag-leave')"
+                >
+                  <span class="th-fab-snap-cl-r1">
+                    <svg class="th-fab-snap-cl-ico" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3l4 3 4-3 3 2-2 5v11H7V10L5 5z"/></svg>
+                    <b>{{ c.name }}</b>
+                    <span v-if="c.part" class="th-fab-snap-cl-part">{{ c.part }}</span>
+                  </span>
+                  <span class="th-fab-snap-cl-r2">
+                    <span class="th-fab-snap-cl-wear">{{ c.wear || '穿着' }}</span>
+                    <span class="th-fab-snap-cl-dmg" :title="'破损状态：' + (c.dmg || '完好无缺')">
+                      <s class="th-fab-snap-pips"><i></i><i></i><i></i></s>{{ c.dmg || '完好无缺' }}
+                    </span>
+                  </span>
+                  <span v-if="c.state" class="th-fab-snap-cl-state"><em>{{ c.state }}</em></span>
+                  <span v-if="c.detail" class="th-snap-cl-detail">{{ c.detail }}</span>
+                  <span v-if="c.comment" class="th-snap-cl-comment">{{ c.comment }}</span>
+                </span>
+              </div>
+            </div>
           </div>
-          <div class="th-fab-snap-npc-list">
-            <div
-              v-for="(n, ni) in snapshot.present"
-              :key="'n'+ni"
-              :ref="el => setNpcRef(el, ni)"
-              class="th-fab-snap-npc"
-              :style="snapNpcStyle(n, ni)"
-            >
-              <div class="th-fab-snap-npc-head">
-                <div class="th-fab-snap-npc-left">
-                  <div
-                    class="th-fab-snap-ava th-fab-snap-ava-npc"
-                    :class="{ ph: !n.avatar, zoom: !!n.avatar }"
-                    :style="{ '--ava-c': n.color }"
-                    :title="n.avatar ? '点击看大图' : '点击去详情设置头像'"
-                    @click.stop="n.avatar ? emit('avatar-view', n.avatar) : emit('npc-click', n.name)"
-                  >
-                    <img v-if="n.avatar && !brokenAvatars[n.avatar]" :src="n.avatar" alt="" @error="markBrokenAvatar(n.avatar)" />
-                    <span v-else>{{ n.initial }}</span>
-                    <span class="th-fab-snap-plate">{{ n.name }}</span>
-                    <button
-                      class="th-fab-snap-gallery"
-                      type="button"
-                      :class="{ empty: !n.galleryCount }"
-                      :title="n.galleryCount ? '画廊 (' + n.galleryCount + ')' : '画廊（暂无图片，可添加）'"
-                      @click.stop="emit('gallery-click', n.name)"
-                    >
-                      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
-                      <span v-if="n.galleryCount" class="th-fab-snap-gallery-cnt">{{ n.galleryCount }}</span>
-                    </button>
+
+          <!-- 4. 拥有物品 & 拥有技能（直接全量展开，无需悬停翻找） -->
+          <div v-if="activeActor.items.length || activeActor.skills.length" class="th-snap-bento">
+            <div v-if="activeActor.items.length" class="th-snap-box">
+              <span class="th-fab-snap-grp-t">拥有物品<em>{{ activeActor.items.length }}</em></span>
+              <div class="th-snap-inv-list">
+                <div v-for="(it, ii) in activeActor.items" :key="'it'+ii" class="th-snap-inv-card">
+                  <div class="th-snap-inv-hd">
+                    <b>{{ it.name }}</b>
+                    <em v-if="it.count">×{{ it.count }}</em>
                   </div>
-                </div>
-                <div class="th-fab-snap-npc-head-main">
-                  <div class="th-fab-snap-npc-top">
-                    <button class="th-fab-snap-npc-name" type="button" :title="'查看 ' + n.name + ' 详情'" @click.stop="emit('npc-click', n.name)">
-                      详情
-                      <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
-                    </button>
-                    <span v-for="(f, fi) in n.headline" :key="'nh'+fi" class="th-fab-snap-hl"><b>{{ f.label }}</b>{{ f.value }}</span>
-                    <span v-for="(c, ci) in n.counts" :key="'ncnt'+ci" class="th-fab-snap-cnt">
-                      <b>{{ c.label }}</b><i>{{ c.value }}</i>
-                    </span>
-                  </div>
-                  <div v-if="n.moodTags.length" class="th-fab-snap-moods">
-                    <span v-for="(t, ti) in n.moodTags" :key="'nmt'+ti" class="th-fab-snap-mood">{{ t }}</span>
-                  </div>
-                  <div v-if="n.metrics.length" class="th-fab-snap-metrics">
-                    <span
-                      v-for="(m, mi) in n.metrics"
-                      :key="'nm'+mi"
-                      class="th-fab-snap-metric"
-                      :class="[m.cls, { hi: m.value >= 80 }]"
-                      :style="{ '--p': m.value + '%' }"
-                      :title="m.key + ' ' + m.value + ' / 100'"
-                    >
-                      <b>{{ m.label }}</b><s></s><i>{{ m.value }}</i>
-                    </span>
-                  </div>
-                  <div v-if="n.status.length || n.clothing.length" class="th-fab-snap-npc-cards">
-                    <div v-if="n.status.length" class="th-fab-snap-grp">
-                      <span class="th-fab-snap-grp-t">状态</span>
-                      <div class="th-fab-snap-cards">
-                        <span v-for="(s, si) in n.status" :key="'ns'+si" class="th-fab-snap-card th-fab-snap-card-st">
-                          <span class="th-fab-snap-card-r1"><b>{{ s.name }}</b><em v-if="s.duration">{{ s.duration }}</em></span>
-                          <span v-if="s.effect || s.source" class="th-fab-snap-card-r2"><i v-if="s.effect">{{ s.effect }}</i><u v-if="s.source">{{ s.source }}</u></span>
-                        </span>
-                      </div>
-                    </div>
-                    <div v-if="n.clothing.length" class="th-fab-snap-grp th-fab-snap-grp-cl">
-                      <span class="th-fab-snap-grp-t">穿着</span>
-                      <div class="th-fab-snap-cards">
-                        <span
-                          v-for="(c, ci) in n.clothing"
-                          :key="'nc'+ci"
-                          class="th-fab-snap-card th-fab-snap-card-cl"
-                          :class="[snapDmgCls(c.dmg), { off: c.wear === '脱下' }]"
-                          title="悬停看外观详情"
-                          @mouseenter="emit('cloth-enter', $event, n.name, c.name)"
-                          @mouseleave="emit('bag-leave')"
-                        >
-                          <span class="th-fab-snap-cl-r1">
-                            <svg class="th-fab-snap-cl-ico" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3l4 3 4-3 3 2-2 5v11H7V10L5 5z"/></svg>
-                            <b>{{ c.name }}</b>
-                            <span v-if="c.part" class="th-fab-snap-cl-part">{{ c.part }}</span>
-                          </span>
-                          <span class="th-fab-snap-cl-r2">
-                            <span class="th-fab-snap-cl-wear">{{ c.wear || '穿着' }}</span>
-                            <span class="th-fab-snap-cl-dmg" :title="'破损状态：' + (c.dmg || '完好无缺')">
-                              <s class="th-fab-snap-pips"><i></i><i></i><i></i></s>{{ c.dmg || '完好无缺' }}
-                            </span>
-                          </span>
-                          <span v-if="c.state" class="th-fab-snap-cl-state" :title="'衣物状态：' + c.state">
-                            <em>{{ c.state }}</em>
-                          </span>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
+                  <div v-if="it.effect" class="th-snap-inv-eff">{{ it.effect }}</div>
+                  <div v-if="it.desc && it.desc !== it.effect" class="th-snap-inv-desc">{{ it.desc }}</div>
+                  <div v-if="it.extra" class="th-snap-inv-extra">{{ it.extra }}</div>
                 </div>
               </div>
-              <div v-if="n.fields.length" class="th-fab-snap-npc-body">
-                <div v-for="(f, fi) in n.fields" :key="'nf'+fi" class="th-fab-snap-field" :class="snapFieldCls(f.label)">
-                  <span class="th-fab-snap-flabel">{{ f.label }}</span>
-                  <span class="th-fab-snap-fval">{{ f.value }}</span>
+            </div>
+
+            <div v-if="activeActor.skills.length" class="th-snap-box">
+              <span class="th-fab-snap-grp-t">拥有技能<em>{{ activeActor.skills.length }}</em></span>
+              <div class="th-snap-inv-list">
+                <div v-for="(sk, si) in activeActor.skills" :key="'sk'+si" class="th-snap-inv-card th-snap-inv-skill">
+                  <div class="th-snap-inv-hd">
+                    <b>{{ sk.name }}</b>
+                    <em v-if="sk.level">Lv.{{ sk.level }}</em>
+                  </div>
+                  <div v-if="sk.effect" class="th-snap-inv-eff">{{ sk.effect }}</div>
+                  <div v-if="sk.desc && sk.desc !== sk.effect" class="th-snap-inv-desc">{{ sk.desc }}</div>
+                  <div v-if="sk.extra" class="th-snap-inv-extra">{{ sk.extra }}</div>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 5. 其余自定义/扩展变量（100% 兜底展示所有剩余 MVU 变量） -->
+          <div v-if="activeActor.extra.length" class="th-snap-sec">
+            <span class="th-fab-snap-grp-t">其余变量<em>{{ activeActor.extra.length }}</em></span>
+            <div class="th-snap-extra-grid">
+              <div v-for="(ex, ei) in activeActor.extra" :key="'ex'+ei" class="th-snap-extra-item">
+                <b>{{ ex.label }}</b>
+                <span>{{ ex.value }}</span>
               </div>
             </div>
           </div>
@@ -331,8 +366,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import type { WorldSnapshot } from '../status-bar-init';
+import { computed, ref, watch } from 'vue';
+import type { SnapActor, WorldSnapshot } from '../status-bar-init';
 import { pickExtraAttrSolidColor } from '../lib/config';
 import type { SnapDockMode } from '../lib/world/world-store';
 import { SNAP_DOCK_INFO } from '../lib/snap-dock';
@@ -373,28 +408,59 @@ const emit = defineEmits<{
 
 const cardEl = ref<HTMLElement | null>(null);
 const snapBodyEl = ref<HTMLElement | null>(null);
-const npcEls: (HTMLElement | null)[] = [];
 const brokenAvatars = ref<Record<string, true>>({});
+const activeTab = ref<string>('user');
+const selectedAbsentName = ref<string>('');
 
 defineExpose({ cardEl });
 
 function markBrokenAvatar(url: string) {
   if (url && !brokenAvatars.value[url]) brokenAvatars.value = { ...brokenAvatars.value, [url]: true };
 }
-function setNpcRef(el: any, idx: number) {
-  npcEls[idx] = (el as HTMLElement) || null;
-}
-function scrollToNpc(idx: number) {
-  const el = npcEls[idx];
-  if (!el) return;
-  if (props.dockMode === 'message') {
-    try { el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch { /* ignore */ }
-    return;
+
+function selectTab(tab: string) {
+  activeTab.value = tab;
+  if (tab === 'absent' && !selectedAbsentName.value && props.snapshot.absent.length) {
+    selectedAbsentName.value = props.snapshot.absent[0].name;
   }
-  const box = snapBodyEl.value;
-  if (!box) return;
-  box.scrollTo({ top: Math.max(0, el.offsetTop - box.offsetTop - 8), behavior: 'smooth' });
+  if (snapBodyEl.value && props.dockMode !== 'message') {
+    snapBodyEl.value.scrollTop = 0;
+  }
 }
+
+watch(() => props.snapshot.absent, (list) => {
+  if (!list.length) { selectedAbsentName.value = ''; return; }
+  if (!list.some(n => n.name === selectedAbsentName.value)) {
+    selectedAbsentName.value = list[0].name;
+  }
+}, { immediate: true });
+
+const resolvedTab = computed<string>(() => {
+  const cur = activeTab.value;
+  if (cur === 'user') return 'user';
+  if (cur === 'absent') return props.snapshot.absent.length ? 'absent' : 'user';
+  if (cur.startsWith('npc:')) {
+    const nm = cur.slice(4);
+    if (props.snapshot.present.some(n => n.name === nm)) return cur;
+    return props.snapshot.present.length ? 'npc:' + props.snapshot.present[0].name : 'user';
+  }
+  return 'user';
+});
+
+const isUserPage = computed(() => resolvedTab.value === 'user');
+
+const activeActor = computed<SnapActor | null>(() => {
+  const t = resolvedTab.value;
+  if (t === 'user') return props.snapshot.user;
+  if (t === 'absent') {
+    return props.snapshot.absent.find(n => n.name === selectedAbsentName.value) || props.snapshot.absent[0] || null;
+  }
+  if (t.startsWith('npc:')) {
+    const nm = t.slice(4);
+    return props.snapshot.present.find(n => n.name === nm) || props.snapshot.present[0] || null;
+  }
+  return props.snapshot.user;
+});
 
 function onHeadClick() {
   if (props.dockMode === 'message') emit('toggle-inline');
@@ -423,10 +489,6 @@ const SNAP_W_ICON: Record<string, string> = {
 function snapWIcon(f: { label: string }): string {
   return SNAP_W_ICON[f.label] || SNAP_W_ICON['所处区域'];
 }
-const snapHasUser = computed(() => {
-  const u = props.snapshot.user;
-  return u.headline.length > 0 || u.fields.length > 0 || u.attrs.length > 0 || u.status.length > 0 || u.clothing.length > 0;
-});
 const snapDaypart = computed(() => {
   const t = props.snapshot.world.find(w => w.label === '时间')?.value || '';
   const h = Number((t.match(/(\d{1,2})\s*[:：时点]/) || [])[1]);
@@ -438,7 +500,7 @@ const snapDaypart = computed(() => {
 });
 function snapFieldCls(label: string): string {
   if (label === '内心想法') return 'th-fab-snap-field-quote';
-  return label === '身体状态' || label === '本能渴望' || label === '姿态动作' ? 'th-fab-snap-field-long' : '';
+  return 'th-fab-snap-field-long';
 }
 function snapAttrStyle(a: { pct: number; cls: string }, i: number): Record<string, string> {
   const st: Record<string, string> = { '--p': `${a.pct}%` };
@@ -449,14 +511,14 @@ const SNAP_DMG_CLS: Record<string, string> = { 完好无缺: 'dmg0', 轻微破�
 function snapDmgCls(dmg: string): string {
   return SNAP_DMG_CLS[dmg] || 'dmg0';
 }
-function snapNpcStyle(n: { metrics: { key: string; value: number }[] }, idx: number): Record<string, string> {
+function snapNpcStyle(n: { metrics: { key: string; value: number }[] }): Record<string, string> {
   const v = (k: string) => n.metrics.find(m => m.key === k)?.value || 0;
   const heat = Math.max(v('情欲值'), v('兴奋值'));
   const shy = v('羞耻值');
   const love = v('心动值');
   const peak = Math.max(heat, shy, love);
   const hue = heat >= shy && heat >= love ? '340, 92%, 62%' : shy > love ? '224, 76%, 64%' : '350, 100%, 74%';
-  return { '--aura': `hsla(${hue}, ${(0.05 + (peak / 100) * 0.3).toFixed(3)})`, '--stagger': `${Math.min(idx, 6) * 40}ms` };
+  return { '--aura': `hsla(${hue}, ${(0.05 + (peak / 100) * 0.25).toFixed(3)})` };
 }
 </script>
 

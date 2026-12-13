@@ -82,9 +82,11 @@ const read = rel => fs.readFileSync(path.join(v1, rel), 'utf8');
 {
   const seed = read('lib/world/cijian-v2-seed.ts');
   const wb = read('lib/world/worldbook.ts');
-  assert.ok(seed.includes('const CURRENT_SEED_VERSION = 7;'), 'cijian-v2-seed version must be bumped to 7');
+  const verMatch = seed.match(/const CURRENT_SEED_VERSION\s*=\s*(\d+);/);
+  assert.ok(verMatch && Number(verMatch[1]) >= 7, 'cijian-v2-seed version must be >= 7');
   assert.ok(seed.includes("'[DLC]NSFW_总目录'"), 'deleted 总目录 entry must be in legacy cleanup set');
   assert.ok(seed.includes("'[DLC]学年历与节庆'"), 'split calendar entry must be in legacy cleanup set');
+  assert.ok(seed.includes("'[DLC]学年历_上半年'") && seed.includes("'[DLC]学年历_下半年'"), 'half-year calendar entries must be in legacy cleanup set');
   assert.ok(seed.includes("'[地点]028天衣云裳阙'"), 'renamed old place entry must be in legacy cleanup set');
   assert.ok(seed.includes('export function isCijianV2ActiveCard(): boolean'), 'isCijianV2ActiveCard must be exported');
   assert.ok(seed.includes('if (wbOnly) {'), 'ensureCijianV2Defaults must support wbOnly reset path');

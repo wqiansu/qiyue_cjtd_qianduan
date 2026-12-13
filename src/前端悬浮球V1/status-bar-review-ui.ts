@@ -39,6 +39,9 @@ export function bindReviewDrawer(deps: ReviewDrawerDeps): void {
     window.addEventListener('th:topbar-resize', syncTopbarBottom as EventListener, __sigOpt());
     const setOpen = (open: boolean) => {
       if (open) {
+        // 打开审核抽屉时先收起顶栏菜单浮层，避免两者重叠
+        const mp = qs<HTMLElement>('.th-menu-popover');
+        if (mp && mp.style.display !== 'none') { mp.style.display = 'none'; qs('.th-btn-menu')?.classList.remove('active'); }
         // 打开：先把 panel 挂回渲染态（display:flex）作为起点，下一帧再加 .shown 触发滑入动画
         syncTopbarBottom();
         panel.classList.add('open');

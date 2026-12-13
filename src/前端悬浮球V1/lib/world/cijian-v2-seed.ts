@@ -170,8 +170,8 @@ const HOME_WORLD_ENTRIES = [...CORE_WORLD_ENTRIES, '[DLC]云顶仙居_家'];
 
 export const CIJIAN_V2_APP_WB_ENTRIES: Record<string, string[]> = {
   readGlobal: CORE_WORLD_ENTRIES,
-  wstate: [...HOME_WORLD_ENTRIES, '万花镜_偶像企划名录', '[DLC]学年历_上半年', '[DLC]学年历_下半年'],
-  evolution: [...HOME_WORLD_ENTRIES, '万花镜_偶像企划名录', '[DLC]学年历_上半年', '[DLC]学年历_下半年'],
+  wstate: [...HOME_WORLD_ENTRIES, '万花镜_偶像企划名录', '学年历_总纲'],
+  evolution: [...HOME_WORLD_ENTRIES, '万花镜_偶像企划名录', '学年历_总纲'],
   wechat: ['[DLC]云顶仙居_家'],
   call: ['[DLC]云顶仙居_家'],
   forum: ['万花镜_偶像企划名录', '[地点]015秘密八卦茶话室'],
@@ -184,7 +184,7 @@ export const CIJIAN_V2_APP_WB_ENTRIES: Record<string, string[]> = {
   fanfan: ['[地点]002百味集市', '[地点]034百味珍馐坊', '[地点]013云上茶庭', '[地点]066深夜解忧铺'],
   browser: ['万花镜_偶像企划名录', '[地点]010星海书库', '[地点]129灵网主基站塔'],
   theater: ['[DLC]云顶仙居_家', '叙事指南'],
-  cal: ['[DLC]学年历_上半年', '[DLC]学年历_下半年', '星见丘学园周课表', '万花镜_偶像企划名录'],
+  cal: ['学年历_总纲', '星见丘学园周课表', '万花镜_偶像企划名录'],
   diary: ['[DLC]云顶仙居_家', '星见丘学园周课表'],
   wkb: ['叙事指南', '[DLC]云顶仙居_家', '万花镜_偶像企划名录'],
 };
@@ -249,14 +249,14 @@ export const CIJIAN_V2_CAT_WB_ENTRIES: Record<string, Record<string, string[]>> 
   forum: {
     八卦茶话室: ['[地点]015秘密八卦茶话室', '万花镜_偶像企划名录'],
     赛事与打榜区: ['万花镜_偶像企划名录', '[DLC]偶像企划库_冬季总选举速报', '[DLC]偶像企划库_秋季总选举', '[DLC]偶像企划库_岁末灵网大赏'],
-    霜月周刊: ['万花镜_偶像企划名录', '[DLC]学年历_上半年', '[DLC]学年历_下半年'],
+    霜月周刊: ['万花镜_偶像企划名录', '学年历_总纲'],
     结社与活动版: ['星见丘学院设定', '[地点]026灵网竞技中心'],
     集市与拼单区: ['[地点]005云端商业街', '[地点]134灵石大超市'],
     风尚与美学版: ['[DLC]穿搭套1_普通穿搭生成规则', '[DLC]穿搭套2_款式总库', '[地点]028云端高定秀场'],
   },
   browser: {
     百科: ['[DLC]世界观设定（严肃版）', '[地点]010星海书库'],
-    头条新闻: ['万花镜_偶像企划名录', '[DLC]学年历_上半年', '[DLC]学年历_下半年'],
+    头条新闻: ['万花镜_偶像企划名录', '学年历_总纲'],
     文库: ['[地点]010星海书库', '星见丘学院设定'],
     蜜窟: ['NSFW档案', '[DLC]NSFW_总控与叙事节奏', '[地点]102万花灵欲阁'],
     绮文: ['[DLC]NSFW_总控与叙事节奏', '[DLC]文风3_色情叙事技法', '[DLC]NSFW套17_综合玩法_女性向与女同'],
@@ -299,6 +299,8 @@ const LEGACY_REMOVED_ENTRIES = new Set([
   '[DLC]NSFW_口部侍奉拟声与符号规范',
   '[DLC]NSFW_总目录',
   '[DLC]学年历与节庆',
+  '[DLC]学年历_上半年',
+  '[DLC]学年历_下半年',
   '[DLC]NSFW_道具_家具与台架',
   '[DLC]NSFW_道具_感官与配件',
   '[DLC]NSFW_道具_插入与震动',
@@ -421,7 +423,7 @@ export type CijianSeedReport = {
 };
 
 type SeedMark = { version: number; book: string; at: number };
-const CURRENT_SEED_VERSION = 7;
+const CURRENT_SEED_VERSION = 8;
 
 /**
  * 幂等初始化「此间天地V2」默认绑定与活态生态。

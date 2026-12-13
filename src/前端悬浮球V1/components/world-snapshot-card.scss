@@ -222,23 +222,490 @@
   width: auto; padding: 0 8px; gap: 4px; font-size: 11px; font-weight: 700; color: #c75f8a;
 }
 
-/* ==================== 滚动主体与容器查询 ==================== */
+/* ==================== 滚动主体与分页切换栏 ==================== */
 .th-fab-snap-body {
-  flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 14px;
-  display: flex; flex-direction: column; gap: 12px;
-  mask-image: linear-gradient(180deg, transparent 0, #000 12px, #000 calc(100% - 14px), transparent 100%);
-  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 12px, #000 calc(100% - 14px), transparent 100%);
+  flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 16px;
+  display: flex; flex-direction: column; gap: 11px;
+  mask-image: linear-gradient(180deg, transparent 0, #000 10px, #000 calc(100% - 12px), transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 10px, #000 calc(100% - 12px), transparent 100%);
   scrollbar-width: thin;
 }
+.th-snap-tabbed-body {
+  gap: 10px;
+}
+
+/* 顶部角色标签卡（点击一键切换主角 / 在场 NPC / 离场名册） */
+.th-snap-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 15px;
+  background: linear-gradient(135deg, rgba(255, 242, 248, 0.92), rgba(244, 240, 255, 0.84));
+  border: 1px solid rgba(255, 214, 234, 0.82);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 2px 8px rgba(236, 178, 208, 0.14);
+}
+.th-snap-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px 0 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 220, 236, 0.9);
+  background: rgba(255, 255, 255, 0.88);
+  color: #6a4c64;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform .15s var(--ease-smooth, ease), background .18s, border-color .18s, box-shadow .18s, color .18s;
+  max-width: 196px;
+}
+.th-snap-tab:hover {
+  transform: translateY(-1px);
+  background: #ffffff;
+  border-color: #ffa6c8;
+  color: #d45282;
+  box-shadow: 0 3px 10px rgba(244, 168, 200, 0.24);
+}
+.th-snap-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring, 0 0 0 3px rgba(255, 123, 157, 0.35));
+}
+.th-snap-tab.active {
+  background: linear-gradient(135deg, #ff8eb7 0%, #c992ff 100%);
+  border-color: rgba(255, 255, 255, 0.96);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(235, 134, 184, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.th-snap-tab-roster {
+  padding-left: 11px;
+  margin-left: auto;
+  border-style: dashed;
+}
+.th-snap-tab-roster.active {
+  border-style: solid;
+}
+.th-snap-tab-ava {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ava-c, #ff9eb8);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 800;
+  border: 1.5px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 1px 4px rgba(190, 140, 175, 0.25);
+}
+.th-snap-tab-ava img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 18%;
+  display: block;
+}
+.th-snap-tab-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.th-snap-tab-tag {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 224, 238, 0.92);
+  color: #d45282;
+  line-height: 1.45;
+}
+.th-snap-tab.active .th-snap-tab-tag {
+  background: rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+}
+.th-snap-tab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: #42c997;
+  box-shadow: 0 0 0 2px rgba(66, 201, 151, 0.24);
+}
+.th-snap-tab.active .th-snap-tab-dot {
+  background: #d8ffe9;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35);
+}
+.th-snap-tab-cnt {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(226, 210, 250, 0.72);
+  color: #7b5bb6;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.th-snap-tab.active .th-snap-tab-cnt {
+  background: rgba(255, 255, 255, 0.28);
+  color: #fff;
+}
+
+/* 离场名册快速点选条 */
+.th-snap-roster-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.76);
+  border: 1px solid rgba(232, 218, 248, 0.9);
+  max-height: 112px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.th-snap-roster-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 9px 0 3px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 214, 244, 0.95);
+  background: rgba(255, 253, 255, 0.94);
+  color: #6b526d;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s, transform .12s;
+}
+.th-snap-roster-chip:hover {
+  transform: translateY(-1px);
+  border-color: #caa4f4;
+  color: #8256c4;
+}
+.th-snap-roster-chip.active {
+  background: linear-gradient(135deg, #d7b2ff, #ffa8cc);
+  border-color: rgba(255, 255, 255, 0.95);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(206, 152, 232, 0.34);
+}
+
+/* ==================== 当前角色单页档案卡 ==================== */
+.th-snap-page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 13px 14px 14px 16px;
+  border-radius: 18px;
+  background:
+    radial-gradient(ellipse 92% 52% at 10% 0%, rgba(255, 234, 245, 0.82), transparent 64%),
+    radial-gradient(ellipse 84% 50% at 96% 100%, rgba(235, 242, 255, 0.72), transparent 62%),
+    rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.98);
+  box-shadow:
+    0 6px 20px rgba(242, 184, 214, 0.2),
+    0 0 0 1px var(--aura, rgba(255, 214, 234, 0.65)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+  animation: th-fab-snap-rise .22s var(--ease-smooth, ease) both;
+}
+.th-snap-page::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 16px;
+  bottom: 16px;
+  width: 3.5px;
+  border-radius: 0 4px 4px 0;
+  background: linear-gradient(180deg, #ff96bd, #cba2ff 56%, #8ed8f2);
+}
+.th-snap-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+.th-snap-hero-left {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.th-snap-hero-ava {
+  width: 152px;
+  height: 204px;
+  font-size: 54px;
+  border-radius: 16px;
+}
+.th-snap-page.is-user .th-snap-hero-ava {
+  width: 124px;
+  height: 160px;
+  font-size: 46px;
+}
+.th-snap-hero-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.th-snap-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  min-width: 0;
+}
+.th-snap-hero-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-heading, inherit);
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: .4px;
+  color: #c94b7d;
+}
+.th-snap-role-badge {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 1px 8px;
+  border-radius: 999px;
+  letter-spacing: .4px;
+  line-height: 1.55;
+}
+.th-snap-role-badge.is-user {
+  color: #fff;
+  background: linear-gradient(135deg, #ff9cbd, #c996ff);
+}
+.th-snap-role-badge.is-present {
+  color: #1f8a62;
+  background: rgba(226, 250, 239, 0.96);
+  border: 1px solid rgba(154, 230, 198, 0.95);
+}
+.th-snap-role-badge.is-absent {
+  color: #7c6790;
+  background: rgba(242, 236, 250, 0.95);
+  border: 1px solid rgba(218, 206, 238, 0.95);
+}
+.th-snap-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 6px;
+  min-width: 0;
+}
+.th-snap-hero-btns {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+.th-snap-subrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.th-snap-counts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+/* 章节区块 & Bento 双列卡片 */
+.th-snap-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.th-snap-fields-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px 10px;
+  min-width: 0;
+}
+.th-snap-fields-grid > .th-fab-snap-field:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.th-snap-bento {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 10px;
+  min-width: 0;
+}
+.th-snap-box {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  border-radius: 14px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.92), rgba(255, 249, 253, 0.78));
+  border: 1px solid rgba(255, 224, 240, 0.9);
+  box-shadow: 0 2px 9px rgba(242, 194, 220, 0.14);
+}
+.th-snap-box-wide {
+  flex: 1.8 1 360px;
+}
+
+/* 衣物完整外观与评价 */
+.th-snap-cl-detail {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #5b4557;
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(242, 226, 238, 0.9);
+  word-break: break-word;
+}
+.th-snap-cl-comment {
+  font-size: 11px;
+  line-height: 1.5;
+  color: #9b6c88;
+  font-style: italic;
+  word-break: break-word;
+}
+
+/* 物品与技能全量卡片 */
+.th-snap-inv-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 7px;
+  min-width: 0;
+}
+.th-snap-inv-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 10px 7px 12px;
+  border-radius: 11px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.98), rgba(255, 248, 253, 0.88));
+  border: 1px solid rgba(248, 224, 240, 0.95);
+  box-shadow: 0 2px 7px rgba(232, 188, 214, 0.14);
+}
+.th-snap-inv-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: #f38bb2;
+}
+.th-snap-inv-skill {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.98), rgba(245, 242, 255, 0.9));
+  border-color: rgba(226, 214, 250, 0.95);
+}
+.th-snap-inv-skill::before {
+  background: #a580eb;
+}
+.th-snap-inv-hd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.th-snap-inv-hd b {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #4f384c;
+  word-break: break-word;
+}
+.th-snap-inv-hd em {
+  margin-left: auto;
+  flex: none;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  padding: 0 7px;
+  border-radius: 999px;
+  color: #c85886;
+  background: rgba(255, 232, 242, 0.92);
+}
+.th-snap-inv-skill .th-snap-inv-hd em {
+  color: #7956be;
+  background: rgba(238, 230, 255, 0.94);
+}
+.th-snap-inv-eff {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #6a4d66;
+  font-weight: 600;
+  word-break: break-word;
+}
+.th-snap-inv-desc {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #7c6479;
+  word-break: break-word;
+}
+.th-snap-inv-extra {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #937d92;
+  word-break: break-word;
+}
+
+/* 其余扩展 MVU 变量兜底区 */
+.th-snap-extra-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 6px 8px;
+}
+.th-snap-extra-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(242, 224, 244, 0.92);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.th-snap-extra-item b {
+  font-size: 11px;
+  font-weight: 800;
+  color: #a473c9;
+  letter-spacing: .3px;
+}
+.th-snap-extra-item span {
+  color: #5b4356;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
 @container th-snap (max-width: 880px) {
-  .th-fab-snap-npc-body { grid-template-columns: minmax(0, 1fr); }
+  .th-snap-fields-grid { grid-template-columns: minmax(0, 1fr); }
   .th-fab-snap-attrs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @container th-snap (max-width: 620px) {
-  .th-fab-snap-npc-head { flex-wrap: wrap; }
-  .th-fab-snap-ava-npc { width: 168px; height: 224px; font-size: 56px; }
-  .th-fab-snap-npc-left { width: 168px; }
-  .th-fab-snap-ubody { grid-template-columns: minmax(0, 1fr); }
+  .th-snap-hero { flex-direction: column; }
+  .th-snap-hero-ava,
+  .th-snap-page.is-user .th-snap-hero-ava { width: 132px; height: 172px; font-size: 46px; }
+  .th-snap-hero-btns { margin-left: 0; }
   .th-fab-snap-attrs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .th-fab-snap-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
@@ -314,6 +781,11 @@
   display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
   font-family: var(--font-label, inherit); font-size: 12px; font-weight: 800; letter-spacing: 1px;
   color: #e284a8;
+}
+.th-fab-snap-grp-t em {
+  font-style: normal; font-size: 10.5px; font-weight: 800; font-variant-numeric: tabular-nums;
+  padding: 0 6px; border-radius: 999px; line-height: 1.5;
+  color: #fff; background: linear-gradient(135deg, #ffa8c8, #cba2ff);
 }
 .th-fab-snap-grp-t::before { content: ''; width: 12px; height: 3px; border-radius: 3px; background: linear-gradient(90deg, #ffa8c6, #d9b4ff); }
 .th-fab-snap-grp-t::after { content: ''; flex: 1; }
@@ -581,8 +1053,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .th-fab-snap.th-fab-pop-enter-active, .th-fab-snap.th-fab-pop-leave-active { transition: opacity .12s linear; }
-  .th-fab-snap-npc, .th-fab-snap-ucard { animation: none; }
+  .th-fab-snap-npc, .th-fab-snap-ucard, .th-snap-page { animation: none; }
   .th-fab-snap-card-cl.dmg3:not(.off) .th-fab-snap-cl-dmg { animation: none; }
-  .th-fab-snap-ava, .th-fab-snap-navdot, .th-fab-snap-npc { transition: none; }
-  .th-fab-snap-ava:hover, .th-fab-snap-navdot:hover, .th-fab-snap-npc:hover { transform: none; }
+  .th-fab-snap-ava, .th-fab-snap-navdot, .th-fab-snap-npc, .th-snap-tab, .th-snap-roster-chip { transition: none; }
+  .th-fab-snap-ava:hover, .th-fab-snap-navdot:hover, .th-fab-snap-npc:hover, .th-snap-tab:hover, .th-snap-roster-chip:hover { transform: none; }
 }

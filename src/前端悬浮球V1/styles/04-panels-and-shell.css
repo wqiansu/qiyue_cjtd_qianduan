@@ -3198,6 +3198,7 @@ select.th-edit-select:focus {
    3. 变量审核：右缘抽屉（宽度 400 / 白瓷 / 页签下划线 / 条目卡）
    ============================================================================ */
 .th-review-panel {
+  z-index: calc(var(--z-popover, 9000) + 20);
   width: min(400px, 92%);
   background: var(--pw-surface);
   border-left: 1px solid var(--pw-line);

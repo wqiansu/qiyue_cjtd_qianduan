@@ -561,7 +561,18 @@ function refreshReviewBadge() {
   try { reviewPending.value = getPendingCount(); } catch (e) { void e; reviewPending.value = 0; }
 }
 // 世界速览快照（hover 时现读；QR / 最后一楼常驻态随 MVU 渲染防抖自动刷新）
-const EMPTY_SNAP: WorldSnapshot = { world: [], user: { name: '', avatar: '', initial: '', color: '', headline: [], moodTags: [], fields: [], attrs: [], metrics: [], counts: [], status: [], clothing: [], galleryCount: 0, money: 0, itemCount: 0, skillCount: 0 }, present: [], hasData: false };
+const EMPTY_SNAP: WorldSnapshot = {
+  world: [],
+  user: {
+    name: '', present: true, avatar: '', initial: '', color: '',
+    headline: [], moodTags: [], fields: [], attrs: [], metrics: [], counts: [],
+    status: [], clothing: [], items: [], skills: [], currencies: [], extra: [],
+    galleryCount: 0, money: 0, itemCount: 0, skillCount: 0,
+  },
+  present: [],
+  absent: [],
+  hasData: false,
+};
 const snapshot = ref<WorldSnapshot>(EMPTY_SNAP);
 const requestedSnapDock = ref<SnapDockMode>('hover');
 const effectiveSnapDock = ref<SnapDockMode>('hover');

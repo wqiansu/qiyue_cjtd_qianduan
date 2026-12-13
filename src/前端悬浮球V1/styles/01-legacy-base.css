@@ -535,6 +535,51 @@
   box-shadow: 0 4px 12px rgba(220,60,100,0.45);
 }
 
+.th-topbar-center {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.th-world-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--tx2);
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(255, 190, 218, 0.6);
+  box-shadow: 0 2px 8px rgba(180, 110, 145, 0.08);
+  line-height: 1.3;
+  max-width: 100%;
+}
+.th-world-pill :is(i, svg) { font-size: 11px; color: var(--pink); flex: 0 0 auto; }
+.th-world-date,
+.th-world-time,
+.th-world-weather { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.th-world-pill-date {
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.16s ease;
+}
+.th-world-pill-date:hover {
+  background: rgba(255, 240, 246, 0.96);
+  border-color: var(--pink2);
+  transform: translateY(-1px);
+}
+.th-world-pill-weather {
+  max-width: 240px;
+}
+.th-world-pill-weather .th-world-weather {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .th-topbar-right { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--tx2); font-weight: 700; }
 /* NPC在场筛选按钮 — 胶囊徽章风格 */
 .th-npc-filter-btns { display: flex; align-items: center; gap: 6px; }
@@ -2878,7 +2923,7 @@ textarea.th-wb-field { resize:vertical;line-height:1.55; }
 .th-review-panel {
   position: absolute;
   top: var(--th-topbar-bottom, 70px); left: 0; right: 0;
-  z-index: var(--z-popover);
+  z-index: calc(var(--z-popover, 9000) + 20);
   display: none; /* 默认不渲染 */
   background: linear-gradient(180deg, rgba(255,248,252,0.98), rgba(255,242,248,0.96));
   border-bottom: 1.5px solid rgba(212,165,116,0.32);
