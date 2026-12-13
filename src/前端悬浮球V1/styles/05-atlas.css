@@ -2585,3 +2585,429 @@
 .mk-tagpop-hd { background: #fffdfe; }
 .thm-set-head .thm-set-btn { white-space: nowrap; flex: 0 0 auto; }
 .thm-set-head { gap: 6px; }
+
+/* ============================================================================
+   22. 地点名册（默认视图 · 按舆图 9 大辖区与 5 档高度层分类）
+   ========================================================================== */
+.mkr-wrap {
+  background: linear-gradient(180deg, #fffbfe 0%, #fff6fa 100%);
+}
+.mkr-top { gap: 7px; }
+.mkr-find { flex: 0 1 280px; min-width: 170px; position: relative; }
+.mkr-find-clear {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: 999px; border: none;
+  background: rgba(239, 106, 128, .12); color: var(--pw-accent-ink, #a83354);
+  cursor: pointer; padding: 0; flex: 0 0 auto;
+}
+.mkr-find-clear:hover { background: rgba(239, 106, 128, .22); }
+.mkr-find-clear svg { width: 11px; height: 11px; }
+.mkr-btn-atlas {
+  background: var(--pw-accent-soft, #fff0f4);
+  border-color: var(--pw-rose-300, #f5bfd0);
+  color: var(--pw-accent-ink, #a83354);
+  font-weight: 700;
+}
+.mkr-btn-atlas:hover {
+  background: var(--pw-accent, #ef6a80);
+  border-color: var(--pw-accent, #ef6a80);
+  color: #fff;
+}
+
+.mkr-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+/* 左侧 9 大舆图辖区导航 */
+.mkr-nav {
+  flex: 0 0 198px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--pw-line, #f1e4ec);
+  background: rgba(255, 255, 255, .76);
+  overflow-y: auto;
+  padding: 10px 8px 14px;
+  scrollbar-width: thin;
+}
+.mkr-nav-hd {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  color: var(--pw-faint, #9b8394);
+  padding: 2px 10px 8px;
+}
+.mkr-nav-list { display: flex; flex-direction: column; gap: 3px; }
+.mkr-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--pw-ink-2, #4d3647);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background .16s ease, border-color .16s ease, color .16s ease;
+}
+.mkr-nav-item:hover {
+  background: rgba(255, 240, 246, .75);
+  color: var(--pw-ink, #2f1f2d);
+}
+.mkr-nav-item.active {
+  background: var(--pw-accent-soft, #fff0f4);
+  border-color: var(--pw-rose-200, #f7d0dd);
+  color: var(--pw-accent-ink, #a83354);
+  font-weight: 700;
+}
+.mkr-nav-item.is-zero { opacity: .48; }
+.mkr-nav-dot {
+  width: 8px; height: 8px; border-radius: 999px; flex: 0 0 auto;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), 0 0 0 3px rgba(200, 150, 175, .22);
+}
+.mkr-nav-dot-all {
+  background: linear-gradient(135deg, #ff92b0 0%, #aecdf2 50%, #ffdf9e 100%);
+}
+.mkr-nav-name {
+  flex: 1 1 auto; min-width: 0;
+  display: inline-flex; align-items: center; gap: 5px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mkr-nav-here {
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--pw-accent, #ef6a80);
+  color: #fff;
+  line-height: 1.25;
+}
+.mkr-nav-cnt {
+  flex: 0 0 auto;
+  font-family: var(--pw-font-num, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--pw-faint, #9c8496);
+  font-variant-numeric: tabular-nums;
+}
+.mkr-nav-item.active .mkr-nav-cnt { color: var(--pw-accent-ink, #a83354); }
+
+/* 右侧名册主区 */
+.mkr-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.mkr-head {
+  flex: 0 0 auto;
+  padding: 12px 16px 8px;
+  border-bottom: 1px solid var(--pw-line-soft, #f6eaf0);
+  background: rgba(255, 255, 255, .64);
+}
+.mkr-head-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mkr-head-dot { width: 10px; height: 10px; border-radius: 999px; flex: 0 0 auto; }
+.mkr-head h3 {
+  margin: 0;
+  font-family: var(--pw-font-display);
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--pw-ink, #2f1f2d);
+}
+.mkr-head-cnt {
+  font-size: 11.5px;
+  color: var(--pw-muted, #7e6678);
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(240, 224, 234, .55);
+  font-variant-numeric: tabular-nums;
+}
+.mkr-head-toggle {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--pw-line, #eddce6);
+  background: #fff;
+  color: var(--pw-muted, #7e6678);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mkr-head-toggle:hover { border-color: var(--pw-rose-300, #f5bfd0); color: var(--pw-accent-ink, #a83354); }
+.mkr-head-desc {
+  margin: 5px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--pw-muted, #7e6678);
+}
+
+/* 高度层 + 已开书 + 标签筛选条 */
+.mkr-filters {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--pw-line-soft, #f6eaf0);
+  background: rgba(255, 253, 254, .88);
+}
+.mkr-alt-pills, .mkr-filter-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.mkr-fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--pw-line, #eddce6);
+  background: #fff;
+  color: var(--pw-ink-2, #523b4d);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.mkr-fchip em {
+  font-style: normal;
+  font-size: 10.5px;
+  opacity: .72;
+  font-variant-numeric: tabular-nums;
+}
+.mkr-fchip:hover { border-color: var(--pw-rose-300, #f5bfd0); color: var(--pw-accent-ink, #a83354); }
+.mkr-fchip.on {
+  background: var(--pw-accent, #ef6a80);
+  border-color: var(--pw-accent, #ef6a80);
+  color: #fff;
+}
+.mkr-fchip.on em { opacity: .92; }
+.mkr-fchip-wb.on { background: #1e9e72; border-color: #1e9e72; color: #fff; }
+.mkr-tag-sel {
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--pw-line, #eddce6);
+  background: #fff;
+  color: var(--pw-ink-2, #523b4d);
+  font-size: 11.5px;
+  outline: none;
+  cursor: pointer;
+}
+.mkr-tag-sel:focus { border-color: var(--pw-accent, #ef6a80); }
+
+/* 滚动列表 & 辖区分组 */
+.mkr-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  scrollbar-width: thin;
+}
+.mkr-group { display: flex; flex-direction: column; gap: 9px; }
+.mkr-group-hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--pw-line, #f0e3eb);
+  background: rgba(255, 255, 255, .92);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color .15s, background .15s;
+}
+.mkr-group-hd:hover { border-color: var(--pw-rose-300, #f5bfd0); background: #fff9fc; }
+.mkr-group-bar {
+  width: 4px; height: 16px; border-radius: 99px;
+  background: var(--rg, #ff92b0); flex: 0 0 auto;
+}
+.mkr-group-name {
+  font-family: var(--pw-font-display);
+  font-size: 13px; font-weight: 800; color: var(--pw-ink, #2f1f2d);
+  white-space: nowrap;
+}
+.mkr-group-cnt {
+  font-size: 11px; font-weight: 700;
+  padding: 1px 7px; border-radius: 999px;
+  background: var(--pw-accent-soft, #fff0f4);
+  color: var(--pw-accent-ink, #a83354);
+  font-variant-numeric: tabular-nums;
+}
+.mkr-group-desc {
+  flex: 1 1 auto; min-width: 0;
+  font-size: 11.5px; color: var(--pw-faint, #967e90);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mkr-group-caret { flex: 0 0 auto; font-size: 12px; color: var(--pw-faint, #967e90); }
+
+/* 地点卡片网格 */
+.mkr-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(264px, 1fr));
+  gap: 10px;
+}
+.mkr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--pw-line, #efe1ea);
+  border-left: 3.5px solid var(--rg, #ff92b0);
+  background: #fff;
+  cursor: pointer;
+  transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease;
+}
+.mkr-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--pw-rose-300, #f4bdd0);
+  border-left-color: var(--rg, #ff92b0);
+  box-shadow: 0 6px 18px rgba(180, 95, 135, .10);
+}
+.mkr-card.is-cur {
+  background: linear-gradient(135deg, #fff5f8 0%, #ffffff 72%);
+  border-color: var(--pw-rose-300, #f4bdd0);
+  box-shadow: 0 4px 14px rgba(239, 106, 128, .12);
+}
+.mkr-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+.mkr-card-title { min-width: 0; display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; }
+.mkr-card-name {
+  font-size: 13px; font-weight: 800; color: var(--pw-ink, #2f1f2d);
+  line-height: 1.35;
+}
+.mkr-card-aka { font-size: 11px; color: var(--pw-faint, #967e90); }
+.mkr-card-badges { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; flex-shrink: 0; }
+.mkr-pill {
+  font-size: 10px; font-weight: 700; line-height: 1.2;
+  padding: 2px 6px; border-radius: 999px; white-space: nowrap;
+}
+.mkr-pill-cur { background: var(--pw-accent, #ef6a80); color: #fff; }
+.mkr-pill-tier { background: #fff3d9; color: #9c6216; }
+.mkr-pill-evo { background: #f2ecff; color: #6e48b8; }
+.mkr-pill-alt { background: #f6eff4; color: var(--pw-muted, #7c6476); }
+
+.mkr-card-env {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--pw-muted, #6f596b);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.mkr-card-foot {
+  margin-top: auto;
+  padding-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.mkr-chips { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; flex: 1 1 auto; }
+.mkr-chip {
+  font-size: 10px;
+  color: var(--pw-muted, #7e6678);
+  background: #faf4f8;
+  border: 1px solid #f0e4ec;
+  border-radius: 6px;
+  padding: 1px 6px;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mkr-card-acts { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; }
+.mkr-act-wb, .mkr-act-go {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 23px; padding: 0 8px; border-radius: 7px;
+  font-size: 11px; font-weight: 700; cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.mkr-act-wb {
+  border: 1px solid #e6d8e1; background: #fbf8fa; color: #8c7486;
+}
+.mkr-act-wb:hover { border-color: #c9b2c1; color: #523b4d; }
+.mkr-act-wb.on {
+  border-color: #a9e5ce; background: #eefcf6; color: #1d7f5c;
+}
+.mkr-wb-dot {
+  width: 6px; height: 6px; border-radius: 999px; background: #c5b4c0;
+}
+.mkr-act-wb.on .mkr-wb-dot { background: #1e9e72; }
+.mkr-act-go {
+  border: 1px solid var(--pw-rose-300, #f4bdd0);
+  background: var(--pw-accent-soft, #fff0f4);
+  color: var(--pw-accent-ink, #a83354);
+}
+.mkr-act-go:hover {
+  background: var(--pw-accent, #ef6a80);
+  border-color: var(--pw-accent, #ef6a80);
+  color: #fff;
+}
+
+.mkr-empty {
+  padding: 40px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--pw-muted, #846c7e);
+  background: rgba(255, 255, 255, .75);
+  border: 1px dashed var(--pw-line-strong, #e6cedc);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.mkr-empty-reset {
+  height: 28px; padding: 0 12px; border-radius: 8px;
+  border: 1px solid var(--pw-rose-300, #f4bdd0);
+  background: var(--pw-accent-soft, #fff0f4);
+  color: var(--pw-accent-ink, #a83354);
+  font-size: 12px; font-weight: 700; cursor: pointer;
+}
+
+@container (max-width: 720px) {
+  .mkr-body { flex-direction: column; }
+  .mkr-nav {
+    flex: 0 0 auto;
+    border-right: none;
+    border-bottom: 1px solid var(--pw-line, #f1e4ec);
+    padding: 6px 10px;
+  }
+  .mkr-nav-hd { display: none; }
+  .mkr-nav-list { flex-direction: row; overflow-x: auto; gap: 5px; }
+  .mkr-nav-item { width: auto; flex: 0 0 auto; padding: 5px 9px; }
+}

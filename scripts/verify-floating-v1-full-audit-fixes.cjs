@@ -194,4 +194,11 @@ assert.match(read('modules/world/forum.ts'), /t\.classList\?\.contains\('thw-frm
 assert.match(read('modules/world/meituan.ts'), /const cap = act < 40 \? 5 : act < 75 \? 10 : 15;/, 'meituan.ts pickRedPacket tiers must align with 0-100 ecoActivity scale');
 assert.doesNotMatch(read('lib/world/eco-kit.ts'), /renderEcoSliderRow|syncEcoSliderLabel/, 'eco-kit.ts must remove dead zero-caller slider helpers');
 
-console.log('PASS full-audit-fixes: all Batch 1 (P0 + 8 P1), Batch 2 (13 P1), Batch 3+3b (P2), and Batch 4 (CSS scope + P3/dead-code) regression guards verified');
+// ==================== Map default Roster mode + backup Atlas switcher ====================
+assert.match(read('modules/world/map-modal.ts'), /export function openWorldMapModal\(mode:\s*'roster'\s*\|\s*'atlas'\s*=\s*'roster'/, 'openWorldMapModal must default to categorized roster mode');
+assert.match(read('modules/world/map-modal.ts'), /if \(act === 'list'\) \{\s*openWorldMapModal\('roster', true\);/, 'Atlas topbar list button must switch back to categorized roster mode');
+assert.match(read('modules/world/map-roster.ts'), /data-mkr-act="atlas"/, 'map-roster.ts must expose one-click backup Atlas toggle');
+assert.match(read('modules/world/map-roster.ts'), /allRegionGeo\(\)/, 'map-roster.ts must categorize places strictly by the 9 atlas regions');
+assert.match(read('styles/05-atlas.css'), /\.mkr-body \{[\s\S]{0,80}position: relative;/, '05-atlas.css .mkr-body must establish positioning context for L3 card and drawers');
+
+console.log('PASS full-audit-fixes: all Batch 1-4 + default map roster regression guards verified');

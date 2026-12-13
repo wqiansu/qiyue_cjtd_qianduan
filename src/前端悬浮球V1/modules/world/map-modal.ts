@@ -23,6 +23,7 @@ import { getActiveWorldPack } from '../../lib/world/world-pack';
 import { fpsSample, degradeVerdict, MAX_TIER, STALL_DT } from '../../lib/world/map-degrade';
 import { tryGenImage } from '../../lib/world/media';
 import { renderMapSettingsHtml, renderMapBooksHtml, renderCustomPlacesHtml, type MapLocEntry } from './map-books-settings-ui';
+import { mountMapRoster } from './map-roster';
 
 /* 13.4 文案唯一改口。⚠ 必须声明在所有消费点之前:`var` 提升只给名字不给值。
    表是可信源不是待办单 —— 未接的槽留着,别删。 */
@@ -74,6 +75,7 @@ function lockStaticBreath(rt: MapRT): void {
   if (cl) phaseLock(cl, 0);
 }
 function decorateCurrent(rt: MapRT): void {
+  if (rt.isRoster) { syncHere(rt); rt.onRosterSync?.(); return; }
   for (const id of Object.keys(rt.nodeEls)) {
     const el = rt.nodeEls[id];
     el.classList.toggle('cur', id === rt.cur);
@@ -210,6 +212,7 @@ function animCam(rt: MapRT, tx: number, ty: number, ts: number, ms: number): voi
   rt.camAnim = __win.requestAnimationFrame(step);
 }
 function centerOn(rt: MapRT, wx: number, wy: number, s: number, ms: number): void {
+  if (rt.isRoster) return;
   const ts = Math.min(MAX_S, Math.max(MIN_S, s));
   animCam(rt, vw(rt) / 2 - wx * ts, vh_(rt) / 2 - wy * ts, ts, ms);
 }
@@ -248,7 +251,7 @@ function lblScale(rt: MapRT): number {
   return Math.min(1.55, Math.max(0.86, 1 / Math.max(0.35, rt.cam.s)));
 }
 function refreshLOD(rt: MapRT, force?: boolean): void {
-  // 平移不改变谁挡谁(碰撞在世界坐标里算),只有缩放变了才值得重算这趟 O(n²)
+  if (rt.isRoster) return;
   if (!force && Math.abs(rt.cam.s - rt.lodAt) < 0.004) return;
   rt.lodAt = rt.cam.s;
   rt.nodes.style.setProperty('--lblk', lblScale(rt).toFixed(3));
@@ -423,6 +426,7 @@ function applyPerfTier(rt: MapRT): void {
   rt.lockTier = true; setTier(rt, n >= 2 ? 0 : MAX_TIER);
 }
 function applyVisualCfg(rt: MapRT): void {
+  if (rt.isRoster) return;
   rt.shell.setAttribute('data-breath', getMapCfg().breath ? '1' : '0');
   applyPerfTier(rt);
   applyPhase(rt);
@@ -496,8 +500,8 @@ function loop(rt: MapRT, now: number): void {
 /* ===================== 4.4 时相 ===================== */
 /* ⚠ 各量全落 .thm-shell,不落 document.body:纸底与字色写 body 会重染整个状态栏 */
 function applyPhase(rt: MapRT): DayPhase {
-  /* 时辰皮肤关 = 定格白昼,不做夜间转色。 */
   const ph = getMapCfg().phaseSkin ? dayPhaseOf(getWorldClock().hour) : 'day';
+  if (rt.isRoster) return ph;
   const q = PHASES[ph];
   const ss = rt.shell.style;
   ss.setProperty('--thm-sky-1', q.a);
@@ -903,15 +907,7 @@ function closePlaceCard(rt: MapRT): void {
   rt.l3.innerHTML = '';
   try { rt.shell.focus(); } catch { /* 焦点回不去不影响关闭 */ }
 }
-/** 卡内的单行横向词组带（设施/景观、附近地点）。
- *
- * 这些带子原来是 `flex-wrap:wrap` 铺开，光胶囊就吃掉 6 行、正文被挤成两行，
- * 所以粉白版压成 `overflow-x:auto` 的单行。但桌面鼠标没有横向滚轮：
- *   · 滚轮只有 deltaY，浏览器不会替 `overflow-x` 容器转成横滚；
- *   · 胶囊是按钮，按住拖动既不选中也不滚，等于这条路走不通。
- * 这里补三件事：滚轮纵向→横向、按住拖拽、拖完吞掉随之而来的那次 click
- * （否则一拖就误选了胶囊、把卡重渲染掉）。
- * 只在真的溢出时才接管，没溢出时滚轮照常滚外层页面。 */
+// 卡内横向词组带：滚轮转横滚 + 拖拽 + 拖后 300ms 吞掉 click。
 function bindBands(rt: MapRT): void {
   const SEL = '.thm-band, .thm-navrow';
   const sig = { signal: rt.ac.signal };
@@ -1069,26 +1065,27 @@ function syncWbSwitch(rt: MapRT, p: MapNode): void {
   if (!html) { old.remove(); return; }
   old.outerHTML = html;
 }
-/* ⚠ 方向必须由**真实世界书**定,不能用注册表算 `!enabled`:种子表里有、注册表没登记的
-   地点会被算成"当前未开"⇒ 已经开着的从卡上永远关不掉。同名多份一起翻。 */
 async function toggleCardWb(rt: MapRT, p: MapNode): Promise<void> {
+  const notify = (msg: string, kind: 'success' | 'warn' | 'info' = 'info') => {
+    if (rt.card) flashCard(rt, msg); else thToast(msg, kind);
+  };
   const info = wbInfoOf(p);
-  if (!info) { flashCard(rt, '此地没有对应的世界书条目'); return; }
+  if (!info) { notify('此地没有对应的世界书条目', 'warn'); return; }
   let rows: LocEntry[];
   try { rows = (await scanLocEntries()).filter(r => r.name === info.name); }
-  catch (e) { void e; flashCard(rt, '读不到世界书,确认角色卡已绑定'); return; }
+  catch (e) { void e; notify('读不到世界书,确认角色卡已绑定', 'warn'); return; }
   if (RT !== rt) return;
-  if (!rows.length) { syncWbSwitch(rt, p); flashCard(rt, `未找到世界书条目:${info.name}`); return; }
+  if (!rows.length) { syncWbSwitch(rt, p); notify(`未找到世界书条目:${info.name}`, 'warn'); return; }
   const next = !rows.some(r => r.enabled);
   try {
     for (const r of rows) await updateInspectorEntry(r.book, r.uid, en => ({ ...en, enabled: next }));
-  } catch (e) { void e; flashCard(rt, '写入世界书失败'); return; }
+  } catch (e) { void e; notify('写入世界书失败', 'warn'); return; }
   await refreshManagedStatesAfterWorldbookEdit();
-  await scanLocEntries();       // 刷缓存,开关与光片都读它
+  await scanLocEntries();
   if (RT !== rt) return;
   syncWbSwitch(rt, p);
   applyBookmarkStates(rt);
-  flashCard(rt, next ? `已开启世界书:${info.name}` : `已关闭世界书:${info.name}`);
+  notify(next ? `已开启世界书:${info.name}` : `已关闭世界书:${info.name}`, 'success');
   if (!rt.books.hidden) void refreshBooks(rt);
 }
 
@@ -1101,7 +1098,7 @@ function setLeaf(host: Record<string, unknown>, key: string, val: string): void 
 }
 async function goPlace(rt: MapRT, p: MapNode): Promise<void> {
   const c = rt.card;
-  if (!c) return;
+  if (!c && !rt.isRoster) return;
   const cfg = getMapCfg();
   /* 前往细分:移动(改 MVU 位置/刷地图) × 下发「前往指令」两正交效应,玩家三选一。
      confirmGo 关 = 默认两者兼顾,不弹。 */
@@ -1150,17 +1147,20 @@ async function goPlace(rt: MapRT, p: MapNode): Promise<void> {
     centerOn(rt, p.x, p.y, rt.cam.s, 420);
   }
   if (cmd) {
-    /* 不下发自动注入:把「前往指令」填进预览条,玩家确认/改后再点注入。
-       ⚠ custom 锁住,否则再点动词会把这份待确认指令冲掉。 */
-    c.custom = true;
-    const prev = cardQ<HTMLElement>(rt, '[data-l3-prev="1"]');
-    if (prev) prev.textContent = `${CMD_OPEN}前往${p.full}${CMD_CLOSE}`;
-    syncCard(rt);   // custom 态同步 hint/边框,不覆写预览条
-    cardQ<HTMLElement>(rt, '[data-l3-act="send"]')?.focus();
+    const goCmd = `${CMD_OPEN}前往${p.full}${CMD_CLOSE}`;
+    if (c) {
+      c.custom = true;
+      const prev = cardQ<HTMLElement>(rt, '[data-l3-prev="1"]');
+      if (prev) prev.textContent = goCmd;
+      syncCard(rt);
+      cardQ<HTMLElement>(rt, '[data-l3-act="send"]')?.focus();
+    } else if (toInputBox(goCmd)) {
+      logVisit(p.full, goCmd);
+    }
   } else {
     closePlaceCard(rt);
   }
-  thToast(cmd && !move ? `已生成「前往${p.full}」指令,待注入` : COPY.goOk, 'success');
+  thToast(cmd && !move ? (c ? `已生成「前往${p.full}」指令,待注入` : `已将「前往${p.full}」写入输入框`) : COPY.goOk, 'success');
 }
 
 /* ===================== 事件绑定 ===================== */
@@ -1179,8 +1179,7 @@ function bindEvents(rt: MapRT): void {
   rt.view.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
-    /* 缩放/归位/小地图/抽屉等控件不是拖图起点。旧流程会先进入 drag，
-       手点稍有位移就 setPointerCapture，随后 click 被改写到 view，按钮静默失效。 */
+    // 控件不作为拖图起点
     if (target.closest?.('button,input,select,textarea,a,[data-thm-act],.mk-mini,.mk-drawer,.mk-l3')) return;
     const node = target.closest?.('.mk-node') as HTMLElement | null;
     if (node && rt.view.classList.contains('edit')) { startNodeDrag(rt, e, node); return; }
@@ -1196,10 +1195,7 @@ function bindEvents(rt: MapRT): void {
     const dx = e.clientX - rt.drag.px, dy = e.clientY - rt.drag.py;
     rt.drag.px = e.clientX; rt.drag.py = e.clientY;
     rt.drag.moved += Math.abs(dx) + Math.abs(dy);
-    /* 指针捕获必须**等真拖起来**才要,不能在 pointerdown 就要:
-       捕获会把随后的 click 目标改写成捕获元素本身 ⇒ view 内一切按钮
-       (缩放条 / 归位 / 编辑条 / 丝带)的 [data-thm-act] 委托全部失配,静默失效。
-       DRAG_MIN 之后才捕获:纯点击一路不捕获,拖拽照旧拿得到越界后的 move。 */
+    // 拖过 DRAG_MIN 才请求指针捕获，避免纯点击吞掉按钮 click
     if (rt.drag.moved > DRAG_MIN && !rt.dragCap) {
       rt.dragCap = true;
       try { rt.view.setPointerCapture(e.pointerId); } catch { /* 捕获失败退回普通事件流 */ }
@@ -1238,8 +1234,7 @@ function bindEvents(rt: MapRT): void {
   rt.view.addEventListener('dblclick', e => {
     const node = (e.target as HTMLElement).closest?.('.mk-node') as HTMLElement | null;
     if (!node) return;
-    /* 第二击到了 ⇒ 撤掉单击排的开卡,双击只居中。两者共用同一个目标,
-       不撤就会既居中又开卡,而开的那张还盖住刚居中的画面。 */
+    // 双击撤掉单击开卡定时器
     if (rt.cardWait) { __win.clearTimeout(rt.cardWait); rt.cardWait = 0; }
     const p = nodeById(node.dataset.id || '');
     if (p) centerOn(rt, p.x, p.y, Math.min(MAX_S, rt.cam.s * 1.5), 420);
@@ -1255,15 +1250,12 @@ function bindEvents(rt: MapRT): void {
 
   // 顶栏 / 缩放条 / 编辑条:一处委托,按 data-thm-act 分派
   rt.root.addEventListener('click', e => {
-    /* 抽屉开着、点的是抽屉外 → 先关抽屉,不落到地图操作。 */
-    /* 点抽屉外先收抽屉；但这一击若落在顶栏按钮上，收完还要放行去执行那个动作 ——
-       否则「开着设置再点已开书」会被吞掉，看起来像按钮坏了。 */
+    // 点抽屉外先收抽屉；落在顶栏按钮上则继续放行
     const topAct = (e.target as HTMLElement).closest?.('[data-thm-act]');
     const dd = rt.setDrawer;
     if (!dd.hidden && !dd.contains(e.target as Node)) { closeSettings(rt); if (!topAct) return; }
     if (!rt.books.hidden && !rt.books.contains(e.target as Node)) { closeBooks(rt); if (!topAct) return; }
-    /* 卡内点击最先判:卡是 root 的后代,事件会冒到这儿,不先吃掉就会被
-       下面几条当成地图操作(如卡面落在某个 cluster 上就跳去聚焦那个辖区)。 */
+    // 抽屉开着或卡片开着时先收本层
     if (rt.card && onCardClick(rt, e.target as HTMLElement)) return;
     if ((e.target as HTMLElement).closest?.('[data-tag-clear]')) {
       rt.tagFilter = '';
@@ -1497,11 +1489,7 @@ async function onAct(rt: MapRT, act: string): Promise<void> {
   if (act === 'home') { goHome(rt); return; }
   if (act === 'back') { closeAllModal2(); return; }
   if (act === 'list') {
-    /* 列表视图 = 现有 modal 原样。⚠ 它走**一级** modal 而地图在二级 ——
-       不先退二级,列表会开在地图那层遮罩底下(看着像"渲染在地图下方")。
-       退二级会连带触发 destroyMap:观察器盯的就是壳被摘走或被藏。 */
-    closeAllModal2();
-    openLocationsModal();
+    openWorldMapModal('roster', true);
     return;
   }
   if (act === 'settings') { toggleSettings(rt); return; }
@@ -1699,6 +1687,7 @@ function bindBooks(rt: MapRT): void {
       const p = nodeByManagedName()[row.dataset.bkName || ''];
       if (!p) { thToast('这条世界书在地图上没有对应地点', 'warn'); return; }
       closeBooks(rt);
+      if (rt.isRoster) { openPlaceCard(rt, p); return; }
       flashNode(rt, p.id);
       centerOn(rt, p.x, p.y, Math.max(rt.cam.s, 1.25), 520);
       return;
@@ -1833,9 +1822,7 @@ function seatCamera(rt: MapRT, cam?: { x: number; y: number; s: number }): void 
     rt.cam.y = vh_(rt) / 2 - b.cy * ts;
   }
   clampCam(rt); applyCam(rt);
-  /* ⚠ `.ready` 是节点可见性总闸,**不许挂 rAF**:地图跑在常 0 尺寸/隐藏的 iframe,
-     rAF 被暂停 ⇒ 节点全停在 opacity:0,开图只剩天幕和云。
-     先 offsetWidth 逼出 style resolve 给过渡一个起点,再**同步**加类。 */
+  // 关闭前先同步加 .ready 显示节点
   void rt.shell.offsetWidth;
   rt.shell.classList.add('ready');
 }
@@ -1907,15 +1894,10 @@ function mountMap(host: HTMLElement): MapRT {
   };
   RT = rt;
   rt.vwNow = rt.view.clientWidth; rt.vhNow = rt.view.clientHeight;
-  /* 关闭有三条路(X / 点遮罩 / Esc)且都只是 display:none + 清 body,谁也不会通知我们;
-     openModal2 换面板同样是直接换 innerHTML。所以盯"根被摘出文档"这一个共同结果。
-     ⚠ 必须比 RT === rt:子弹窗关闭走 revive 会重建一个新实例,陈旧观察器不许拆掉新的那个。 */
+  // 关闭或隐藏宿主 modal 时统一销毁
   if (typeof MutationObserver !== 'undefined') {
     rt.mo = new MutationObserver(() => {
       if (RT !== rt) return;
-      /* 两种"已经不在场"都要拆:根被摘走(清 body / 换面板),或壳只是被藏起来
-         (closeAllModal2 只 display:none 不清 body)。rAF 是 per-document 的,
-         藏起来照跑 ⇒ 只判 isConnected 会漏掉后者。 */
       const ovEl = rt.root.closest('.th-modal-overlay-2') as HTMLElement | null;
       if (!rt.root.isConnected || (ovEl && ovEl.style.display === 'none')) destroyMap();
     });
@@ -1930,9 +1912,7 @@ function mountMap(host: HTMLElement): MapRT {
   buildClouds(rt); lockStaticBreath(rt);
   renderSea(rt); renderGrid(rt); renderIsles(rt); renderDecor(rt); renderPaths(rt); renderNodes(rt);
   decorateCurrent(rt); paintRibbon(rt); renderMini(rt); renderCart(rt);
-  /* 载入层只是「铺开版图」那半秒的过渡：渲染是同步的，给一帧展示机会就撤。
-     ⚠ 用 hidden 而不是 remove —— 重挂载时要能再用；也不许依赖任何异步，
-     否则一旦后面某步抛错，这层白纱会永久盖住整张图。 */
+  // 铺开过渡遮罩同步撤除
   const loadEl = rt.root.querySelector<HTMLElement>('[data-mk-load="1"]');
   if (loadEl) {
     rt.timers.push(__win.setTimeout(() => {
@@ -1969,30 +1949,45 @@ function mountMap(host: HTMLElement): MapRT {
   return rt;
 }
 
-/* ===================== 入口 ===================== */
-/* 顶栏「地点总览」的新落点。原 openLocationsModal 保留作列表视图与兜底。 */
-export function openWorldMapModal(): void {
-  openModal2('☁ 云海之上 · 地图', '<div class="th-map-stage" data-thm-host="1"></div>', {
+/* 默认进入按舆图 9 大辖区分类的「地点名册」；完整云海舆图保留在 mode='atlas' 随时切换。 */
+export function openWorldMapModal(mode: 'roster' | 'atlas' = 'roster', replace = false): void {
+  const title = mode === 'atlas' ? '☁ 云海之上 · 地图' : '☁ 云海之上 · 地点名册';
+  openModal2(title, '<div class="th-map-stage" data-thm-host="1"></div>', {
     maxWidth: 'min(1420px,96vw)',
-    revive: () => openWorldMapModal(),
+    replace,
+    revive: () => openWorldMapModal(mode),
   });
   const modal2 = qs2<HTMLElement>('.th-modal-2');
   modal2?.classList.add('th-map-host');
   const host = qs2<HTMLElement>('[data-thm-host="1"]') || qs<HTMLElement>('[data-thm-host="1"]');
   if (!host) { thToast('地图打开失败', 'error'); return; }
   try {
-    mountMap(host);
-  } catch (e) {
-    console.error('[此间天地] mountMap error:', e);
+    if (mode === 'atlas') { mountMap(host); return; }
     destroyMap();
-    thToast('地图打开失败,已退回列表视图', 'error');
+    RT = mountMapRoster(host, {
+      readMvuLoc, openPlaceCard, closePlaceCard, onCardClick, syncCard,
+      bindBands, bindSettings, bindBooks, toggleSettings, closeSettings, toggleBooks, closeBooks,
+      openCustomPlacesPanel,
+      openAtlasView: () => openWorldMapModal('atlas', true),
+      openAssetLocations: () => { closeAllModal2(); openLocationsModal(); },
+      closeAll: () => closeAllModal2(),
+      quickGoPlace: goPlace,
+      quickToggleWb: toggleCardWb,
+      syncCurrentFromMvu,
+      refreshWbStates: async (rt) => { await safeRefreshManagedEntryStates('location'); await scanLocEntries().catch(() => {}); if (RT === rt) applyBookmarkStates(rt); },
+      destroyMap,
+      isActiveRT: (rt) => RT === rt,
+    });
+  } catch (e) {
+    console.error('[此间天地] openWorldMapModal error:', e);
+    destroyMap();
+    thToast('地点名册打开失败,已退回资产列表', 'error');
     openLocationsModal();
   }
 }
-/* 编辑模式重置坐标后原地重建:坐标改了,细胞/路网/标签全要重算。 */
 function remount(): void {
   const host = RT?.root.parentElement;
-  if (!host) return;
+  if (!host || RT?.isRoster) return;
   destroyMap();
   try { mountMap(host); } catch (e) { console.error('[此间天地] remount error:', e); }
 }

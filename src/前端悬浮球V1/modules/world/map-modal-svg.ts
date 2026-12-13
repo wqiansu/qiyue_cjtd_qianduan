@@ -131,6 +131,9 @@ export type MapRT = {
   cardWait: number;
   /** 上一次拖拽的位移量。拖完浏览器会补一发 click,靠它把那一发挡掉。 */
   moved: number;
+  /** 名册默认模式标志与同步钩子（为 true 时跳过 SVG/相机/rAF 操作）。 */
+  isRoster?: boolean;
+  onRosterSync?: () => void;
 };
 
 /* ===================== HTML 骨架 =====================
@@ -148,6 +151,7 @@ export const MK_ICON: Record<string, string> = {
   target: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  map: '<polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/>',
 };
 export function mkIcon(name: string, box = 24): string {
   return `<svg viewBox="0 0 ${box} ${box}" fill="none" stroke="currentColor" stroke-width="1.9"
@@ -721,6 +725,7 @@ export function wbSwitchHtml(p: MapNode): string {
 }
 /* 世界书刷新是异步的,扫完就地改光片三态,不重排整图(12-16)。 */
 export function applyBookmarkStates(rt: MapRT): void {
+  if (rt.isRoster) { rt.onRosterSync?.(); return; }
   for (const p of mapNodes()) {
     const el = rt.nodeEls[p.id]; if (!el) continue;
     const st = bmState(p);
