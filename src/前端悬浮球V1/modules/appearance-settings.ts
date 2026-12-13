@@ -1,7 +1,8 @@
 import { esc, qs, qsa, __doc, gw } from '../lib/dom-utils';
 import { openModal2, closeModal2 } from '../lib/status-bar-bridge';
 import { centerNav, registerCenterPage } from '../lib/settings-center';
-import { getWorldConfig, saveWorldConfig } from '../lib/world/world-store';
+import { getWorldConfig, saveWorldConfig, type SnapDockMode } from '../lib/world/world-store';
+import { SNAP_DOCK_INFO, normalizeSnapDock } from '../lib/snap-dock';
 
 /**
  * 外观设置（第三版）
@@ -610,8 +611,9 @@ function slider(key: string, val: number, min: number, max: number, unit = ''): 
 
 function renderBody(s: AppearanceSettings): string {
   const r = RADIUS[s.radius] || RADIUS.normal;
-  const wCfg = (() => { try { return getWorldConfig(); } catch { return { ballSkin: 'crystal', theme: 'candy', customWallpaper: '' }; } })();
+  const wCfg = (() => { try { return getWorldConfig(); } catch { return { ballSkin: 'crystal', theme: 'candy', customWallpaper: '', snapDock: 'hover' as SnapDockMode }; } })();
   const ballSkin = wCfg.ballSkin || 'crystal';
+  const snapDock = normalizeSnapDock(wCfg.snapDock);
   const worldTheme = wCfg.theme || 'candy';
   const customWall = wCfg.customWallpaper || '';
   return `<div class="th-ap">
@@ -641,6 +643,14 @@ function renderBody(s: AppearanceSettings): string {
             <button class="th-ap-seg${ballSkin === 'crystal' ? ' on' : ''}" data-ap-ballskin="crystal" type="button">清透</button>
             <button class="th-ap-seg${ballSkin === 'ink' ? ' on' : ''}" data-ap-ballskin="ink" type="button">夜色</button>
             <button class="th-ap-seg${ballSkin === 'glass' ? ' on' : ''}" data-ap-ballskin="glass" type="button">月白</button>
+          </div>
+        </div>
+        <div class="th-ap-line" style="margin-top:6px">
+          <span class="th-ap-lab">速览卡位置<small>悬浮球本体始终保留</small></span>
+          <div class="th-ap-segbar">
+            <button class="th-ap-seg${snapDock === 'hover' ? ' on' : ''}" data-ap-snapdock="hover" type="button" title="${esc(SNAP_DOCK_INFO.hover.desc)}">悬浮球 Hover</button>
+            <button class="th-ap-seg${snapDock === 'qr' ? ' on' : ''}" data-ap-snapdock="qr" type="button" title="${esc(SNAP_DOCK_INFO.qr.desc)}">QR 栏</button>
+            <button class="th-ap-seg${snapDock === 'message' ? ' on' : ''}" data-ap-snapdock="message" type="button" title="${esc(SNAP_DOCK_INFO.message.desc)}">正文最后一楼</button>
           </div>
         </div>
       </section>
@@ -877,6 +887,18 @@ function bindAppearance(): void {
       } catch (e) { void e; }
       const bar = ballBtn.parentElement;
       if (bar) bar.querySelectorAll('[data-ap-ballskin]').forEach(b => b.classList.toggle('on', b === ballBtn));
+      return;
+    }
+    const dockBtn = t.closest('[data-ap-snapdock]') as HTMLElement | null;
+    if (dockBtn) {
+      const v = normalizeSnapDock(dockBtn.getAttribute('data-ap-snapdock'));
+      try {
+        saveWorldConfig({ snapDock: v });
+        window.dispatchEvent(new CustomEvent('th-appearance-change'));
+        (window as any).toastr?.info?.(SNAP_DOCK_INFO[v].toast);
+      } catch (e) { void e; }
+      const bar = dockBtn.parentElement;
+      if (bar) bar.querySelectorAll('[data-ap-snapdock]').forEach(b => b.classList.toggle('on', b === dockBtn));
       return;
     }
     const wThemeBtn = t.closest('[data-ap-wtheme]') as HTMLElement | null;

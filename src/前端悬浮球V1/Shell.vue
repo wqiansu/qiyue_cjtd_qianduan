@@ -36,299 +36,37 @@
         <!-- 右上角角标——已更新但未在变量审核处理的条目数 -->
         <span v-if="reviewPending > 0" class="th-fab-badge">{{ reviewPending > 99 ? '99+' : reviewPending }}</span>
       </button>
-      <!-- 悬停世界速览卡——世界信息 + 主角状态 + 在场角色全量字段，卡片内部滚动 -->
+      <!-- 悬停世界速览卡（仅有效停靠为 hover 时在球旁弹出；切至 QR 栏 / 正文最后一楼时此处静默，悬浮球本体始终保留） -->
       <Transition name="th-fab-pop">
-        <div
-          v-if="reviewHover"
-          ref="snapEl"
-          class="th-fab-snap"
-          :class="[{ 'on-left': snapOnLeft, pinned: snapPinned, resizing: snapResizing }, snapDaypart]"
-          :style="snapStyle"
-          @mouseenter="reviewEnter"
-          @mouseleave="reviewLeave"
-        >
-          <!-- 四角缩放手柄（只做四角：四边会压住卡内滚动条 / 贴球侧的间隙）。双击任一角回到自动尺寸。 -->
-          <span class="th-fab-snap-rz nw" title="拖动缩放（双击复原）" @pointerdown.stop="onSnapResizeStart($event,'nw')" @dblclick.stop="resetSnapSize"></span>
-          <span class="th-fab-snap-rz ne" title="拖动缩放（双击复原）" @pointerdown.stop="onSnapResizeStart($event,'ne')" @dblclick.stop="resetSnapSize"></span>
-          <span class="th-fab-snap-rz sw" title="拖动缩放（双击复原）" @pointerdown.stop="onSnapResizeStart($event,'sw')" @dblclick.stop="resetSnapSize"></span>
-          <span class="th-fab-snap-rz se" title="拖动缩放（双击复原）" @pointerdown.stop="onSnapResizeStart($event,'se')" @dblclick.stop="resetSnapSize"></span>
-          <!-- 表头只放世界信息胶囊 + 操作钮（标题文字去掉，不占位） -->
-          <div class="th-fab-snap-head">
-            <div v-if="snapshot.world.length" class="th-fab-snap-wchips">
-              <span v-for="(f, i) in snapshot.world" :key="'w'+i" class="th-fab-snap-wchip">
-                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path :d="snapWIcon(f)"/></svg>
-                <b>{{ f.label }}</b>{{ f.value }}
-              </span>
-            </div>
-            <div class="th-fab-snap-acts">
-              <!-- 钉住：鼠标离开不自动收，长文可选中复制 -->
-              <button class="th-fab-snap-act" :class="{ on: snapPinned }" :title="snapPinned ? '取消钉住' : '钉住卡片（可选中复制长文）'" @click.stop="toggleSnapPin">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16.5V22"/><path d="M8 3h8l-1.4 7 2.9 3.5H6.5L9.4 10z"/></svg>
-              </button>
-              <!-- 只在用户拖过尺寸后出现：一键回自动尺寸（等价于双击任一角） -->
-              <button v-if="snapW !== null || snapH !== null" class="th-fab-snap-act" title="尺寸复原为自动" @click.stop="resetSnapSize">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3H4v5"/><path d="M15 21h5v-5"/><path d="M20 8V4h-4"/><path d="M4 16v4h4"/></svg>
-              </button>
-              <button class="th-fab-snap-act" title="刷新" @click.stop="refreshSnapshot">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v5h-5"/></svg>
-              </button>
-              <button v-if="snapPinned" class="th-fab-snap-act" title="关闭" @click.stop="closeSnap">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
-              </button>
-            </div>
-          </div>
-          <div ref="snapBodyEl" class="th-fab-snap-body">
-            <div v-if="!snapshot.hasData" class="th-fab-snap-empty">暂时读不到世界/角色数据。开始对话或让状态栏更新后再看。</div>
-            <template v-else>
-              <!-- 第一排：主角通栏（立绘左，名字/金钱/属性右；长文与状态穿着在下方一排铺开） -->
-              <div v-if="snapHasUser" class="th-fab-snap-col-u">
-                <div class="th-fab-snap-ucard">
-                  <!-- 头像缩小成小半身，右侧放名字 + 身份/生日等短字段，不再独占一整行高度 -->
-                  <div class="th-fab-snap-uhead">
-                    <div
-                      class="th-fab-snap-ava th-fab-snap-ava-user"
-                      :class="{ ph: !snapshot.user.avatar, zoom: !!snapshot.user.avatar }"
-                      :style="{ '--ava-c': snapshot.user.color }"
-                      :title="snapshot.user.avatar ? '点击看大图' : ''"
-                      @click.stop="onSnapAvatarView(snapshot.user.avatar)"
-                    >
-                      <img v-if="snapshot.user.avatar && !brokenAvatars[snapshot.user.avatar]" :src="snapshot.user.avatar" alt="" @error="markBrokenAvatar(snapshot.user.avatar)" />
-                      <span v-else>{{ snapshot.user.initial }}</span>
-                    </div>
-                    <div class="th-fab-snap-uside">
-                      <!-- 通栏后名字/短字段/金钱背包挤在一行，纵向省两行 -->
-                      <div class="th-fab-snap-urow">
-                        <span class="th-fab-snap-uname">{{ snapshot.user.name || '主角' }}<em>你</em></span>
-                        <div v-if="snapshot.user.headline.length" class="th-fab-snap-hls">
-                          <span v-for="(f, i) in snapshot.user.headline" :key="'uh'+i" class="th-fab-snap-hl"><b>{{ f.label }}</b>{{ f.value }}</span>
-                        </div>
-                        <!-- 金钱 + 背包/技能（明细走状态栏现成 hover 浮窗，不占卡内高度） -->
-                        <div class="th-fab-snap-ubag">
-                          <span class="th-fab-snap-money" title="金钱">
-                            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l3 6-9 12L3 9z"/><path d="M3 9h18"/></svg>
-                            {{ snapshot.user.money }}
-                          </span>
-                          <button class="th-fab-snap-mini" title="背包（悬停看明细，点击直达背包）" @mouseenter="onSnapBagEnter($event, 'item')" @mouseleave="onSnapBagLeave" @click.stop="onSnapBagJump('item')">
-                            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v13H3z"/><path d="M8 7V5a4 4 0 0 1 8 0v2"/></svg>
-                            背包<i>{{ snapshot.user.itemCount }}</i>
-                          </button>
-                          <button class="th-fab-snap-mini" title="技能（悬停看明细，点击直达技能）" @mouseenter="onSnapBagEnter($event, 'skill')" @mouseleave="onSnapBagLeave" @click.stop="onSnapBagJump('skill')">
-                            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h11a2 2 0 0 1 2 2v14H8a2 2 0 0 1-2-2z"/><path d="M6 4a2 2 0 0 0-2 2v12"/></svg>
-                          技能<i>{{ snapshot.user.skillCount }}</i>
-                          </button>
-                        </div>
-                      </div>
-                      <!-- 属性挪到立绘右侧（这里宽 900px，六列铺开不再堆三行） -->
-                      <div v-if="snapshot.user.attrs.length" class="th-fab-snap-grp">
-                        <span class="th-fab-snap-grp-t">修行属性</span>
-                        <div class="th-fab-snap-attrs">
-                          <span
-                            v-for="(a, i) in snapshot.user.attrs"
-                            :key="'ua'+i"
-                            class="th-fab-snap-attr"
-                            :class="[a.cls, { top: i < 3 }]"
-                            :style="snapAttrStyle(a, i)"
-                          >
-                            <b>{{ a.name }}</b><i>{{ a.value }}</i>
-                          </span>
-                        </div>
-                      </div>
-                      <!-- 状态 + 穿着并排（各自内部多列小卡）：跟在属性下面，吃满立绘右侧 900px -->
-                      <div v-if="snapshot.user.status.length || snapshot.user.clothing.length" class="th-fab-snap-urow2">
-                        <div v-if="snapshot.user.status.length" class="th-fab-snap-grp">
-                          <span class="th-fab-snap-grp-t">状态</span>
-                          <div class="th-fab-snap-cards">
-                            <span v-for="(s, i) in snapshot.user.status" :key="'us'+i" class="th-fab-snap-card th-fab-snap-card-st">
-                              <span class="th-fab-snap-card-r1"><b>{{ s.name }}</b><em v-if="s.duration">{{ s.duration }}</em></span>
-                              <span v-if="s.effect || s.source" class="th-fab-snap-card-r2"><i v-if="s.effect">{{ s.effect }}</i><u v-if="s.source">{{ s.source }}</u></span>
-                            </span>
-                          </div>
-                        </div>
-                        <div v-if="snapshot.user.clothing.length" class="th-fab-snap-grp th-fab-snap-grp-cl">
-                          <span class="th-fab-snap-grp-t">穿着</span>
-                          <div class="th-fab-snap-cards">
-                            <span
-                              v-for="(c, i) in snapshot.user.clothing"
-                              :key="'uc'+i"
-                              class="th-fab-snap-card th-fab-snap-card-cl"
-                              :class="[snapDmgCls(c.dmg), { off: c.wear === '脱下' }]"
-                              title="悬停看外观详情"
-                              @mouseenter="onSnapClothEnter($event, '', c.name)"
-                              @mouseleave="onSnapBagLeave"
-                            >
-                              <span class="th-fab-snap-cl-r1">
-                                <svg class="th-fab-snap-cl-ico" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3l4 3 4-3 3 2-2 5v11H7V10L5 5z"/></svg>
-                                <b>{{ c.name }}</b>
-                                <span v-if="c.part" class="th-fab-snap-cl-part">{{ c.part }}</span>
-                              </span>
-                              <span class="th-fab-snap-cl-r2">
-                                <span class="th-fab-snap-cl-wear">{{ c.wear || '穿着' }}</span>
-                                <span class="th-fab-snap-cl-dmg" :title="'破损状态：' + (c.dmg || '完好无缺')">
-                                  <s class="th-fab-snap-pips"><i></i><i></i><i></i></s>{{ c.dmg || '完好无缺' }}
-                                </span>
-                              </span>
-                              <span v-if="c.state" class="th-fab-snap-cl-state" :title="'衣物状态：' + c.state">
-                                <em>{{ c.state }}</em>
-                              </span>
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                  <!-- 主角长文：通栏两列（姿态动作 / 身体状态），零截断 -->
-                  <div v-if="snapshot.user.fields.length" class="th-fab-snap-ubody">
-                    <div
-                      v-for="(f, i) in snapshot.user.fields"
-                      :key="'u'+i"
-                      class="th-fab-snap-field"
-                      :class="snapFieldCls(f.label)"
-                    >
-                      <span class="th-fab-snap-flabel">{{ f.label }}</span>
-                      <span class="th-fab-snap-fval">{{ f.value }}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <!-- 右栏：在场角色（立绘 + 铭牌 + 心情/五值，长文两列铺开） -->
-              <div v-if="snapshot.present.length" class="th-fab-snap-col-n">
-                <div class="th-fab-snap-sec-h">
-                  <span class="th-fab-snap-sec-t">在场角色<em>{{ snapshot.present.length }}</em></span>
-                  <!-- 多人在场时的快速导航：小圆头像点击滚到对应卡 -->
-                  <span v-if="snapshot.present.length > 1" class="th-fab-snap-nav">
-                    <button
-                      v-for="(n, ni) in snapshot.present"
-                      :key="'nav'+ni"
-                      class="th-fab-snap-navdot"
-                      :class="{ ph: !n.avatar }"
-                      :style="{ '--ava-c': n.color }"
-                      :title="n.name"
-                      @click.stop="scrollToNpc(ni)"
-                    >
-                      <img v-if="n.avatar && !brokenAvatars[n.avatar]" :src="n.avatar" alt="" @error="markBrokenAvatar(n.avatar)" />
-                      <span v-else>{{ n.initial }}</span>
-                    </button>
-                  </span>
-                </div>
-                <div class="th-fab-snap-npc-list">
-                  <div
-                    v-for="(n, ni) in snapshot.present"
-                    :key="'n'+ni"
-                    :ref="el => setNpcRef(el, ni)"
-                    class="th-fab-snap-npc"
-                    :style="snapNpcStyle(n, ni)"
-                  >
-                    <div class="th-fab-snap-npc-head">
-                      <!-- 左列：只放立绘（250×334），下面不再挂竖排小卡，避免右侧留大片空白 -->
-                      <div class="th-fab-snap-npc-left">
-                        <div
-                          class="th-fab-snap-ava th-fab-snap-ava-npc"
-                          :class="{ ph: !n.avatar, zoom: !!n.avatar }"
-                          :style="{ '--ava-c': n.color }"
-                          :title="n.avatar ? '点击看大图' : '点击去详情设置头像'"
-                          @click.stop="n.avatar ? onSnapAvatarView(n.avatar) : onSnapNpcClick(n.name)"
-                        >
-                          <img v-if="n.avatar && !brokenAvatars[n.avatar]" :src="n.avatar" alt="" @error="markBrokenAvatar(n.avatar)" />
-                          <span v-else>{{ n.initial }}</span>
-                          <!-- 铭牌压在立绘底部：省一整行名字高度 -->
-                          <span class="th-fab-snap-plate">{{ n.name }}</span>
-                          <!-- 画廊入口：立绘右上角；0 张也能进（弹窗里有 + 添加） -->
-                          <button
-                            class="th-fab-snap-gallery"
-                            :class="{ empty: !n.galleryCount }"
-                            :title="n.galleryCount ? '画廊 (' + n.galleryCount + ')' : '画廊（暂无图片，可添加）'"
-                            @click.stop="onSnapGalleryClick(n.name)"
-                          >
-                            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
-                            <span v-if="n.galleryCount" class="th-fab-snap-gallery-cnt">{{ n.galleryCount }}</span>
-                          </button>
-                        </div>
-                      </div>
-                      <div class="th-fab-snap-npc-head-main">
-                        <div class="th-fab-snap-npc-top">
-                          <button class="th-fab-snap-npc-name" :title="'查看 ' + n.name + ' 详情'" @click.stop="onSnapNpcClick(n.name)">
-                            详情
-                            <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
-                          </button>
-                          <span v-for="(f, fi) in n.headline" :key="'nh'+fi" class="th-fab-snap-hl"><b>{{ f.label }}</b>{{ f.value }}</span>
-                          <span v-for="(c, ci) in n.counts" :key="'ncnt'+ci" class="th-fab-snap-cnt">
-                            <b>{{ c.label }}</b><i>{{ c.value }}</i>
-                          </span>
-                        </div>
-                        <!-- 心情浮帖 -->
-                        <div v-if="n.moodTags.length" class="th-fab-snap-moods">
-                          <span v-for="(t, ti) in n.moodTags" :key="'nmt'+ti" class="th-fab-snap-mood">{{ t }}</span>
-                        </div>
-                        <!-- 情感值：标签+条+数值三段栅格，一眼横向对比 -->
-                        <div v-if="n.metrics.length" class="th-fab-snap-metrics">
-                          <span
-                            v-for="(m, mi) in n.metrics"
-                            :key="'nm'+mi"
-                            class="th-fab-snap-metric"
-                            :class="[m.cls, { hi: m.value >= 80 }]"
-                            :style="{ '--p': m.value + '%' }"
-                            :title="m.key + ' ' + m.value + ' / 100'"
-                          >
-                            <b>{{ m.label }}</b><s></s><i>{{ m.value }}</i>
-                          </span>
-                        </div>
-                        <!-- 状态 + 穿着：立绘右侧这块宽 ~750px，两组并排、组内小卡自动多列铺满 -->
-                        <div v-if="n.status.length || n.clothing.length" class="th-fab-snap-npc-cards">
-                          <div v-if="n.status.length" class="th-fab-snap-grp">
-                            <span class="th-fab-snap-grp-t">状态</span>
-                            <div class="th-fab-snap-cards">
-                              <span v-for="(s, si) in n.status" :key="'ns'+si" class="th-fab-snap-card th-fab-snap-card-st">
-                                <span class="th-fab-snap-card-r1"><b>{{ s.name }}</b><em v-if="s.duration">{{ s.duration }}</em></span>
-                                <span v-if="s.effect || s.source" class="th-fab-snap-card-r2"><i v-if="s.effect">{{ s.effect }}</i><u v-if="s.source">{{ s.source }}</u></span>
-                              </span>
-                            </div>
-                          </div>
-                          <!-- 穿着：双层小卡 + 悬停看外观详情（长文不进快照，浮窗现读） -->
-                          <div v-if="n.clothing.length" class="th-fab-snap-grp th-fab-snap-grp-cl">
-                            <span class="th-fab-snap-grp-t">穿着</span>
-                            <div class="th-fab-snap-cards">
-                              <span
-                                v-for="(c, ci) in n.clothing"
-                                :key="'nc'+ci"
-                                class="th-fab-snap-card th-fab-snap-card-cl"
-                                :class="[snapDmgCls(c.dmg), { off: c.wear === '脱下' }]"
-                                title="悬停看外观详情"
-                                @mouseenter="onSnapClothEnter($event, n.name, c.name)"
-                                @mouseleave="onSnapBagLeave"
-                              >
-                                <span class="th-fab-snap-cl-r1">
-                                  <svg class="th-fab-snap-cl-ico" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3l4 3 4-3 3 2-2 5v11H7V10L5 5z"/></svg>
-                                  <b>{{ c.name }}</b>
-                                  <span v-if="c.part" class="th-fab-snap-cl-part">{{ c.part }}</span>
-                                </span>
-                                <span class="th-fab-snap-cl-r2">
-                                  <span class="th-fab-snap-cl-wear">{{ c.wear || '穿着' }}</span>
-                                  <span class="th-fab-snap-cl-dmg" :title="'破损状态：' + (c.dmg || '完好无缺')">
-                                    <s class="th-fab-snap-pips"><i></i><i></i><i></i></s>{{ c.dmg || '完好无缺' }}
-                                  </span>
-                                </span>
-                                <span v-if="c.state" class="th-fab-snap-cl-state" :title="'衣物状态：' + c.state">
-                                  <em>{{ c.state }}</em>
-                                </span>
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                    <!-- 下半：四段长文田字格（本能渴望/姿态动作 上排，内心想法/身体状态 下排），零截断 -->
-                    <div v-if="n.fields.length" class="th-fab-snap-npc-body">
-                      <div v-for="(f, fi) in n.fields" :key="'nf'+fi" class="th-fab-snap-field" :class="snapFieldCls(f.label)">
-                        <span class="th-fab-snap-flabel">{{ f.label }}</span>
-                        <span class="th-fab-snap-fval">{{ f.value }}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </template>
-          </div>
-        </div>
+        <WorldSnapshotCard
+          v-if="effectiveSnapDock === 'hover' && reviewHover"
+          ref="snapCardRef"
+          :snapshot="snapshot"
+          dock-mode="hover"
+          :requested-dock="requestedSnapDock"
+          :inline-open="snapInlineOpen"
+          :snap-on-left="snapOnLeft"
+          :snap-pinned="snapPinned"
+          :snap-resizing="snapResizing"
+          :snap-style="snapStyle"
+          :qr-anchor-bottom="qrAnchorBottom"
+          :has-custom-size="snapW !== null || snapH !== null"
+          @card-enter="reviewEnter"
+          @card-leave="reviewLeave"
+          @resize-start="onSnapResizeStart"
+          @reset-size="resetSnapSize"
+          @toggle-pin="toggleSnapPin"
+          @refresh="refreshSnapshot"
+          @close="closeSnap"
+          @cycle-dock="cycleSnapDock"
+          @npc-click="onSnapNpcClick"
+          @gallery-click="onSnapGalleryClick"
+          @avatar-view="onSnapAvatarView"
+          @bag-enter="onSnapBagEnter"
+          @bag-leave="onSnapBagLeave"
+          @bag-jump="onSnapBagJump"
+          @cloth-enter="onSnapClothEnter"
+        />
       </Transition>
       <!-- 第一颗卫星：世界入口。形象 = 惠惠（《为美好的世界献上祝福》），与主球的阿克娅、
            第二颗的达克妮斯构成同一套角色挂件。球的渐变底与白描边已去掉，只留角色本体
@@ -359,6 +97,61 @@
       </button>
     </div>
   </Transition>
+
+  <!-- 正文最后一楼固定显示（Teleport 到酒馆 #chat 最后一条消息 .mes_block 底部） -->
+  <Teleport v-if="effectiveSnapDock === 'message' && inlineHostEl" :to="inlineHostEl">
+    <WorldSnapshotCard
+      :snapshot="snapshot"
+      dock-mode="message"
+      :requested-dock="requestedSnapDock"
+      :inline-open="snapInlineOpen"
+      :snap-on-left="false"
+      :snap-pinned="false"
+      :snap-resizing="false"
+      :snap-style="{}"
+      :qr-anchor-bottom="qrAnchorBottom"
+      :has-custom-size="false"
+      @toggle-inline="toggleSnapInlineOpen"
+      @refresh="refreshSnapshot"
+      @cycle-dock="cycleSnapDock"
+      @npc-click="onSnapNpcClick"
+      @gallery-click="onSnapGalleryClick"
+      @avatar-view="onSnapAvatarView"
+      @bag-enter="onSnapBagEnter"
+      @bag-leave="onSnapBagLeave"
+      @bag-jump="onSnapBagJump"
+      @cloth-enter="onSnapClothEnter"
+    />
+  </Teleport>
+
+  <!-- QR 栏模式弹层（Teleport 到酒馆主页面 body，固定定位在输入框上方） -->
+  <Teleport v-if="effectiveSnapDock === 'qr' && qrPopHostEl" :to="qrPopHostEl">
+    <Transition name="th-fab-pop">
+      <WorldSnapshotCard
+        v-if="qrSnapOpen"
+        :snapshot="snapshot"
+        dock-mode="qr"
+        :requested-dock="requestedSnapDock"
+        :inline-open="true"
+        :snap-on-left="false"
+        :snap-pinned="false"
+        :snap-resizing="false"
+        :snap-style="{}"
+        :qr-anchor-bottom="qrAnchorBottom"
+        :has-custom-size="false"
+        @refresh="refreshSnapshot"
+        @close="closeQrSnap"
+        @cycle-dock="cycleSnapDock"
+        @npc-click="onSnapNpcClick"
+        @gallery-click="onSnapGalleryClick"
+        @avatar-view="onSnapAvatarView"
+        @bag-enter="onSnapBagEnter"
+        @bag-leave="onSnapBagLeave"
+        @bag-jump="onSnapBagJump"
+        @cloth-enter="onSnapClothEnter"
+      />
+    </Transition>
+  </Teleport>
 
   <!-- 注入台 PC 主控工作台（独立全屏遮罩居中，与主 Modal 瓷白风格一致） -->
   <Transition name="th-fab-pop">
@@ -413,7 +206,8 @@
 </template>
 
 <script setup lang="ts">
-import { setupStatusBar, getWorldSnapshot, openNpcFromSnapshot, openGalleryFromSnapshot, snapExtraAttrColor, snapUserBagHover, snapHoverTipHide, snapViewImage, snapClothingHover, type WorldSnapshot } from './status-bar-init';
+import { setupStatusBar, getWorldSnapshot, openNpcFromSnapshot, openGalleryFromSnapshot, snapUserBagHover, snapHoverTipHide, snapViewImage, snapClothingHover, type WorldSnapshot } from './status-bar-init';
+import WorldSnapshotCard, { type SnapResizeDir } from './components/WorldSnapshotCard.vue';
 import statusBarRawHtml from './status-bar.html?raw';
 // 悬浮球形象：已抠背景的 Q 版少女胸像（256×256，浅蓝发 / 蓝瞳 / JK 水手服）。
 // 三套皮肤是**三张预先调好色的图**，不用 CSS filter —— 实测把 saturate/brightness
@@ -427,7 +221,8 @@ import BALL_ART_GLASS from './assets/fab-art-glass.webp?url';
 // 两颗卫星的角色形象（同一批生成的 Q 版简笔画，已抠白底 256×256）
 import MEGUMIN_ART from './assets/fab-megumin.webp?url';
 import DARKNESS_ART from './assets/fab-darkness.webp?url';
-import { getWorldConfig } from './lib/world/world-store';
+import { getWorldConfig, saveWorldConfig, type SnapDockMode } from './lib/world/world-store';
+import { createSnapDockController, SNAP_DOCK_INFO, nextSnapDockMode, normalizeSnapDock, type SnapDockController } from './lib/snap-dock';
 import { saveWStateConfig } from './lib/world/world-state-store';
 import { setWorldClock } from './lib/world/world-clock';
 import { saveEvoConfig } from './lib/world/evolution-store';
@@ -511,6 +306,9 @@ function syncWinSize() {
   winW.value = viewport?.width || hostWindow.innerWidth;
   winH.value = viewport?.height || hostWindow.innerHeight;
   clampAll();
+  if (qrSnapOpen.value && snapDockCtrl) {
+    qrAnchorBottom.value = snapDockCtrl.measureQrAnchorBottom();
+  }
 }
 
 // ─── 持久化的状态 ───
@@ -758,22 +556,109 @@ let reviewHoverTimer: number | null = null;
 function refreshReviewBadge() {
   try { reviewPending.value = getPendingCount(); } catch (e) { void e; reviewPending.value = 0; }
 }
-// 世界速览快照（hover 时现读一次）
+// 世界速览快照（hover 时现读；QR / 最后一楼常驻态随 MVU 渲染防抖自动刷新）
 const EMPTY_SNAP: WorldSnapshot = { world: [], user: { name: '', avatar: '', initial: '', color: '', headline: [], moodTags: [], fields: [], attrs: [], metrics: [], counts: [], status: [], clothing: [], galleryCount: 0, money: 0, itemCount: 0, skillCount: 0 }, present: [], hasData: false };
 const snapshot = ref<WorldSnapshot>(EMPTY_SNAP);
+const requestedSnapDock = ref<SnapDockMode>('hover');
+const effectiveSnapDock = ref<SnapDockMode>('hover');
+const snapInlineOpen = ref(true);
+const inlineHostEl = ref<HTMLElement | null>(null);
+const qrPopHostEl = ref<HTMLElement | null>(null);
+const qrAnchorBottom = ref(78);
+const qrSnapOpen = ref(false);
+let snapDockCtrl: SnapDockController | null = null;
+let snapDirtyTimer: number | null = null;
+
 function refreshSnapshot() {
   try { snapshot.value = getWorldSnapshot(); } catch (e) { void e; snapshot.value = EMPTY_SNAP; }
+  const timeText = snapshot.value.world.find(w => w.label === '时间')?.value || '';
+  snapDockCtrl?.updateQrSummary(snapshot.value.present.length, timeText);
+}
+function scheduleSnapshotRefresh() {
+  if (snapDirtyTimer !== null) return;
+  snapDirtyTimer = hostWindow.setTimeout(() => {
+    snapDirtyTimer = null;
+    if (effectiveSnapDock.value === 'message' || effectiveSnapDock.value === 'qr' || reviewHover.value) {
+      refreshSnapshot();
+    }
+  }, 120);
+}
+function closeQrSnap() {
+  if (!qrSnapOpen.value) return;
+  qrSnapOpen.value = false;
+  snapDockCtrl?.setQrOpenState(false);
+  onSnapBagLeave();
+}
+function toggleQrSnap() {
+  if (qrSnapOpen.value) {
+    closeQrSnap();
+    return;
+  }
+  refreshSnapshot();
+  qrAnchorBottom.value = snapDockCtrl?.measureQrAnchorBottom() || 78;
+  qrSnapOpen.value = true;
+  snapDockCtrl?.setQrOpenState(true);
+}
+function toggleSnapInlineOpen() {
+  const next = !snapInlineOpen.value;
+  snapInlineOpen.value = next;
+  try { saveWorldConfig({ snapInlineOpen: next }); } catch (e) { void e; }
+  if (next) refreshSnapshot();
+  else onSnapBagLeave();
+}
+function syncSnapDockFromConfig() {
+  try {
+    const cfg = getWorldConfig();
+    const nextDock = normalizeSnapDock(cfg.snapDock);
+    snapInlineOpen.value = cfg.snapInlineOpen !== false;
+    const dockChanged = nextDock !== requestedSnapDock.value;
+    requestedSnapDock.value = nextDock;
+    if (dockChanged) {
+      closeSnap();
+      closeQrSnap();
+    }
+    snapDockCtrl?.setMode(nextDock);
+    refreshSnapshot();
+  } catch (e) { void e; }
+}
+function cycleSnapDock() {
+  const next = nextSnapDockMode(requestedSnapDock.value);
+  try {
+    saveWorldConfig({ snapDock: next });
+    window.dispatchEvent(new CustomEvent('th-appearance-change'));
+  } catch (e) { void e; }
+  nextTick(() => {
+    const st = snapDockCtrl?.getState();
+    if (next === 'message' && st?.effective !== 'message') {
+      thToast('当前还没有聊天楼层，先由悬浮球 Hover 代班，有消息后自动贴到最后一楼', 'info');
+    } else if (next === 'qr' && st?.effective !== 'qr') {
+      thToast('当前未找到输入框/QR 栏，先由悬浮球 Hover 代班', 'info');
+    } else {
+      thToast(SNAP_DOCK_INFO[next].toast, 'info');
+    }
+  });
+}
+function onQrOutsidePointerDown(e: PointerEvent) {
+  if (!qrSnapOpen.value) return;
+  const target = e.target as HTMLElement | null;
+  if (!target) return;
+  if (target.closest('.th-fab-snap.is-qr-pop, #th-snap-qr-btn, .th-hover-tip, .th-image-overlay, .th-modal-overlay, .th-modal-overlay-2, .th-dlg-overlay')) return;
+  closeQrSnap();
+}
+function onQrKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !qrSnapOpen.value) return;
+  const doc = hostWindow.document;
+  if (doc?.querySelector('.th-dlg-overlay, .th-modal-overlay-2[style*="flex"], .th-modal-overlay[style*="flex"], .th-image-overlay[style*="flex"]')) return;
+  e.stopPropagation();
+  closeQrSnap();
 }
 function onSnapNpcClick(name: string) {
+  closeQrSnap();
   try { openNpcFromSnapshot(name); } catch (e) { void e; }
 }
 function onSnapGalleryClick(name: string) {
+  closeQrSnap();
   try { openGalleryFromSnapshot(name); } catch (e) { void e; }
-}
-// 点立绘 → 复用状态栏大图查看器（详情走旁边的「详情」钮，不再跳转）
-const brokenAvatars = ref<Record<string, true>>({});
-function markBrokenAvatar(url: string) {
-  if (url && !brokenAvatars.value[url]) brokenAvatars.value = { ...brokenAvatars.value, [url]: true };
 }
 function onSnapAvatarView(url: string) {
   if (!url) return;
@@ -792,6 +677,7 @@ function onSnapBagLeave() {
 function onSnapBagJump(kind: 'item' | 'skill') {
   onSnapBagLeave();
   closeSnap();
+  closeQrSnap();
   if (!panelOpen.value) panelOpen.value = true;
   hostWindow.setTimeout(() => {
     try {
@@ -816,6 +702,7 @@ const snapPinned = ref(false);
 function toggleSnapPin() { snapPinned.value = !snapPinned.value; }
 function closeSnap() { snapPinned.value = false; reviewHover.value = false; }
 function reviewEnter() {
+  if (effectiveSnapDock.value !== 'hover') return;
   if (reviewHoverTimer !== null) { try { hostWindow.clearTimeout(reviewHoverTimer); } catch (e) { void e; } reviewHoverTimer = null; }
   // 注入台作为居中 PC 弹窗打开时不弹速览卡重叠
   if (tapOpen.value) return;
@@ -823,72 +710,14 @@ function reviewEnter() {
   reviewHover.value = true;
 }
 function reviewLeave() {
+  if (effectiveSnapDock.value !== 'hover') return;
   if (snapPinned.value) return;
   // 卡片收起时顺手关掉背包/技能浮窗（浮窗 portal 在 body 上，不会随卡片一起消失）
   reviewHoverTimer = hostWindow.setTimeout(() => { reviewHover.value = false; reviewHoverTimer = null; onSnapBagLeave(); }, 160);
 }
 
-// ─── 速览卡表现层小工具（纯展示派生，不引入新数据源）───
-// 表头世界胶囊图标：按 label 走已有四项（日期/时间/天气/所处区域/具体位置）。
-const SNAP_W_ICON: Record<string, string> = {
-  日期: 'M8 2v4M16 2v4M3 9h18M4 5h16v16H4z',
-  时间: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.5 2',
-  天气: 'M5 17a4 4 0 0 1 .6-8A6 6 0 0 1 17 9.5a3.75 3.75 0 0 1-.4 7.5z',
-  所处区域: 'M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
-  具体位置: 'M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
-};
-function snapWIcon(f: { label: string }): string { return SNAP_W_ICON[f.label] || SNAP_W_ICON['所处区域']; }
-// 主角栏是否有内容（双栏布局：无内容时右栏独占整宽）
-const snapHasUser = computed(() => {
-  const u = snapshot.value.user;
-  return u.headline.length > 0 || u.fields.length > 0 || u.attrs.length > 0 || u.status.length > 0 || u.clothing.length > 0;
-});
-// 昼夜氛围：从世界「时间」字段取小时，给表头一层极淡的晨/昼/暮/夜色；解析失败不加 class（降级安全）。
-const snapDaypart = computed(() => {
-  const t = snapshot.value.world.find(w => w.label === '时间')?.value || '';
-  const h = Number((t.match(/(\d{1,2})\s*[:：时点]/) || [])[1]);
-  if (!Number.isFinite(h)) return '';
-  if (h < 5 || h >= 21) return 'dp-night';
-  if (h < 9) return 'dp-dawn';
-  if (h < 17) return 'dp-day';
-  return 'dp-dusk';
-});
-// 长文本字段：内心想法走引文样式，其余走「小标题在上、正文整宽在下」。
-function snapFieldCls(label: string): string {
-  if (label === '内心想法') return 'th-fab-snap-field-quote';
-  return label === '身体状态' || label === '本能渴望' || label === '姿态动作' ? 'th-fab-snap-field-long' : '';
-}
-// 属性胶囊：自身即进度条（stop 在 pct%），自定义属性（cls 空）沿用现成调色板。
-function snapAttrStyle(a: { pct: number; cls: string }, i: number): Record<string, string> {
-  const st: Record<string, string> = { '--p': `${a.pct}%` };
-  if (!a.cls) st['--ac'] = snapExtraAttrColor(i);
-  return st;
-}
-// 衣物破损色阶：四档枚举 → 四个类，完好也有自己的色（绿），别再和"未知"共用中性色。
-// 键跟 status-bar-init 的 CLOTHING_DMG_ORDER 一一对应，改枚举要同步这里。
-const SNAP_DMG_CLS: Record<string, string> = { 完好无缺: 'dmg0', 轻微破损: 'dmg1', 中度破损: 'dmg2', 严重破坏: 'dmg3' };
-function snapDmgCls(dmg: string): string { return SNAP_DMG_CLS[dmg] || 'dmg0'; }
-// 情感氛围光：五值合成 NPC 卡外缘光色 —— 情欲/兴奋高→桃红，羞耻高→冷蓝，心动高→暖粉。
-function snapNpcStyle(n: { metrics: { key: string; value: number }[] }, idx: number): Record<string, string> {
-  const v = (k: string) => n.metrics.find(m => m.key === k)?.value || 0;
-  const heat = Math.max(v('情欲值'), v('兴奋值'));
-  const shy = v('羞耻值');
-  const love = v('心动值');
-  const peak = Math.max(heat, shy, love);
-  const hue = heat >= shy && heat >= love ? '340, 92%, 62%' : shy > love ? '224, 76%, 64%' : '350, 100%, 74%';
-  return { '--aura': `hsla(${hue}, ${(0.05 + (peak / 100) * 0.3).toFixed(3)})`, '--stagger': `${Math.min(idx, 6) * 40}ms` };
-}
-// NPC 卡 ref 表 + 导航条点击滚动。
-const snapBodyEl = ref<HTMLElement | null>(null);
-const snapEl = ref<HTMLElement | null>(null);   // 速览卡根节点（四角缩放起拖时读实际尺寸）
-const npcEls: (HTMLElement | null)[] = [];
-function setNpcRef(el: any, idx: number) { npcEls[idx] = (el as HTMLElement) || null; }
-function scrollToNpc(idx: number) {
-  const el = npcEls[idx];
-  const box = snapBodyEl.value;
-  if (!el || !box) return;
-  box.scrollTo({ top: Math.max(0, el.offsetTop - box.offsetTop - 8), behavior: 'smooth' });
-}
+// 速览卡根节点 ref（供 hover 态四角缩放起拖时读取实际尺寸）
+const snapCardRef = ref<{ cardEl: HTMLElement | null } | null>(null);
 // 速览卡贴边方向：球在视口右半 → 卡出现在球左侧；球在左半 → 出现在右侧。垂直方向 clamp 进视口。
 const SNAP_GAP = 14;  // 卡与球水平间距（卡宽见 CSS：双栏 1080px / max-width 94vw）
 const snapOnLeft = computed(() => (ballX.value + BALL_SIZE / 2) > winW.value / 2);
@@ -927,14 +756,13 @@ const snapStyle = computed(() => {
 // ─── 速览卡：四角缩放 ───
 // 卡贴在球的对侧、以 right/left 锚定，所以「靠球那一角」拖动改的是尺寸而非位置——
 // 四个角都只算 dw/dh，符号按角的方向取，位置交给 snapStyle 重新居中。
-type SnapResizeDir = 'nw' | 'ne' | 'sw' | 'se';
 const snapResizing = ref(false);
 let snapResizeBase = { x: 0, y: 0, w: 0, h: 0, dir: 'se' as SnapResizeDir };
 let snapResizePointerId: number | null = null;
 function onSnapResizeStart(e: PointerEvent, dir: SnapResizeDir) {
   if (e.button !== 0) return;
   e.preventDefault();
-  const el = snapEl.value;
+  const el = snapCardRef.value?.cardEl || null;
   const r = el ? el.getBoundingClientRect() : null;
   snapResizeBase = {
     x: e.clientX, y: e.clientY,
@@ -1210,11 +1038,32 @@ async function mountStatusBar() {
   }
 }
 
+function onAppearanceChange() {
+  syncBallSkin();
+  syncSnapDockFromConfig();
+}
+
 // 视口大小变化
 onMounted(async () => {
   hostWindow.addEventListener('resize', syncWinSize);
+  hostWindow.addEventListener('pointerdown', onQrOutsidePointerDown, true);
+  hostWindow.addEventListener('keydown', onQrKeydown);
   syncBallSkin();
-  window.addEventListener('th-appearance-change', syncBallSkin);
+  snapDockCtrl = createSnapDockController(hostWindow, {
+    onStateChange: st => {
+      effectiveSnapDock.value = st.effective;
+      inlineHostEl.value = st.inlineHost;
+      qrPopHostEl.value = st.qrPopHost;
+      qrAnchorBottom.value = st.qrAnchorBottom;
+      if (st.effective !== 'qr' && qrSnapOpen.value) closeQrSnap();
+      if (st.effective !== 'hover' && reviewHover.value) closeSnap();
+      if (st.effective === 'message' || st.effective === 'qr') refreshSnapshot();
+    },
+    onQrToggle: () => toggleQrSnap(),
+  });
+  syncSnapDockFromConfig();
+  window.addEventListener('th-appearance-change', onAppearanceChange);
+  window.addEventListener('th-snapshot-dirty', scheduleSnapshotRefresh);
   window.addEventListener('th:panel-fold', onPanelFold as EventListener);
   clampAll();
   await nextTick();
@@ -1222,6 +1071,8 @@ onMounted(async () => {
   // 状态栏一次性挂载（之后通过 v-show 切换显示，DOM 不销毁）
   await mountStatusBar();
   if (statusBarLifecycle.signal.aborted) return;
+  refreshSnapshot();
+  snapDockCtrl?.refreshMount();
   // 订阅变量审核队列变化，实时更新角标
   refreshReviewBadge();
   try { reviewUnsub = subscribeReview(() => refreshReviewBadge()); } catch (e) { void e; }
@@ -1231,6 +1082,8 @@ onUnmounted(() => {
   statusBarLifecycle.abort();
   if (__saveTimer !== null) persistState();
   hostWindow.removeEventListener('resize', syncWinSize);
+  hostWindow.removeEventListener('pointerdown', onQrOutsidePointerDown, true);
+  hostWindow.removeEventListener('keydown', onQrKeydown);
   hostWindow.removeEventListener('pointermove', onBallPointerMove);
   hostWindow.removeEventListener('pointermove', onPanelPointerMove);
   hostWindow.removeEventListener('pointermove', onResizeMove);
@@ -1244,13 +1097,16 @@ onUnmounted(() => {
     if (raf) hostWindow.cancelAnimationFrame(raf);
   }
   ballRaf = panelRaf = resizeRaf = snapResizeRaf = 0;
-  for (const timer of [__saveTimer, satTimer, reviewHoverTimer]) {
+  for (const timer of [__saveTimer, satTimer, reviewHoverTimer, snapDirtyTimer]) {
     if (timer !== null) hostWindow.clearTimeout(timer);
   }
-  __saveTimer = satTimer = reviewHoverTimer = null;
+  __saveTimer = satTimer = reviewHoverTimer = snapDirtyTimer = null;
   hostWindow.removeEventListener('keydown', onTapKeydown);
-  window.removeEventListener('th-appearance-change', syncBallSkin);
+  window.removeEventListener('th-appearance-change', onAppearanceChange);
+  window.removeEventListener('th-snapshot-dirty', scheduleSnapshotRefresh);
   window.removeEventListener('th:panel-fold', onPanelFold as EventListener);
+  try { snapDockCtrl?.dispose(); } catch (e) { void e; }
+  snapDockCtrl = null;
   try {
     delete (window as any).__th_open_tap__;
     delete (hostWindow as any).__th_open_tap__;

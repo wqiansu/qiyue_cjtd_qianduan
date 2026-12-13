@@ -431,6 +431,7 @@ function render(data: Record<string,any>) {
   // 数值条数字 CountUp 入口动画（gsap 0→目标值 滚动 + 已有 width CSS transition 配合）
   // 限制：jQuery 每次 render 重建元素，无 from value，每次 render 数字都从 0 涨——视觉是"看到数据变化"，可接受
   countUpNumericValues();
+  try { window.dispatchEvent(new CustomEvent('th-snapshot-dirty')); } catch (e) { void e; }
 }
 
 // 找所有数值类数字元素（.th-attr-val / .th-npc-metric-val），gsap 从 0 滚到目标值
