@@ -66,6 +66,7 @@ import {
   parseManagedImport,
   reportImportResult,
 } from './stash-io';
+import { autoSeedInitialWorldbookData } from './init-manager';
 
 import {
   getCharWorldbookList,
@@ -374,6 +375,8 @@ let _managedModalSeq = 0;
 async function openManagedModal(kind:ManagedKind, filterTag:string|null=null) {
   const seq = ++_managedModalSeq;
   const cfg=MANAGED_CFG[kind];
+  await autoSeedInitialWorldbookData();
+  if (seq !== _managedModalSeq) return;
   setCurrentManagedItems(kind,getManagedItems(kind));
   await safeRefreshManagedEntryStates(kind);
   if (seq !== _managedModalSeq) return;

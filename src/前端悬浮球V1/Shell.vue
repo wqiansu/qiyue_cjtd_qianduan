@@ -275,6 +275,7 @@ import {
   type PersistRole,
 } from './lib/world/inject-tap';
 import { attachHScrollHosts } from './lib/world/hscroll';
+import { stripFa } from './lib/icons';
 
 // ─── 宿主 window（脚本运行在后台 iframe，必须用 parent） ───
 const hostWindow: Window = (() => {
@@ -1024,7 +1025,7 @@ async function mountStatusBar() {
   if (statusBarLifecycle.signal.aborted) return;
   if (statusBarMounted) return;
   if (!bodyRef.value) return;
-  bodyRef.value.innerHTML = extractStatusBarBody();
+  bodyRef.value.innerHTML = stripFa(extractStatusBarBody());
   statusBarMounted = true;
   // 先绑外框平移的三件事（拖动/收起/全屏），再跑状态栏自己的初始化：
   // 两边监听器互不覆盖（不同元素 / 不同阶段），顺序只影响首帧 title 文案。

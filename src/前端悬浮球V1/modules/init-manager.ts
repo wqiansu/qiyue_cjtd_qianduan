@@ -108,9 +108,78 @@ type RowState = {
   wbErr: boolean;    // 世界书条目解析失败
 };
 
+const LS_INIT_WB_SEEDED = '_th_init_wb_seeded_v1';
+let _autoSeedPromise: Promise<boolean> | null = null;
+
+/**
+ * 首次加载角色卡（或世界书 [初始·*] 条目有更新且本地尚未同步）时，
+ * 自动从当前角色卡绑定的世界书读取 [初始·地点]/[初始·事件]/[初始·DLC]/[初始·储藏间]/[初始·关联]，
+ * 增量写入「初始卡片基线层」与「实时卡片层」（绝不覆盖玩家已编辑的同名卡片）。
+ */
+export function autoSeedInitialWorldbookData(): Promise<boolean> {
+  if (_autoSeedPromise) return _autoSeedPromise;
+  _autoSeedPromise = (async () => {
+    try {
+      const books = getCharWorldbookList();
+      if (!books.length) return false;
+      const entries = await gatherInitState();
+      const nonEmpty = entries.filter(e => e.health === 'ok' && e.cardCount > 0);
+      if (!nonEmpty.length) return false;
+
+      const bookKey = books[0];
+      const sig = entries.map(e => `${e.key}:${e.cardCount}:${e.instances.reduce((s, i) => s + (i.content?.length || 0), 0)}`).join('|');
+      let store: Record<string, { sig: string; at: number }> = {};
+      try { store = JSON.parse(localStorage.getItem(LS_INIT_WB_SEEDED) || '{}') || {}; } catch { store = {}; }
+      const hasAnyLocal =
+        Object.keys(getManagedItems('location')).length > 0 ||
+        Object.keys(getManagedItems('event')).length > 0 ||
+        Object.keys(getManagedItems('dlc')).length > 0;
+      const hasAnyInit =
+        getInitCardCount('location') > 0 ||
+        getInitCardCount('event') > 0 ||
+        getInitCardCount('dlc') > 0;
+      if (store[bookKey]?.sig === sig && hasAnyLocal && hasAnyInit) {
+        return false;
+      }
+
+      const parsed = await readInitialDataFromWorldbook();
+      for (const k of INIT_CARD_KINDS) {
+        const list = parsed.byKind[k];
+        if (!list || !list.length) continue;
+        if (getInitCardCount(k) === 0 || store[bookKey]?.sig !== sig) {
+          const map: Record<string, ManagedItemV2> = {};
+          for (const { name, item } of list) map[name] = item;
+          setInitCards(k, map);
+        }
+      }
+      await mergeInitialDataIntoLocal(parsed);
+
+      try {
+        const graph = await readLinksGraphFromWorldbook();
+        const linkCount = Object.values(graph.links || {}).reduce((s, m) => s + Object.keys(m).length, 0);
+        if (linkCount > 0) {
+          if (getInitLinksCount() === 0 || store[bookKey]?.sig !== sig) setInitLinks(graph);
+          mergeLinksGraphIntoLocal(graph);
+        }
+      } catch (e) { console.warn('[init-manager] 自动同步初始关联图失败', e); }
+
+      store[bookKey] = { sig, at: Date.now() };
+      try { localStorage.setItem(LS_INIT_WB_SEEDED, JSON.stringify(store)); } catch { /* ignore */ }
+      return true;
+    } catch (e) {
+      console.warn('[init-manager] 自动加载初始条目失败', e);
+      return false;
+    } finally {
+      _autoSeedPromise = null;
+    }
+  })();
+  return _autoSeedPromise;
+}
+
 let st: PanelState = { entries: [], rows: [], vText: '', vType: 'stash' };
 
 export async function openInitManager(): Promise<void> {
+  await autoSeedInitialWorldbookData();
   const entries = await gatherInitState();
   st = { entries, rows: buildRows(entries), vText: st.vText, vType: st.vType };
   const html = renderInitPanel(st);

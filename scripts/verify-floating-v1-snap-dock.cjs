@@ -269,6 +269,19 @@ function transpile(rel) {
   assert.ok(/lore:\s*object\(/.test(contracts), 'world.pulse contract must include lore');
   const tailDisp = read('lib/world/tail-display.ts');
   assert.ok(tailDisp.includes('.th-snap-inline-host'), 'tail-display OWNED_UI_SEL must exclude .th-snap-inline-host');
+  // 6. Live-test regression guards (appearance root class, topbar icon unification, stash 5-row grid, initial WB auto-seed)
+  const apSrc = read('modules/appearance-settings.ts');
+  assert.ok(apSrc.includes('return `<div class="th-ap">'), 'appearance-settings renderBody root class must be .th-ap');
+  assert.ok(!apSrc.includes('.th-ap-wrap'), 'appearance-settings listeners must not guard against non-existent .th-ap-wrap');
+  const shellSrc = read('Shell.vue');
+  assert.ok(shellSrc.includes('stripFa(extractStatusBarBody())'), 'Shell.vue must convert status-bar.html FA icons via stripFa for unified Lucide icons and non-blank treasure-chest');
+  assert.ok(/\.th-stash-modal\s*>\s*\.th-asset-hub-bar\s*\{[\s\S]*?grid-column:\s*1\s*\/\s*-1/.test(css04), 'stash modal must span .th-asset-hub-bar across full top row');
+  const initMgr = read('modules/init-manager.ts');
+  const managedModal = read('modules/managed-modal.ts');
+  const sbInit = read('status-bar-init.ts');
+  assert.ok(initMgr.includes('export function autoSeedInitialWorldbookData()'), 'init-manager must export autoSeedInitialWorldbookData');
+  assert.ok(managedModal.includes('await autoSeedInitialWorldbookData()'), 'openManagedModal must await autoSeedInitialWorldbookData');
+  assert.ok(sbInit.includes('void autoSeedInitialWorldbookData()'), 'setupStatusBar must trigger autoSeedInitialWorldbookData');
 }
 
 console.log('PASS floating-v1 snap-dock multi-mount verified');

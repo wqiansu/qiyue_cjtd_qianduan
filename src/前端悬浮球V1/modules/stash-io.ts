@@ -15,6 +15,7 @@ import {
   getManagedItems,
   setCurrentManagedItems,
   addManagedItem,
+  addManagedItemsBulk,
   loadTags,
   saveTags,
   getStashKindCfg,
@@ -351,19 +352,20 @@ export async function mergeInitialDataIntoLocal(parsed: ParsedImport, opts?: { o
     if (kind.startsWith('stash-custom-')) continue;
     const current = getManagedItems(kind);
     let kindAdded = 0;
+    const bulk: Array<{ name: string; item: ManagedItemV2 }> = [];
     for (const { name, item } of items) {
       if (current[name]) {
         skipped++;
-        // 本地已有,仅增量合并 links(不取并集,保留本地原有); 通过 addManagedItem 同步内存缓存防覆写丢卡
+        // 本地已有,仅增量合并 links(不取并集,保留本地原有)
         if (item.links && !current[name].links) {
-          addManagedItem(kind, name, { ...current[name], links: item.links });
+          bulk.push({ name, item: { ...current[name], links: item.links } });
         }
         continue;
       }
-      // 用 addManagedItem 写入(会自动设 lastEdited + saveManagedOverrides)
-      addManagedItem(kind, name, { ...item, favorite: false });
+      bulk.push({ name, item: { ...item, favorite: false } });
       added++; kindAdded++;
     }
+    if (bulk.length) addManagedItemsBulk(kind, bulk);
     if (kindAdded > 0) touchedKinds.push(kind);
   }
   return { added, skipped, kinds: touchedKinds };

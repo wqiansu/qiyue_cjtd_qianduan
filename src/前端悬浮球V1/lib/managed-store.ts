@@ -101,6 +101,18 @@ export function addManagedItem(kind:ManagedKind, name:string, item:ManagedItemV2
   currentManagedItems[kind][name] = migrated;
   saveManagedOverrides(kind);
 }
+export function addManagedItemsBulk(kind:ManagedKind, entries: Array<{ name: string; item: ManagedItemV2 | string }>) {
+  if (!entries.length) return;
+  reconcileFromPersisted(kind);
+  const now = Date.now();
+  for (const { name, item } of entries) {
+    if (!name) continue;
+    const migrated = migrateManagedItem(item);
+    migrated.lastEdited = now;
+    currentManagedItems[kind][name] = migrated;
+  }
+  saveManagedOverrides(kind);
+}
 export function deleteManagedItem(kind:ManagedKind, name:string) {
   reconcileFromPersisted(kind);
   delete currentManagedItems[kind][name];
@@ -324,13 +336,19 @@ export function mergeLinksGraphIntoLocal(graph: LinksGraph): { added: number; sk
   const orphans: { kind: 'location' | 'event' | 'dlc'; field: 'locations' | 'events' | 'dlcs'; name: string; refs: string[] }[] = [];
   const linkKinds = ['location', 'event', 'dlc'] as const;
   const graphLinks = (graph && graph.links) || { location: {}, event: {}, dlc: {} };
+  const byKind: Record<'location' | 'event' | 'dlc', Record<string, ManagedItemV2>> = {
+    location: getManagedItems('location'),
+    event: getManagedItems('event'),
+    dlc: getManagedItems('dlc'),
+  };
+  const dirty = new Set<'location' | 'event' | 'dlc'>();
+  const now = Date.now();
 
   for (const kind of linkKinds) {
     const selfField = LINKS_KIND_FIELDS[kind];
-    const items = getManagedItems(kind);
+    const items = byKind[kind];
     const nodes = graphLinks[kind] || {};
     for (const [name, node] of Object.entries(nodes)) {
-      // 本地无此卡片 → 整个节点都是孤儿引用来源（占位卡由调用方处理）
       if (!items[name]) {
         const refs: string[] = [];
         if (node.locations) refs.push(...node.locations);
@@ -341,43 +359,39 @@ export function mergeLinksGraphIntoLocal(graph: LinksGraph): { added: number; sk
       }
       for (const field of ['locations', 'events', 'dlcs'] as const) {
         const targetKind = field === 'locations' ? 'location' : field === 'events' ? 'event' : 'dlc';
+        const targetItems = byKind[targetKind];
         const arr = node[field] || [];
-        const existing = items[name].links?.[field] || [];
         for (const targetName of arr) {
           if (!targetName) continue;
-          const targetItems = getManagedItems(targetKind);
           if (!targetItems[targetName]) {
             orphans.push({ kind, field, name, refs: [targetName] });
             continue;
           }
-          if (existing.includes(targetName)) { skipped++; continue; }
-          // 补正向：A.links.field 加 B
-          const cur = getManagedItems(kind);
-          const curItem = cur[name];
-          if (!curItem) continue;
-          const curLinks = curItem.links || {};
-          const curArr = curLinks[field] || [];
-          if (!curArr.includes(targetName)) {
-            curArr.push(targetName);
-            curLinks[field] = curArr;
-            addManagedItem(kind, name, { ...curItem, links: curLinks });
-            added++;
-          }
-          // 补反向：B.links.selfField 加 A
-          const tgt = getManagedItems(targetKind);
-          const tgtItem = tgt[targetName];
+          const curItem = items[name];
+          const curLinks = curItem.links || (curItem.links = {});
+          const curArr = curLinks[field] || (curLinks[field] = []);
+          if (curArr.includes(targetName)) { skipped++; continue; }
+          curArr.push(targetName);
+          curItem.lastEdited = now;
+          dirty.add(kind);
+          added++;
+          const tgtItem = targetItems[targetName];
           if (tgtItem) {
-            const tgtLinks = tgtItem.links || {};
-            const tgtArr = tgtLinks[selfField] || [];
+            const tgtLinks = tgtItem.links || (tgtItem.links = {});
+            const tgtArr = tgtLinks[selfField] || (tgtLinks[selfField] = []);
             if (!tgtArr.includes(name)) {
               tgtArr.push(name);
-              tgtLinks[selfField] = tgtArr;
-              addManagedItem(targetKind, targetName, { ...tgtItem, links: tgtLinks });
+              tgtItem.lastEdited = now;
+              dirty.add(targetKind);
             }
           }
         }
       }
     }
+  }
+  for (const k of dirty) {
+    setCurrentManagedItems(k, byKind[k]);
+    saveManagedOverrides(k);
   }
   saveLinksGraph();
   return { added, skipped, orphans };

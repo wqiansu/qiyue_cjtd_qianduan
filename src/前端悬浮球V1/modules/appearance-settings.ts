@@ -871,7 +871,7 @@ function bindAppearance(): void {
 
   body.addEventListener('click', ev => {
     const t = ev.target as HTMLElement;
-    if (!t || !t.closest('.th-ap-wrap')) return;
+    if (!t || !t.closest('.th-ap')) return;
     const s = _apState;
 
     const accent = t.closest('[data-ap-accent]') as HTMLElement | null;
@@ -1022,7 +1022,7 @@ function bindAppearance(): void {
   /* 滑块：三个都是「拖动即时生效 + 只更新数字标签」，不整块重绘（避免拖动中被重绘打断） */
   body.addEventListener('input', ev => {
     const t = ev.target as HTMLElement;
-    if (!t || !t.closest('.th-ap-wrap')) return;
+    if (!t || !t.closest('.th-ap')) return;
     const s = _apState;
     if (t.matches('[data-ap-slider]')) {
       const key = t.getAttribute('data-ap-slider') || '';
@@ -1047,7 +1047,7 @@ function bindAppearance(): void {
   });
   body.addEventListener('change', ev => {
     const t = ev.target as HTMLElement;
-    if (!t || !t.closest('.th-ap-wrap')) return;
+    if (!t || !t.closest('.th-ap')) return;
     const s = _apState;
     if (t.matches('[data-ap-toggle]')) {
       const k = t.getAttribute('data-ap-toggle');

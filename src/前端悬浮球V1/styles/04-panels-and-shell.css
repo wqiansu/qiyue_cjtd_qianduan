@@ -6925,20 +6925,24 @@ body.th-modal-open .th-loc-hover-tip {
 /* ==================== Phase 3: 世界资产库统一顶栏 ==================== */
 .th-asset-hub-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
   padding: 6px 10px;
   margin-bottom: 10px;
   border-radius: var(--pw-r-sm, 12px);
   background: var(--pw-surface-2, #fdf7fb);
   border: 1px solid var(--pw-line, #f2ebf0);
+  min-width: 0;
+  box-sizing: border-box;
 }
 .th-asset-hub-tabs {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 .th-asset-hub-tab {
   display: inline-flex;
@@ -6952,6 +6956,8 @@ body.th-modal-open .th-loc-hover-tip {
   color: var(--pw-ink-2, #5a3d5c);
   font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.14s, color 0.14s, border-color 0.14s;
 }
@@ -6970,6 +6976,7 @@ body.th-modal-open .th-loc-hover-tip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 .th-asset-hub-tool {
   display: inline-flex;
@@ -6983,6 +6990,8 @@ body.th-modal-open .th-loc-hover-tip {
   color: var(--pw-muted, #8b6d8e);
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.14s, color 0.14s, border-color 0.14s;
 }
@@ -6990,4 +6999,45 @@ body.th-modal-open .th-loc-hover-tip {
   border-color: var(--pw-accent, #ef6a80);
   color: var(--pw-accent-ink, #a52d4e);
   background: var(--pw-accent-soft, #ffe4ec);
+}
+/* 储藏间网格显式 5 行布局：统一顶栏占满第 1 行，左类别栏从第 2 行起，彻底杜绝页签被挤进窄左列与页面溢出 */
+.th-modal-body:has(> .th-stash-modal) {
+  min-width: 0;
+}
+.th-stash-modal {
+  min-width: 0;
+  width: 100%;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+}
+.th-stash-modal > .th-asset-hub-bar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  margin-bottom: 2px;
+}
+.th-stash-modal > .th-stash-kind-tabs {
+  grid-column: 1;
+  grid-row: 2 / -1;
+}
+.th-stash-modal > .th-mgsearch {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+}
+.th-stash-modal > .th-tag-filter-bar {
+  grid-column: 2;
+  grid-row: 3;
+  min-width: 0;
+}
+.th-stash-modal > .th-managed-grid {
+  grid-column: 2;
+  grid-row: 4;
+  align-self: stretch;
+  min-height: 0;
+  min-width: 0;
+  max-height: 100%;
+  overflow-y: auto;
+}
+.th-stash-modal > .th-location-add-btn {
+  grid-column: 2;
+  grid-row: 5;
 }

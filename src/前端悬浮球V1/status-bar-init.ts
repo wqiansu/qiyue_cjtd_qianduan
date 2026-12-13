@@ -93,7 +93,7 @@ import { openApiSettings } from './modules/api-settings';
 // 世界书关联模板数据层（不挂 UI 入口，仅 import 触发 window.__th_links__ 调试挂载；面板另接入）
 import './modules/links-init';
 // 初始化管理面板（内容看板 + 格式校验 +健康自检 +备份恢复/恢复出厂 + 关联读写入口收拢）
-import { openInitManager } from './modules/init-manager';
+import { openInitManager, autoSeedInitialWorldbookData } from './modules/init-manager';
 import { openAiSummarize } from './modules/ai-summarize';
 import { openPromptSettings } from './modules/prompt-settings';
 import { openActivationMonitor, startActivationMonitor, stopActivationMonitor } from './modules/activation-monitor';
@@ -1827,6 +1827,7 @@ export async function setupStatusBar(signal?: AbortSignal): Promise<{ destroy: (
     // 启动时应用上次保存的外观设置(给 wrapper 加 data-* + 变量,在 render 前生效)
     try { initAppearance(); } catch(e){ console.warn('[此间天地] 外观设置应用失败',e); }
     refresetH(); bindEvents();
+    void autoSeedInitialWorldbookData();
     // 注入审核系统依赖（getMvu + getCurrentMessageId + onWriteback 触发 scheduleRender）
     try {
       configureReview({
