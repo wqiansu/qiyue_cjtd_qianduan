@@ -184,7 +184,7 @@ function candidatesHtml(): string {
 }
 function candCardHtml(p: WkbProduct): string {
   const sel = _selProd === p.id;
-  const preview = p.fields.slice(0, 3).map(f => f.value ? `${esc(f.label)}：${esc(f.value.slice(0, 24))}` : '').filter(Boolean).join(' · ');
+  const preview = p.fields.slice(0, 3).map(f => f.value ? `${f.label}：${f.value.slice(0, 24)}` : '').filter(Boolean).join(' · ');
   return `<button class="thw-wkb-cand${sel ? ' on' : ''}" data-wkb-cand="${escAttr(p.id)}" type="button">
     <span class="thw-wkb-cand-name">${esc(p.title || p.templateName)}</span>
     <span class="thw-wkb-cand-prev">${esc(preview) || '（散文）'}</span></button>`;

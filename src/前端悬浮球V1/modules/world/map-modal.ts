@@ -774,7 +774,7 @@ function cardHtml(p: MapNode, cast: string[]): string {
   <div class="thm-ruletext" data-l3-ruletext="1"></div>
   ${placeEvoHtml}
   <div class="thm-stage">
-    ${art ? '' : `<div class="thm-l3-kw">${esc(kw)}</div>`}
+    ${safeArt ? '' : `<div class="thm-l3-kw">${esc(kw)}</div>`}
     <div class="thm-band">${un}${hots}${looks}</div>
     <div class="thm-castrow">${castHtml(cast)}</div>
   </div>

@@ -397,7 +397,7 @@ export function createSnapDockController(
     if (records && records.length && qrBtn) {
       const allSelf = records.every(r => {
         const t = r?.target;
-        return t === qrBtn || t === qrBadgeEl || (t instanceof Node && qrBtn!.contains(t));
+        return t === qrBtn || t === qrBadgeEl || (typeof (t as Node)?.nodeType === 'number' && qrBtn!.contains(t as Node));
       });
       if (allSelf) return;
     }

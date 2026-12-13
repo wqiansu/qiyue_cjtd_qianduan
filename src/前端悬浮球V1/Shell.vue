@@ -422,8 +422,10 @@ function clampBall() {
   ballY.value = clamp(ballY.value, EDGE_GAP, maxY);
 }
 function clampPanelSize() {
-  panelW.value = clamp(panelW.value, PANEL_MIN_W, Math.max(PANEL_MIN_W, winW.value - EDGE_GAP * 2));
-  panelH.value = clamp(panelH.value, PANEL_MIN_H, Math.max(PANEL_MIN_H, winH.value - EDGE_GAP * 2));
+  const minW = Math.min(PANEL_MIN_W, Math.max(240, winW.value - EDGE_GAP * 2));
+  const minH = Math.min(PANEL_MIN_H, Math.max(220, winH.value - EDGE_GAP * 2));
+  panelW.value = clamp(panelW.value, minW, Math.max(minW, winW.value - EDGE_GAP * 2));
+  panelH.value = clamp(panelH.value, minH, Math.max(minH, winH.value - EDGE_GAP * 2));
 }
 function clampPanelPos() {
   const maxX = Math.max(EDGE_GAP, winW.value - panelW.value - EDGE_GAP);
@@ -435,8 +437,8 @@ function clampAll() {
   clampBall();
   if (maximized.value) {
     panelX.value = EDGE_GAP; panelY.value = EDGE_GAP;
-    panelW.value = Math.max(PANEL_MIN_W, winW.value - EDGE_GAP * 2);
-    panelH.value = Math.max(PANEL_MIN_H, winH.value - EDGE_GAP * 2);
+    panelW.value = Math.max(240, winW.value - EDGE_GAP * 2);
+    panelH.value = Math.max(220, winH.value - EDGE_GAP * 2);
   } else {
     clampPanelSize();
     clampPanelPos();
@@ -787,7 +789,7 @@ function applySnapResize(clientX: number, clientY: number) {
   const dx = clientX - snapResizeBase.x;
   const dy = clientY - snapResizeBase.y;
   const d = snapResizeBase.dir;
-  const wSign = snapOnLeft.value ? -1 : 1;
+  const wSign = (d === 'nw' || d === 'sw') ? -1 : 1;
   const hSign = (d === 'nw' || d === 'ne') ? -2 : 2;
   snapW.value = clamp(snapResizeBase.w + dx * wSign, SNAP_MIN_W, snapAvailW.value);
   snapH.value = clamp(snapResizeBase.h + dy * hSign, SNAP_MIN_H, snapAvailH.value);
@@ -956,8 +958,8 @@ function toggleMaximize() {
     lastNormalRect.value = { x: panelX.value, y: panelY.value, w: panelW.value, h: panelH.value };
     maximized.value = true;
     panelX.value = EDGE_GAP; panelY.value = EDGE_GAP;
-    panelW.value = Math.max(PANEL_MIN_W, winW.value - EDGE_GAP * 2);
-    panelH.value = Math.max(PANEL_MIN_H, winH.value - EDGE_GAP * 2);
+    panelW.value = Math.max(240, winW.value - EDGE_GAP * 2);
+    panelH.value = Math.max(220, winH.value - EDGE_GAP * 2);
   } else {
     maximized.value = false;
     const r = lastNormalRect.value;

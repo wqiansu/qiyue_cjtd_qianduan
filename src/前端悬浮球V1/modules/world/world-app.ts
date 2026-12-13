@@ -274,10 +274,6 @@ function bindDesktopEvents(): void {
       try { (window as any).__th_open_tap__?.(); } catch (err) { console.error('[world-app] open tap', err); }
       return;
     }
-    if ((e.target as HTMLElement).closest('[data-world-exit]')) {
-      closeWorldApp();
-      return;
-    }
   });
 }
 

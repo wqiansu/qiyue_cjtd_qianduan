@@ -29,7 +29,6 @@ import {
 import { scaffoldNavHtml, normalizeScaffoldCats, type ScaffoldCatDef } from './settings-scaffold';
 import { wbPickerHtml, bindWbPicker } from '../../lib/world/wb-picker';
 import { isWorldbookAvailable, buildInjectFromKeys } from '../../lib/world/worldbook';
-import { openSessionMemory } from './memory-center';
 import {
   getEntries, getEntry, getAllAuthors, getAllBooks, randomEntry, addEntry, updateEntry, deleteEntry, clearAll,
   toggleLock, getMoodTrail, getTagCloud,
@@ -1058,7 +1057,6 @@ function bindRoot(): void {
     if (plEdit) { _promptEditId = plEdit.getAttribute('data-diary-pl-edit') || ''; render(); return; }
 
     // 记忆管理
-    if (t.closest('[data-diary-set-memory]')) { try { openSessionMemory('diary'); } catch (e) { void e; } return; }
     if (t.closest('[data-amem-app]')) { if (bindAppMemPanel(ev as Event)) return; }
 
     // 清空

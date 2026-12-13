@@ -1494,7 +1494,7 @@ function bindRoot(): void {
     if (t.classList?.contains('thw-frm-rp-content') && !ev.shiftKey) {
       ev.preventDefault();
       (root.querySelector('[data-frm-rp-submit]') as HTMLElement | null)?.click();
-    } else if (t.classList?.contains('thw-frm-search-in')) {
+    } else if (t.classList?.contains('thw-frm-search')) {
       ev.preventDefault();
       render();
     }

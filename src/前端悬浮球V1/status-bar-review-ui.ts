@@ -286,10 +286,16 @@ export function bindReviewDrawer(deps: ReviewDrawerDeps): void {
     qsRoot('.th-review-edit-confirm', overlay)?.addEventListener('click', async () => {
       const newValRaw = input?.value ?? '';
       let parsed: any = newValRaw;
-      if (typeof item.newValue === 'number') {
-        const n = Number(newValRaw);
-        if (!Number.isNaN(n)) parsed = n;
-      } else if (typeof item.newValue === 'boolean') {
+      const isNumField = typeof item.newValue === 'number' || (item.newValue === undefined && typeof item.oldValue === 'number');
+      if (isNumField) {
+        const trimmed = newValRaw.trim();
+        const n = trimmed === '' ? Number.NaN : Number(trimmed);
+        if (!Number.isFinite(n)) {
+          thToast('请输入有效的数字', 'error');
+          return;
+        }
+        parsed = n;
+      } else if (typeof item.newValue === 'boolean' || (item.newValue === undefined && typeof item.oldValue === 'boolean')) {
         parsed = newValRaw.trim() === 'true';
       } else if (item.newValue !== null && typeof item.newValue === 'object') {
         try {

@@ -798,10 +798,8 @@ async function onClick(e: Event): Promise<void> {
   if (subDel) { const id = subDel.getAttribute('data-evo-sub-del') || ''; confirmBox('删除这个订阅组？组内对象与其演化都保留，只删除这个自动推进的分组。').then(ok => { if (ok) { deleteSubscription(id); render(); } }); return; }
   const subRun = t.closest('[data-evo-sub-run]') as HTMLElement | null;
   if (subRun) { void runSubscription(subRun.getAttribute('data-evo-sub-run') || ''); return; }
-  // 设置分类「世界态」内联面板的点击（锚点展开/完成、清空、删锚点、地点绑定）
+  // 设置分类「世界态」内联面板的点击（锚点展开/完成、清空、删锚点）
   if (_sheet?.kind === 'settings' && _setCat === 'wstate') {
-    // 地点绑定需要世界态视图的全屏复选 sheet：切到世界态视图再打开，避免在设置里绑不了
-    if (t.closest('[data-ws-place-add]')) { _sheet = null; _mode = 'wstate'; render(); setTimeout(() => { const r = rootEl(); if (r) { const btn = r.querySelector('[data-ws-place-add]') as HTMLElement | null; btn?.click(); } }, 0); return; }
     if (wstateClick(t)) return;
   }
   // 设置分类「地点」内联面板的点击（清空地点）

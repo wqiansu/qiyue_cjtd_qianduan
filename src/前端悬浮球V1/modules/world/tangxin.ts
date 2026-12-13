@@ -1520,9 +1520,6 @@ function bindRoot(): void {
       if (r) openSessionMemory('tangxin:' + r.id); else toast('info', '还没有直播间记忆');
       return;
     }
-    if (t.closest('[data-my-set-prompts]')) { openSheet({ kind: 'promptList' }); return; }
-    if (t.closest('[data-my-set-wbinject]')) { openSheet({ kind: 'wbInject' }); return; }
-    if (t.closest('[data-my-set-apiplan]')) { openSheet({ kind: 'apiPlan' }); return; }
     if (t.closest('[data-my-set-bg]')) { void onUploadBg(); return; }
     if (t.closest('[data-my-set-me-save]')) { saveMeProfile(); return; }
     if (t.closest('[data-my-set-clearrooms]')) { void onClearRooms(); return; }

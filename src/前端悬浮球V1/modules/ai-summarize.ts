@@ -318,9 +318,9 @@ function bindTaskpoolEvents(): void {
 }
 
 function bindPanelEvents(): void {
-  qs('#th-ai-close')?.addEventListener('click', closeModal2);
-  qs('#th-ai-send')?.addEventListener('click', onSend);
-  qs('#th-ai-preview')?.addEventListener('click', () => { void openSendPreview(); });
+  qs('#th-ai-close')?.addEventListener('click', () => { hideEntryPreview(); closeModal2(); });
+  qs('#th-ai-send')?.addEventListener('click', () => { hideEntryPreview(); void onSend(); });
+  qs('#th-ai-preview')?.addEventListener('click', () => { hideEntryPreview(); void openSendPreview(); });
   bindSelectorEvents();
   bindTaskpoolEvents();
 }
@@ -1834,7 +1834,6 @@ function confirmRollback(ts: number): void {
     const r = rollbackSnapshot(ts);
     toastr?.success?.(`已回滚：恢复 ${r.restored} 项${r.deleted ? `、删除 ${r.deleted} 项` : ''}`);
     closeModal2();
-    openSnapshotsModal();
   });
 }
 function mergeDesc(kind: ManagedKind, name: string, newDesc: string): string {

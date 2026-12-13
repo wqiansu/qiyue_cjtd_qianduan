@@ -512,7 +512,7 @@ function pickBestVoucher(goods: number): MtCoupon | undefined {
 function pickRedPacket(goods: number): number {
   const act = getMtSettings().ecoActivity;
   if (goods < 15) return 0;
-  const cap = act < 80 ? 5 : act < 160 ? 10 : 15;
+  const cap = act < 40 ? 5 : act < 75 ? 10 : 15;
   return Math.min(cap, Math.floor(goods / 10));
 }
 
@@ -1226,7 +1226,6 @@ function bindOrderClicks(t: HTMLElement): boolean {
 
 // __MT_EVENT_HELPERS_2__
 function bindMiscClicks(t: HTMLElement): boolean {
-  if (t.closest('[data-mt-open-fanfan]')) { go({ name: 'fanfan' }); return true; }
   const impFan = t.closest('[data-mt-import-fanshop]') as HTMLElement | null;
   if (impFan) {
     const fid = impFan.getAttribute('data-mt-import-fanshop') || '';

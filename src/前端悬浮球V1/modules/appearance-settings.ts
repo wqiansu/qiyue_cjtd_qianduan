@@ -1,5 +1,5 @@
 import { esc, qs, qsa, __doc, gw } from '../lib/dom-utils';
-import { openModal2, closeModal2 } from '../lib/status-bar-bridge';
+import { openModal2 } from '../lib/status-bar-bridge';
 import { centerNav, registerCenterPage } from '../lib/settings-center';
 import { getWorldConfig, saveWorldConfig, type SnapDockMode } from '../lib/world/world-store';
 import { SNAP_DOCK_INFO, normalizeSnapDock } from '../lib/snap-dock';
@@ -952,7 +952,7 @@ function bindAppearance(): void {
     if (preset) {
       const p = PRESETS.find(x => x.key === preset.getAttribute('data-ap-preset'));
       if (p) {
-        Object.assign(s, p.set);
+        Object.assign(s, DEFAULTS, p.set);
         s.accent = normAccent(s.accent);
         s.glass = s.glassBlur > 0;
         commit(s, true);
@@ -989,12 +989,12 @@ function bindAppearance(): void {
     if (t.closest('.th-ap-random')) {
       const others = PRESETS.filter(p => !(normAccent(p.set.accent || '') === normAccent(s.accent) && p.set.bg === s.bg));
       const pick = others[Math.floor(Math.random() * others.length)] || PRESETS[0];
-      Object.assign(s, pick.set);
+      Object.assign(s, DEFAULTS, pick.set);
       s.accent = normAccent(s.accent);
+      s.glass = s.glassBlur > 0;
       commit(s, true);
       return;
     }
-    if (t.closest('.th-ap-done')) { closeModal2(); return; }
   });
 
   let apApplyRaf = 0;

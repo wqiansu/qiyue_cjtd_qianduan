@@ -350,13 +350,13 @@
 .th-main-wrap::-webkit-scrollbar-thumb { background: rgba(180,160,195,0.3); border-radius: 3px; }
 /* 纸角萌物:简笔画贴卡片角落,z-index 压过卡片;pointer-events 全关不挡点击 */
 .th-doodles{position:absolute;inset:0;pointer-events:none;z-index:2;overflow:hidden;color:var(--pink3);}
-.thd{position:absolute;height:auto;}
-.thd-cat{left:286px;top:250px;width:96px;color:var(--rose);opacity:.9;}
+.th-doodles .thd{position:absolute;height:auto;}
+.th-doodles .thd-cat{left:286px;top:250px;width:96px;color:var(--rose);opacity:.9;}
 /* text 继承了 svg 上的 fill:none,必须自己填色描边才看得见 */
-.thd-z{font-family:var(--font-label);font-size:8px;font-weight:800;fill:currentColor;stroke:none;}
-.thd-face{stroke-width:1;}
-.thd-cloud{left:auto;right:26px;top:470px;width:78px;color:var(--lav);opacity:.85;}
-.thd-star{left:auto;right:30px;top:1015px;width:40px;color:var(--game-gold);opacity:.9;transform:rotate(-10deg);}
+.th-doodles .thd-z{font-family:var(--font-label);font-size:8px;font-weight:800;fill:currentColor;stroke:none;}
+.th-doodles .thd-face{stroke-width:1;}
+.th-doodles .thd-cloud{left:auto;right:26px;top:470px;width:78px;color:var(--lav);opacity:.85;}
+.th-doodles .thd-star{left:auto;right:30px;top:1015px;width:40px;color:var(--game-gold);opacity:.9;transform:rotate(-10deg);}
 
 /* ===== 标题栏 — 游戏HUD风格 ===== */
 .th-topbar {
@@ -11759,11 +11759,11 @@ input[type=range].thw-thr-field { padding:0; accent-color:var(--thw-accent); }
   background: linear-gradient(90deg, var(--pink), var(--lav));
   transition: width 0.4s cubic-bezier(0.34,1.56,0.64,1);
 }
-.m-heart  > svg { color: #ff6b9d; } .m-heart  .th-npc-x-track > i { background: linear-gradient(90deg,#ff8fb1,#ff5c8a); }
-.m-lust   > svg { color: #ff7a45; } .m-lust   .th-npc-x-track > i { background: linear-gradient(90deg,#ffb066,#ff6a3d); }
-.m-excite > svg { color: #d98be0; } .m-excite .th-npc-x-track > i { background: linear-gradient(90deg,#e3a8ea,#c46fd6); }
-.m-sense  > svg { color: #56b8d8; } .m-sense  .th-npc-x-track > i { background: linear-gradient(90deg,#8ad4ea,#3fa5cc); }
-.m-shame  > svg { color: #e8a23c; } .m-shame  .th-npc-x-track > i { background: linear-gradient(90deg,#f4c46a,#e0912a); }
+.th-npc-x-metric.m-heart  > svg { color: #ff6b9d; } .th-npc-x-metric.m-heart  .th-npc-x-track > i { background: linear-gradient(90deg,#ff8fb1,#ff5c8a); }
+.th-npc-x-metric.m-lust   > svg { color: #ff7a45; } .th-npc-x-metric.m-lust   .th-npc-x-track > i { background: linear-gradient(90deg,#ffb066,#ff6a3d); }
+.th-npc-x-metric.m-excite > svg { color: #d98be0; } .th-npc-x-metric.m-excite .th-npc-x-track > i { background: linear-gradient(90deg,#e3a8ea,#c46fd6); }
+.th-npc-x-metric.m-sense  > svg { color: #56b8d8; } .th-npc-x-metric.m-sense  .th-npc-x-track > i { background: linear-gradient(90deg,#8ad4ea,#3fa5cc); }
+.th-npc-x-metric.m-shame  > svg { color: #e8a23c; } .th-npc-x-metric.m-shame  .th-npc-x-track > i { background: linear-gradient(90deg,#f4c46a,#e0912a); }
 /* 次数（同时是 hover 锚点，走生产 counts 浮窗） */
 .th-npc-x-counts { display: flex; gap: 8px; cursor: default; }
 .th-npc-x-counts.is-zero { opacity: 0.45; }
@@ -11793,17 +11793,17 @@ input[type=range].thw-thr-field { padding:0; accent-color:var(--thw-accent); }
   overflow: hidden;
 }
 .th-npc-x-text:hover { background: rgba(255,245,250,0.92); }
-.x-posture { border-left-color: var(--sky); }
-.x-posture > svg { color: var(--accent-blue); }
-.x-body    { border-left-color: var(--game-rose); }
-.x-thought {
+.th-npc-x-text.x-posture { border-left-color: var(--sky); }
+.th-npc-x-text.x-posture > svg { color: var(--accent-blue); }
+.th-npc-x-text.x-body    { border-left-color: var(--game-rose); }
+.th-npc-x-text.x-thought {
   border-left-color: var(--lav);
   font-style: italic;
   background: linear-gradient(135deg, rgba(245,240,255,0.8), rgba(255,250,253,0.7));
 }
-.x-thought > svg { color: var(--accent-lav); }
-.x-desire  { border-left-color: var(--game-gold); }
-.x-desire > svg { color: var(--game-gold); }
+.th-npc-x-text.x-thought > svg { color: var(--accent-lav); }
+.th-npc-x-text.x-desire  { border-left-color: var(--game-gold); }
+.th-npc-x-text.x-desire > svg { color: var(--game-gold); }
 
 /* 状态 / 穿着摘要行 */
 .th-npc-x-row { display: flex; align-items: flex-start; gap: 7px; }

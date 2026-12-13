@@ -61,37 +61,6 @@ export function buildEcoDirective(specs: EcoSpec[], header = '生态浓度执行
 
 export const ECO_SCALE_HINT = '滑杆 0–100：0 关闭 · 1–35 偏淡 · 36–65 标准 · 66–85 偏浓 · 86–100 极浓';
 
-/** 统一渲染生态滑条行（兼容现有多种样式前缀） */
-export function renderEcoSliderRow(opts: {
-  label: string;
-  value: unknown;
-  fallback?: number;
-  cls: string;
-  sliderCls?: string;
-  rowCls?: string;
-  valCls?: string;
-  hint?: string;
-}): string {
-  const v = normEco(opts.value, opts.fallback ?? 50);
-  const rowCls = opts.rowCls || 'thw-set-row thw-set-slider';
-  const sliderCls = opts.sliderCls || 'thw-range';
-  const valCls = opts.valCls || 'thw-val';
-  const titleAttr = opts.hint ? ` title="${esc(opts.hint)}"` : '';
-  return `<div class="${rowCls}"${titleAttr}>
-    <div class="thw-slider-hd"><span>${esc(opts.label)}</span><b class="${valCls}">${ecoValueText(v)}</b></div>
-    <input type="range" min="${ECO_MIN}" max="${ECO_MAX}" step="${ECO_STEP}" class="${sliderCls} ${opts.cls}" value="${v}">
-  </div>`;
-}
-
-/** 同步某个滑条同组数值展示文本（用于 input 实时联动） */
-export function syncEcoSliderLabel(input: HTMLInputElement): number {
-  const v = normEco(input.value);
-  const row = input.closest('.thw-set-slider, .thw-fan-slider-row, .thw-fm-slider-row, .thw-zui-slider-row, .thw-xmly-slider-row, .thw-wb-slider-row, .thw-tx-slider-row') || input.parentElement;
-  const valEl = row?.querySelector('b, .thw-val, .thw-wb-val, .thw-tx-val');
-  if (valEl) valEl.textContent = ecoValueText(v);
-  return v;
-}
-
 /**
  * 为不设独立社区浓度滑条的 5 个应用（微信/小剧场/世界演化/通话/工作台）
  * 渲染统一、明确的生态生效范围说明卡，避免玩家困惑滑条是否作用于该应用。

@@ -855,15 +855,15 @@ function bindRoot(): void {
     const t = e.target as HTMLElement;
     if (t.classList?.contains('thw-fan-slider')) {
       const lbl = t.parentElement?.querySelector('.thw-fan-slider-val');
-      if (lbl) lbl.textContent = (t as HTMLInputElement).value;
+      if (lbl) lbl.textContent = ecoValueText(normEco((t as HTMLInputElement).value));
     }
   });
   root.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key !== 'Enter') return;
     const t = e.target as HTMLElement;
-    if (t.classList?.contains('thw-fan-cmt-in')) {
+    if (t?.matches?.('input.thw-input')) {
       e.preventDefault();
-      (root.querySelector('[data-fan-cmt-send]') as HTMLElement | null)?.click();
+      (t as HTMLInputElement).blur();
     }
   });
 }

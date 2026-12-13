@@ -916,10 +916,6 @@ export function bindXmlyEmbeddedHost(hostEl: HTMLElement, rerender: () => void):
       if (e.key !== 'Enter') return;
       const t = e.target as HTMLElement;
       if (t.classList?.contains('thw-xmly-search-in')) { e.preventDefault(); render(); }
-      else if (t.classList?.contains('thw-xmly-cmt-in')) {
-        e.preventDefault();
-        (hostEl.querySelector('[data-xm-cmt-send]') as HTMLElement | null)?.click();
-      }
     });
   }
   // 绑定命令式子组件

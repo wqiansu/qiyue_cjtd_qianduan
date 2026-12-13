@@ -1751,7 +1751,7 @@
 .th-status-wrapper .th-nsfw-pill {
   display: inline-flex;
   align-items: center;
-  height: 26px;
+  height: 30px;
   border-radius: 999px;
   border: 1px solid rgba(235, 146, 178, 0.55);
   background: linear-gradient(135deg, #fff2f6, #ffe3ec);

@@ -178,4 +178,20 @@ assert.match(css04, /\.th-modal-label > :is\(i, svg\)/, '04-panels-and-shell.css
 assert.match(read('styles/01-legacy-base.css'), /@container \(max-width: 600px\) \{\s*\.th-main \{ flex-direction: column; \}/, '01-legacy-base.css must stack .th-main vertically via container query below 600px');
 assert.match(read('styles/06-world-apps-and-settings.css'), /\.th-ap-duo\s*\{[\s\S]{0,120}repeat\(auto-fit,\s*minmax\(min\(300px,\s*100%\),\s*1fr\)\)/, '06-world-apps-and-settings.css must intrinsically collapse .th-ap-duo on narrow panels');
 
-console.log('PASS full-audit-fixes: all Batch 1 (P0 + 8 P1), Batch 2 (13 P1), and Batch 3+3b (P2) regression guards verified');
+// ==================== Batch 4 (CSS short-class scoping + P3 & dead-code closure) ====================
+assert.match(read('styles/01-legacy-base.css'), /\.th-doodles \.thd-cat/, '01-legacy-base.css must scope .thd-* under .th-doodles');
+assert.match(read('styles/01-legacy-base.css'), /\.th-npc-x-text\.x-posture/, '01-legacy-base.css must scope .x-* modifiers onto .th-npc-x-text');
+assert.match(read('styles/05-atlas.css'), /\.mk-compass \.cc-plate/, '05-atlas.css must scope .cc-* under .mk-compass');
+assert.match(read('styles/05-atlas.css'), /\.mk-mini \.mm-sea/, '05-atlas.css must scope .mm-* under .mk-mini');
+assert.match(css04, /\.th-tap-modal \.ktag/, '04-panels-and-shell.css must scope .ktag under .th-tap-modal');
+assert.match(css04, /\.th-tap-modal \.td-scope/, '04-panels-and-shell.css must scope .td-* under .th-tap-modal');
+assert.match(css04, /\.th-tap-pv \.pv-sec/, '04-panels-and-shell.css must scope .pv-* under .th-tap-pv');
+assert.doesNotMatch(read('status-bar.html'), /th-menu-mk/, 'status-bar.html must not keep dead th-menu-mk placeholder');
+assert.match(read('Shell.vue'), /const wSign = \(d === 'nw' \|\| d === 'sw'\) \? -1 : 1;/, 'Shell.vue hover snapshot resize wSign must follow dragged corner direction');
+assert.match(read('lib/snap-dock.ts'), /typeof \(t as Node\)\?\.nodeType === 'number'/, 'snap-dock.ts must avoid cross-realm instanceof Node');
+assert.match(read('status-bar-review-ui.ts'), /!Number\.isFinite\(n\)/, 'status-bar-review-ui.ts must validate numeric edit inputs');
+assert.match(read('modules/world/forum.ts'), /t\.classList\?\.contains\('thw-frm-search'\)/, 'forum.ts Enter-to-search must match .thw-frm-search');
+assert.match(read('modules/world/meituan.ts'), /const cap = act < 40 \? 5 : act < 75 \? 10 : 15;/, 'meituan.ts pickRedPacket tiers must align with 0-100 ecoActivity scale');
+assert.doesNotMatch(read('lib/world/eco-kit.ts'), /renderEcoSliderRow|syncEcoSliderLabel/, 'eco-kit.ts must remove dead zero-caller slider helpers');
+
+console.log('PASS full-audit-fixes: all Batch 1 (P0 + 8 P1), Batch 2 (13 P1), Batch 3+3b (P2), and Batch 4 (CSS scope + P3/dead-code) regression guards verified');

@@ -980,13 +980,13 @@
   filter: drop-shadow(0 4px 10px rgba(130, 60, 95, .16));
 }
 .mk-compass svg { width: 100%; height: 100%; overflow: visible; }
-.cc-plate { fill: #fffdfe; stroke: #f0a0c4; stroke-width: 1.2; }
-.cc-ring { fill: none; stroke: #fbd0e2; stroke-width: .7; }
-.cc-star path { fill: #e2628f; }
-.cc-star path.dim { fill: #f5b3cd; }
-.cc-star path.mini { fill: #fde0eb; }
-.cc-hub { fill: #fff; stroke: #e2628f; stroke-width: 1.1; }
-.cc-n { font-family: var(--pw-font-body); font-size: 7.5px; fill: #d9568a; text-anchor: middle; letter-spacing: .1em; }
+.mk-compass .cc-plate { fill: #fffdfe; stroke: #f0a0c4; stroke-width: 1.2; }
+.mk-compass .cc-ring { fill: none; stroke: #fbd0e2; stroke-width: .7; }
+.mk-compass .cc-star path { fill: #e2628f; }
+.mk-compass .cc-star path.dim { fill: #f5b3cd; }
+.mk-compass .cc-star path.mini { fill: #fde0eb; }
+.mk-compass .cc-hub { fill: #fff; stroke: #e2628f; stroke-width: 1.1; }
+.mk-compass .cc-n { font-family: var(--pw-font-body); font-size: 7.5px; fill: #d9568a; text-anchor: middle; letter-spacing: .1em; }
 
 .mk-scale {
   position: absolute;
@@ -1066,12 +1066,12 @@
   background: linear-gradient(160deg, #d8ecff, #b9d8fb);
 }
 .mk-mini svg { width: 100%; height: 82px; display: block; }
-.mm-sea { fill: #d3e8ff; }
-.mm-tint { opacity: .3; }
-.mm-brd { fill: none; stroke: #fffdfe; stroke-width: 6; opacity: .8; }
-.mm-land-ln { fill: none; stroke: #f28cb4; stroke-width: 12; stroke-linejoin: round; opacity: .85; }
-.mm-cur { fill: #e8456f; stroke: #fff; stroke-width: 12; }
-.mm-vp { fill: rgba(255, 72, 124, .06); stroke: #e8456f; stroke-width: 16; rx: 22; }
+.mk-mini .mm-sea { fill: #d3e8ff; }
+.mk-mini .mm-tint { opacity: .3; }
+.mk-mini .mm-brd { fill: none; stroke: #fffdfe; stroke-width: 6; opacity: .8; }
+.mk-mini .mm-land-ln { fill: none; stroke: #f28cb4; stroke-width: 12; stroke-linejoin: round; opacity: .85; }
+.mk-mini .mm-cur { fill: #e8456f; stroke: #fff; stroke-width: 12; }
+.mk-mini .mm-vp { fill: rgba(255, 72, 124, .06); stroke: #e8456f; stroke-width: 16; rx: 22; }
 .mk-stage.card-open .mk-mini,
 .mk-stage.edit .mk-mini { opacity: 0; pointer-events: none; }
 

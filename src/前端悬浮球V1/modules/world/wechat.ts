@@ -1514,7 +1514,6 @@ async function onSettingsClick(t: HTMLElement): Promise<boolean> {
     updateWxSettings({ worldAnchorText: now, worldAnchorTs: Date.now() }); render();
     thToast(`世界时间锚点已同步为「${now}」`, 'success'); return true;
   }
-  if (t.closest('[data-wx-set-wbinject]')) { openSheet({ kind: 'wbInject' }); return true; }
   if (t.closest('[data-wx-set-stickers]')) { openSheet({ kind: 'stickerMgr' }); return true; }
   if (t.closest('[data-wx-set-avatars]')) { openSheet({ kind: 'avatarMgr' }); return true; }
   const promptEdit = t.closest('[data-wx-prompt-edit]') as HTMLElement | null;
