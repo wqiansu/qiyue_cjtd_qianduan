@@ -40,10 +40,36 @@ const read = rel => fs.readFileSync(path.join(v1, rel), 'utf8');
   assert.ok(sa.includes('ensureCijianV2Defaults({ force: true, resetWb: true, wbOnly: true })'), 'Reset worldbook button must pass wbOnly: true');
 }
 
-// 4. P1-2: nsfw-toggle.ts persists auto-detected scope before disabling on non-default cards
+// 4. P1-2 & 2026-12-13 V2 sync: nsfw-toggle.ts persists auto-detected scope + matches latest 35 default entries
 {
   const nt = read('modules/nsfw-toggle.ts');
   assert.match(nt, /if \(!Array\.isArray\(curStore\[before\.book\]\) && before\.scope\.length > 0\)\s*\{\s*setNsfwToggleScope\(before\.book, before\.scope\);\s*\}/, 'toggleNsfwMode must persist auto-detected scope before disabling');
+  const defBlock = nt.match(/export const DEFAULT_NSFW_TOGGLE_ENTRIES: readonly string\[\] = \[([\s\S]*?)\];/);
+  assert.ok(defBlock, 'DEFAULT_NSFW_TOGGLE_ENTRIES must exist');
+  const entries = [...defBlock[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
+  assert.equal(entries.length, 35, 'DEFAULT_NSFW_TOGGLE_ENTRIES must align with 35 enabled V2 NSFW entries');
+  for (const mustHave of [
+    '[DLC]NSFW_总目录',
+    '[DLC]NSFW_技巧_高潮光谱与生理细节',
+    '[DLC]NSFW_玩法_余韵温存与次日清算',
+    '[DLC]NSFW_玩法_真实插曲与微环境',
+    '[DLC]NSFW_玩法_心理攻防与反差',
+    '[DLC]NSFW_玩法_优雅BDSM与桌游引擎',
+    '[DLC]NSFW_玩法_灵术奇幻与感官滤镜',
+  ]) {
+    assert.ok(entries.includes(mustHave), `DEFAULT_NSFW_TOGGLE_ENTRIES missing ${mustHave}`);
+  }
+  for (const mustExclude of [
+    'NSFW档案',
+    '肉体描写规则补充',
+    '[DLC]NSFW_总控与叙事节奏',
+    '[DLC]NSFW_服装与丝袜特写',
+    '[DLC]NSFW_呻吟拟声与淫语对白',
+    '[DLC]NSFW_亲吻与口部侍奉专项',
+  ]) {
+    assert.ok(!entries.includes(mustExclude), `DEFAULT_NSFW_TOGGLE_ENTRIES must exclude default-OFF/base entry ${mustExclude}`);
+  }
+  assert.ok(nt.includes('LEGACY_V1_34_DEFAULT_SET'), 'nsfw-toggle must migrate unmodified legacy 34-entry default scope');
 }
 
 // 5. P1-3: cijian-v2-seed.ts v5 migration + wbOnly + worldbook foreign guard
@@ -132,6 +158,16 @@ for (const rel of [
 ]) {
   const src = read(rel);
   assert.ok(src.includes('safeImgUrl'), `${rel} must use safeImgUrl for rendered image URLs`);
+}
+
+// 12. Pre-release hardening: jsDelivr avatar thumb + lightbox fallback + pinned CDN externals
+{
+  const sbi = read('status-bar-init.ts');
+  assert.ok(sbi.includes("const ROLE_AVATAR_THUMB_BASE = 'https://testingcf.jsdelivr.net/gh/wqiansu/qiyue_cjtd_qianduan@main/"), 'avatar thumbs must default to testingcf.jsdelivr.net');
+  assert.ok(sbi.includes('i.onerror = u && u.startsWith(ROLE_AVATAR_BASE)'), 'showImage must fall back to thumbnail when full LFS avatar fails');
+  const wp = fs.readFileSync(path.join(root, 'webpack.config.ts'), 'utf8');
+  assert.ok(wp.includes("'lucide-static': 'https://testingcf.jsdelivr.net/npm/lucide-static@1.91.0/+esm'"), 'webpack.config.ts must pin lucide-static version');
+  assert.ok(wp.includes("'@floating-ui/dom': 'https://testingcf.jsdelivr.net/npm/@floating-ui/dom@1.8.0/+esm'"), 'webpack.config.ts must pin @floating-ui/dom version');
 }
 
 console.log('PASS floating-v1 sakura audit fixes verified');

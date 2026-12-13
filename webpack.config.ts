@@ -594,6 +594,8 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
       }
       const cdn = {
         sass: 'https://jspm.dev/sass',
+        'lucide-static': 'https://testingcf.jsdelivr.net/npm/lucide-static@1.91.0/+esm',
+        '@floating-ui/dom': 'https://testingcf.jsdelivr.net/npm/@floating-ui/dom@1.8.0/+esm',
       };
       const package_json = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'package.json'), 'utf-8')) as {
         dependencies?: Record<string, string>;

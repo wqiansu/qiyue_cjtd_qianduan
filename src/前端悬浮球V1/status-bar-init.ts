@@ -130,10 +130,11 @@ let rosterMode: 'row'|'card' = 'row';
 
 export function getCurrentStatusData(): Record<string,any>|null { return currentData; }
 // 角色立绘默认头像：33 名 NPC → GitHub 直链（public 仓库 iframe 匿名可加载）。
-// 原图 png 走 LFS media 直链（raw 返回指针文本）；inline 走 512px jpg 缩略图（非 LFS，raw 提供；原图 11-13MB，hover 瞬时窗口载不动）。
+// 原图 png 走 LFS media 直链（raw 返回指针文本）；inline 走 512px jpg 缩略图（非 LFS，优先走 testingcf.jsdelivr.net 国内秒开；原图 11-13MB，hover 瞬时窗口载不动）。
 // 中文目录/文件名已 percent 编码；仅 getter 兜底，不写入持久化变量（防 stat_data 膨胀、LFS 失效后卡死自定义头像）。
 const ROLE_AVATAR_BASE = 'https://media.githubusercontent.com/media/wqiansu/qiyue_cjtd_qianduan/main/src/%E5%89%8D%E7%AB%AF%E6%82%AC%E6%B5%AE%E7%90%83V1/%E8%A7%92%E8%89%B2%E5%9B%BE/';
-const ROLE_AVATAR_THUMB_BASE = 'https://raw.githubusercontent.com/wqiansu/qiyue_cjtd_qianduan/main/src/%E5%89%8D%E7%AB%AF%E6%82%AC%E6%B5%AE%E7%90%83V1/%E8%A7%92%E8%89%B2%E5%9B%BE%E7%BC%A9%E7%95%A5/';
+const ROLE_AVATAR_THUMB_BASE = 'https://testingcf.jsdelivr.net/gh/wqiansu/qiyue_cjtd_qianduan@main/src/%E5%89%8D%E7%AB%AF%E6%82%AC%E6%B5%AE%E7%90%83V1/%E8%A7%92%E8%89%B2%E5%9B%BE%E7%BC%A9%E7%95%A5/';
+const ROLE_AVATAR_THUMB_LEGACY_BASE = 'https://raw.githubusercontent.com/wqiansu/qiyue_cjtd_qianduan/main/src/%E5%89%8D%E7%AB%AF%E6%82%AC%E6%B5%AE%E7%90%83V1/%E8%A7%92%E8%89%B2%E5%9B%BE%E7%BC%A9%E7%95%A5/';
 const ROLE_AVATAR_NAMES = ['伊蕾娜','叶惊霜','唐紫苏','婉音','师瑄瑄','幻琉璃','幽兰','明月歌','星露','晏舒秋','曹艾青','月曦','柳书意','梦清月','沐清雨','泠幽','清惜','玉含霜','白舞','秦筝','竹清清','红雨叶','绯樱','羽柔子','苏墨墨','虞初见','醉扶摇','钟瑾','陆雪琪','雪千璃','顾漫漫','顾雪酥','颜雪薇'];
 function roleAvatarThumbUrl(name: string): string { return ROLE_AVATAR_THUMB_BASE + encodeURIComponent(name) + '.jpg'; }
 export function getAvatarImages(): Record<string,string> {
@@ -144,10 +145,12 @@ export function getAvatarImages(): Record<string,string> {
   for (const n of ROLE_AVATAR_NAMES) { const k = 'npc:' + n; if (!out[k]) out[k] = roleAvatarThumbUrl(n); }
   return out;
 }
-// 点开看大图：默认头像缩略图 URL → 原图 URL（自定义上传 data URL 原样返回）。
+// 点开看大图：默认头像缩略图 URL → 原图 URL（自定义上传 data URL 原样返回；原图失败时在 showImage 回退缩略图）。
 export function getAvatarFullUrl(u: string): string {
-  if (u && u.startsWith(ROLE_AVATAR_THUMB_BASE)) return u.replace(ROLE_AVATAR_THUMB_BASE, ROLE_AVATAR_BASE).replace(/\.jpg$/, '.png');
-  return u || '';
+  if (!u) return '';
+  if (u.startsWith(ROLE_AVATAR_THUMB_BASE)) return u.replace(ROLE_AVATAR_THUMB_BASE, ROLE_AVATAR_BASE).replace(/\.jpg$/, '.png');
+  if (u.startsWith(ROLE_AVATAR_THUMB_LEGACY_BASE)) return u.replace(ROLE_AVATAR_THUMB_LEGACY_BASE, ROLE_AVATAR_BASE).replace(/\.jpg$/, '.png');
+  return u;
 }
 export function getStatusEditMode(): boolean { return isEditMode; }
 // uploadingTarget 模块只写（NPC 头像点击上传），走 setter 防止 import 侧赋值断开引用
@@ -1232,7 +1235,16 @@ function syncTopbarBottom(): void {
 // HTML 转义（ESC_MAP/esc/escAttr）已抽至 ./lib/dom-utils.ts
 export function getAvatarColor(name:string,idx:number):string { if(!avatarColorMap[name]) avatarColorMap[name]=AVATAR_COLORS[idx%AVATAR_COLORS.length]; return avatarColorMap[name]; }
 export function deleteAvatar(t:string){ delete avatarImages[t]; saveImages(); if(t==='user')renderUserAvatar(); else if(currentData)renderNPCGrid(currentData); }
-export function showImage(u:string){ const o=qs('.th-image-overlay'); const i=qs<HTMLImageElement>('.th-image-full'); if(o&&i){i.setAttribute('src',u);o.style.display='flex';} }
+export function showImage(u:string){
+  const o=qs('.th-image-overlay');
+  const i=qs<HTMLImageElement>('.th-image-full');
+  if(!o||!i) return;
+  i.onerror = u && u.startsWith(ROLE_AVATAR_BASE)
+    ? () => { i.onerror = null; i.setAttribute('src', u.replace(ROLE_AVATAR_BASE, ROLE_AVATAR_THUMB_BASE).replace(/\.png$/, '.jpg')); }
+    : null;
+  i.setAttribute('src',u);
+  o.style.display='flex';
+}
 function hideImage(){ const o=qs('.th-image-overlay'); if(o)o.style.display='none'; }
 export function getDotCls(effectOrState:string):string{
   const s=(effectOrState||'').toLowerCase();
