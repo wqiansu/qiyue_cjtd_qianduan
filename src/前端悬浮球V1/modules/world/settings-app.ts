@@ -76,7 +76,7 @@ const APP_DATA_KEYS: { id: string; name: string; keys: string[] }[] = [
   { id: 'diary', name: '日记', keys: ['_th_world_diary_v1'] },
   { id: 'theater', name: '小剧场', keys: ['_th_world_theater_v1'] },
   { id: 'wkb', name: '工作台', keys: ['_th_world_wkb_v1'] },
-  { id: 'evolution', name: '世界演化', keys: ['_th_world_evolution_v1', '_th_world_wstate_v1', '_th_world_places_v1'] },
+  { id: 'evolution', name: '世界演化', keys: ['_th_world_evolution_v1', '_th_world_wstate_v1', '_th_world_places_v1', '_th_world_ledger_v1'] },
 ];
 function wipeAppIcon(id: string): string { return getWorldApp(id)?.icon || 'fa-cube'; }
 const _wipeSel = new Set<string>();  // 勾选待清空的 app id
@@ -1152,17 +1152,17 @@ function bindRoot(): void {
       return;
     }
     if (t.closest('[data-api-add]')) {
-      confirmApiDiscard(() => { const list = addWorldApiPreset('新预设'); _apiSel = list[list.length - 1].name; refreshApiLayout(); });
+      confirmApiDiscard(() => { const list = addWorldApiPreset('新预设'); _apiSel = list[list.length - 1].name; render(); });
       return;
     }
-    if (t.closest('[data-api-activate]')) { const p = readApiForm(); upsertWorldApiPreset(p, _apiSel); setActiveWorldApiName(p.name); _apiSel = p.name; refreshApiLayout(); thToast(`已设为活动预设：${p.name}`, 'success'); return; }
+    if (t.closest('[data-api-activate]')) { const p = readApiForm(); upsertWorldApiPreset(p, _apiSel); setActiveWorldApiName(p.name); _apiSel = p.name; render(); thToast(`已设为活动预设：${p.name}`, 'success'); return; }
     if (t.closest('[data-api-del]')) {
       confirmApiDiscard(() => {
-        void thConfirm({ title: '删除预设', message: `删除「${_apiSel}」？`, danger: true, confirmText: '删除' }).then(ok => { if (ok) { const list = deleteWorldApiPreset(_apiSel); _apiSel = list[0].name; refreshApiLayout(); thToast('已删除', 'success'); } });
+        void thConfirm({ title: '删除预设', message: `删除「${_apiSel}」？`, danger: true, confirmText: '删除' }).then(ok => { if (ok) { const list = deleteWorldApiPreset(_apiSel); _apiSel = list[0].name; render(); thToast('已删除', 'success'); } });
       });
       return;
     }
-    if (t.closest('[data-api-save]')) { const p = readApiForm(); upsertWorldApiPreset(p, _apiSel); _apiSel = p.name; refreshApiLayout(); thToast('已保存预设', 'success'); return; }
+    if (t.closest('[data-api-save]')) { const p = readApiForm(); upsertWorldApiPreset(p, _apiSel); _apiSel = p.name; render(); thToast('已保存预设', 'success'); return; }
     if (t.closest('[data-api-models]')) {
       if (_busy) return; _busy = true; const p = readApiForm();
       void fetchWorldApiModels(p).then(list => {
@@ -1292,6 +1292,8 @@ function bindRoot(): void {
         month: numVal('thw-set-clk-m', getWorldClock().month, 1, 12),
         day: numVal('thw-set-clk-d', getWorldClock().day, 1, 31),
         hour: numVal('thw-set-clk-h', getWorldClock().hour, 0, 23),
+        initialized: true,
+        autoReadFloor: false,
       });
       render(); thToast(`世界时钟已更新：${formatWorldClock()}`, 'success'); return;
     }
@@ -1842,7 +1844,7 @@ function wipeAppData(ids: string[]): { cleared: number; failed: number; messages
     wechat: () => { clearAllChats(); clearAllMoments(); }, forum: clearForum,
     call: clearCall, tangxin: () => { clearTangxin(); clearXmly(); }, bili: clearBili, red: clearRed,
     taobao: clearTaobao, meituan: () => { clearMeituan(); clearFanfan(); }, browser: clearBrowser, cal: clearCal, diary: clearDiary,
-    wkb: () => { clearProducts(); clearCandidates(); }, evolution: () => { clearAllEvolution(); resetWorldState(); resetPlaces(); },
+    wkb: () => { clearProducts(); clearCandidates(); }, evolution: () => { clearAllEvolution(); resetWorldState(); resetPlaces(); restoreWorldRaw('_th_world_ledger_v1', null); },
   };
   for (const id of ids) {
     const def = APP_DATA_KEYS.find(a => a.id === id);

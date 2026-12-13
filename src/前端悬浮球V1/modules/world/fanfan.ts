@@ -1,4 +1,4 @@
-import { esc, escAttr, qs } from '../../lib/dom-utils';
+import { esc, escAttr, qs, safeImgUrl } from '../../lib/dom-utils';
 import { openModal2 } from '../../lib/status-bar-bridge';
 import { phoneShellHtml, startPhoneClock } from '../../lib/world/phone-shell';
 import { iconHtml } from '../../lib/icons';
@@ -341,7 +341,7 @@ function buddyPickerHtml(): string {
   if (!contacts.length) return `<div class="thw-fan-ctpicker"><div class="thw-fan-dim" style="padding:12px">通讯录还没有人。去「设置 App」的通讯录里添加角色，再来这里约饭。</div></div>`;
   if (!pickable.length) return `<div class="thw-fan-ctpicker"><div class="thw-fan-dim" style="padding:12px">通讯录里的人都已加为饭搭子了。</div></div>`;
   return `<div class="thw-fan-ctpicker">${pickable.map(c => `<button class="thw-fan-ctpick" data-fan-ct-pick="${escAttr(c.id)}" type="button">
-    <span class="thw-fan-ctpick-av">${c.avatar ? `<img src="${escAttr(c.avatar)}" alt="">` : esc((c.name || '?').slice(0, 1))}</span>
+    <span class="thw-fan-ctpick-av">${safeImgUrl(c.avatar) ? `<img src="${escAttr(safeImgUrl(c.avatar))}" alt="">` : esc((c.name || '?').slice(0, 1))}</span>
     <span class="thw-fan-ctpick-mid"><b>${esc(c.name)}</b>${c.relationship ? `<small>${esc(c.relationship)}</small>` : ''}${c.persona ? `<span class="thw-fan-ctpick-p">${esc(c.persona.slice(0, 44))}</span>` : ''}</span>
     <span class="thw-fan-ctpick-add">${iconHtml('fa-plus')} 约</span>
   </button>`).join('')}</div>`;

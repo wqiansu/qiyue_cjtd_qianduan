@@ -496,8 +496,19 @@ function ensurePersistRehydrateHook(): void {
     const evOn = (typeof w.eventOn === 'function' ? w.eventOn : null) || (typeof root?.eventOn === 'function' ? root.eventOn : null);
     const events = w.tavern_events || root?.tavern_events;
     if (typeof evOn === 'function' && events?.CHAT_CHANGED) {
-      evOn(events.CHAT_CHANGED, () => { rehydratePersistMounts(); });
+      const handle = evOn(events.CHAT_CHANGED, () => { rehydratePersistMounts(); });
       _persistChatHookBound = true;
+      if (typeof window !== 'undefined') {
+        const cleanup = () => {
+          try {
+            if (typeof handle === 'function') (handle as () => void)();
+            else if (handle && typeof (handle as { stop?: () => void }).stop === 'function') (handle as { stop: () => void }).stop();
+          } catch { /* ignore */ }
+          _persistChatHookBound = false;
+          window.removeEventListener('pagehide', cleanup);
+        };
+        window.addEventListener('pagehide', cleanup);
+      }
     }
   } catch (e) {
     void e;
@@ -715,8 +726,9 @@ function assemble(onlyAppId?: string, opts?: { bypassWbGate?: boolean }): Assemb
         continue;
       }
       const env = renderEnvelope(plan.appId, seg, built);
-      // 历史 'request' 模式统一并入 'persist'（主聊·持续），与注入台 UI 归一口径一致，防止老存档点击挂载报空
+      // 历史 'request' 模式同时并入 'persist'（保老存档兼容）与 'requestBuckets'（使「本应用下一次生成参考」生效）
       if (sel.mode === 'persist' || sel.mode === 'request') pushBucket(persistBuckets, plan.appId, seg.kind, env);
+      if (sel.mode === 'request') pushBucket(requestBuckets, plan.appId, seg.kind, env);
       else if (sel.mode === 'previous-message-tail') pushBucket(tailBuckets, plan.appId, seg.kind, env);
       else if (sel.mode === 'worldbook') {
         out.worldbook.push({

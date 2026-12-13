@@ -317,9 +317,10 @@ register('world.pulse', '世界统一脉搏', oneOfFields({
   places: array(place, 0),
   ripples: array(requiredText('speaker message'), 0),
   clockAdvanceMinutes: number,
-  ledgerUpdates: array(object({ title: nonempty, kind: text, statusText: text, dueDays: number, cycleDays: number, actors: strings(), done: bool, op: text }, ['title']), 0),
+  ledgerUpdates: array(object({ title: nonempty, kind: text, statusText: text, dueDays: number, cycleDays: number, actors: strings(), done: bool, action: text, op: text }, ['title']), 0),
+  lore: object({ category: text, title: nonempty, text: nonempty }, ['title', 'text']),
   dashedLore: array(object({ title: nonempty, text: nonempty, tag: text }, ['title', 'text']), 0),
-}, ['worldState', 'actors', 'places', 'ripples', 'ledgerUpdates', 'dashedLore']), '{worldState?,actors?,places?,ripples?,clockAdvanceMinutes?,ledgerUpdates?,dashedLore?}');
+}, ['worldState', 'actors', 'places', 'ripples', 'ledgerUpdates', 'lore', 'dashedLore']), '{worldState?,actors?,places?,ripples?,clockAdvanceMinutes?,ledgerUpdates?,lore?,dashedLore?}');
 
 register('social.pulse', '全网社区联动脉搏', oneOfFields({
   forum: object({
@@ -330,8 +331,8 @@ register('social.pulse', '全网社区联动脉搏', oneOfFields({
     messages: array(requiredText('speaker text'), 0),
     moments: array(object({ speaker: nonempty, text: nonempty, comments: array(requiredText('speaker text'), 0) }, ['speaker', 'text']), 0),
   }, []),
-  red: array(object({ ...fields('title content author tag'), title: nonempty, content: nonempty, likes: displayNumber }, ['title', 'content']), 0),
-  bili: array(object({ ...fields('title desc up zone'), title: nonempty, views: displayNumber, danmaku: strings() }, ['title']), 0),
+  red: array(oneOfFields({ ...fields('title body content author category coverDesc tag'), title: nonempty, body: text, content: text, topics: strings(), likes: displayNumber }, ['body', 'content']), 0),
+  bili: array(object({ ...fields('title desc up partition zone duration coverDesc'), title: nonempty, views: displayNumber, danmus: strings(), danmaku: strings() }, ['title']), 0),
   diary: object({ author: nonempty, title: text, body: nonempty, mood: text, summary: text, tags: strings() }, ['author', 'body']),
   cal: array(object({ ...fields('dateKey time title note'), title: nonempty }, ['title']), 0),
 }, ['forum', 'wechat', 'red', 'bili', 'diary', 'cal']), '{forum?,wechat?,red?,bili?,diary?,cal?}');

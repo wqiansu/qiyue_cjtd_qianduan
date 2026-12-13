@@ -34,8 +34,12 @@ export const EXTRA_ATTR_COLORS = [
   'linear-gradient(90deg,#f0a8c8,#f8d0e0)',
   'linear-gradient(90deg,#f2b0c8,#f8d0d8)',
 ];
+export const EXTRA_ATTR_SOLID_COLORS = ['#f0a0b8', '#e8a0c0', '#f5b0c0', '#e898b0', '#f0a8c8', '#f2b0c8'];
 export function pickExtraAttrColor(idx: number): string {
   return EXTRA_ATTR_COLORS[idx % EXTRA_ATTR_COLORS.length];
+}
+export function pickExtraAttrSolidColor(idx: number): string {
+  return EXTRA_ATTR_SOLID_COLORS[Math.abs(idx) % EXTRA_ATTR_SOLID_COLORS.length];
 }
 
 // 地点/事件/DLC/储藏间 卡片类别配置（localStorage 覆盖）

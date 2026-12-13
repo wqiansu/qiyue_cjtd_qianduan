@@ -956,35 +956,37 @@ function parseTrack(raw: string): { rider: { name: string; descDesc?: string } |
   return { rider, nodes };
 }
 async function sendRiderMsg(text: string): Promise<void> {
-  if (!_riderOrderId || _busy) return;
+  const orderId = _riderOrderId;
+  if (!orderId || _busy) return;
   if (!isFeatureOn('meituan', 'rider')) { thToast('「骑手对话」已在 API 设置中关闭', 'warn'); return; }
-  const o = getOrder(_riderOrderId); if (!o) return;
-  addRiderChat(_riderOrderId, 'me', text); render();
+  const o = getOrder(orderId); if (!o) return;
   _busy = true;
+  addRiderChat(orderId, 'me', text); render();
   try {
     const hist = (o.riderChat || []).slice(-8).map(m => `${m.who === 'me' ? '我' : '骑手'}：${m.text}`).join('\n');
     const riderCtx = o.rider ? `${o.rider.name}${o.rider.descDesc ? '（' + o.rider.descDesc + '）' : ''}` : '一位正在配送本单的骑手（性别遵循全局性别生态设置）';
     const system = getPromptText('meituan.rider')
-      .replace('{{order}}', orderCtx(o)).replace('{{rider}}', riderCtx).replace('{{history}}', hist).replace('{{userMsg}}', text).replace('{{worldBlock}}', worldBlock()).replace('{{eco}}', ecoDirective());
+      .replace('{{order}}', () => orderCtx(o)).replace('{{rider}}', () => riderCtx).replace('{{history}}', () => hist).replace('{{userMsg}}', () => text).replace('{{worldBlock}}', () => worldBlock()).replace('{{eco}}', () => ecoDirective());
     const out = await callGen('meituan.rider', system + '\n\n请以骑手身份回应。');
     const reply = (out || '').trim();
-    if (reply) addRiderChat(_riderOrderId, 'rider', reply);
-  } catch (e) { console.error('[meituan] rider', e); thToast('骑手没回应', 'error'); }
+    if (reply) addRiderChat(orderId, 'rider', reply);
+  } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[meituan] rider', e); thToast('骑手没回应', 'error'); }
   finally { _busy = false; render(); }
 }
 async function sendServiceMsg(text: string): Promise<void> {
-  if (!_serviceShopId || _busy) return;
+  const shopId = _serviceShopId;
+  if (!shopId || _busy) return;
   if (!isFeatureOn('meituan', 'service')) { thToast('「客服对话」已在 API 设置中关闭', 'warn'); return; }
-  const s = getShop(_serviceShopId); if (!s) return;
-  _serviceLog.push({ who: 'me', text }); render();
+  const s = getShop(shopId); if (!s) return;
   _busy = true;
+  _serviceLog.push({ who: 'me', text }); render();
   try {
     const hist = _serviceLog.slice(-8).map(m => `${m.who === 'me' ? '我' : '客服'}：${m.text}`).join('\n');
-    const system = getPromptText('meituan.service').replace('{{shop}}', `${s.name}（${s.cat}，评分${s.rating}）`).replace('{{history}}', hist).replace('{{userMsg}}', text).replace('{{eco}}', ecoDirective());
+    const system = getPromptText('meituan.service').replace('{{shop}}', () => `${s.name}（${s.cat}，评分${s.rating}）`).replace('{{history}}', () => hist).replace('{{userMsg}}', () => text).replace('{{eco}}', () => ecoDirective());
     const out = await callGen('meituan.service', system + '\n\n请以客服身份回应。');
     const reply = (out || '').trim();
-    if (reply) _serviceLog.push({ who: 'cs', text: reply });
-  } catch (e) { console.error('[meituan] service', e); thToast('客服没回应', 'error'); }
+    if (reply && _serviceShopId === shopId) _serviceLog.push({ who: 'cs', text: reply });
+  } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[meituan] service', e); thToast('客服没回应', 'error'); }
   finally { _busy = false; render(); }
 }
 // 团购券到店核销体验

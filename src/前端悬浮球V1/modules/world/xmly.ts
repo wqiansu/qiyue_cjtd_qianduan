@@ -1005,7 +1005,7 @@ function startTick(): void {
         _sleepLeftSec = p.sleepTimerMin * 60;
         _sleepLastMin = p.sleepTimerMin;
       }
-      _sleepLeftSec = Math.max(0, _sleepLeftSec - p.rate);
+      _sleepLeftSec = Math.max(0, _sleepLeftSec - 1);
       if (_sleepLeftSec <= 0) {
         _sleepLastMin = 0;
         setPlayer({ playing: false, positionSec: _tickPosSec, sleepTimerMin: 0 });
@@ -1075,6 +1075,7 @@ try {
 } catch { /* ignore */ }
 // PLACEHOLDER_XM_EVENTS
 // ==================== 事件 ====================
+let _xmlySearchTimer: ReturnType<typeof setTimeout> | null = null;
 function onInput(e: Event): void {
   const t = e.target as HTMLElement;
   if (t.classList?.contains('thw-xmly-search')) {
@@ -1082,9 +1083,13 @@ function onInput(e: Event): void {
     const inp = t as HTMLInputElement;
     const pos = inp.selectionStart ?? inp.value.length;
     _searchQ = inp.value;
-    render();
-    const nextInp = rootEl()?.querySelector<HTMLInputElement>('.thw-xmly-search');
-    if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch { /* ignore */ } }
+    if (_xmlySearchTimer) clearTimeout(_xmlySearchTimer);
+    _xmlySearchTimer = setTimeout(() => {
+      _xmlySearchTimer = null;
+      render();
+      const nextInp = rootEl()?.querySelector<HTMLInputElement>('.thw-xmly-search');
+      if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch { /* ignore */ } }
+    }, 150);
     return;
   }
   if (t.classList?.contains('thw-xmly-slider')) {

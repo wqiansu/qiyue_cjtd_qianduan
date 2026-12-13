@@ -548,8 +548,10 @@ function refreshAtmosphere(rt: MapRT): void {
   }
 }
 function festivalRegions(mo: number, da: number): Set<string> {
+  const fests = festivalsOn(mo, da);
+  if (!fests.length) return new Set<string>();
   const out = new Set<string>(['hub']);
-  for (const f of festivalsOn(mo, da))
+  for (const f of fests)
     for (const [re, rgs] of FEST_RG) if (re.test(f.category)) rgs.forEach(r => out.add(r));
   return out;
 }
@@ -1125,12 +1127,21 @@ async function goPlace(rt: MapRT, p: MapNode): Promise<void> {
         .__thStatusBarData?.getCurrentData?.() as Record<string, unknown> | undefined;
       if (d) {
         const w = d['世界信息'] as Record<string, unknown> | undefined;
-        if (w) { if (rg) setLeaf(w, '当前所处区域名称', rg); setLeaf(w, '具体位置', p.full); }
         const uk = getUserKey(d as Record<string, any>);
         const u = d[uk] as Record<string, unknown> | undefined;
-        if (u) setLeaf(u, '位置', p.full);
-        saveData(d as Record<string, any>);
-        try { renderCurrent(); } catch { /* ignore */ }
+        const prevRegion = w ? (Array.isArray(w['当前所处区域名称']) ? (w['当前所处区域名称'] as unknown[])[0] : w['当前所处区域名称']) : undefined;
+        const prevSpot = w ? (Array.isArray(w['具体位置']) ? (w['具体位置'] as unknown[])[0] : w['具体位置']) : undefined;
+        const prevUserLoc = u ? (Array.isArray(u['位置']) ? (u['位置'] as unknown[])[0] : u['位置']) : undefined;
+        try {
+          if (w) { if (rg) setLeaf(w, '当前所处区域名称', rg); setLeaf(w, '具体位置', p.full); }
+          if (u) setLeaf(u, '位置', p.full);
+          saveData(d as Record<string, any>);
+          try { renderCurrent(); } catch { /* ignore */ }
+        } catch (saveErr) {
+          if (w) { if (rg && prevRegion !== undefined) setLeaf(w, '当前所处区域名称', String(prevRegion)); if (prevSpot !== undefined) setLeaf(w, '具体位置', String(prevSpot)); }
+          if (u && prevUserLoc !== undefined) setLeaf(u, '位置', String(prevUserLoc));
+          throw saveErr;
+        }
       }
     } catch (e) { void e; thToast('位置没写进变量,只记了日志', 'warn'); }
     logVisit(p.full);

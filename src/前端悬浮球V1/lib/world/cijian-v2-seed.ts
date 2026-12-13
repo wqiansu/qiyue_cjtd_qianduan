@@ -15,8 +15,8 @@ import { readWorldJson, writeWorldJson } from './world-store';
 import { getCurrentCardPrimaryWorldbook, wbEntryKey, parseWbEntryKey } from './worldbook';
 import { getActiveWorldPackId, setActiveWorldPack } from './world-pack';
 import { getGlobalReadConfig, setGlobalReadConfig } from './read-config';
-import { getCatWbKeys, setCatWbKeys } from './world-prompts';
-import { getContacts, getUserContact, upsertContact, type WorldContact } from './contacts';
+import { getCatWbKeys, setCatWbBulk } from './world-prompts';
+import { getContacts, getUserContact, upsertContact, upsertContactsBulk, type WorldContact } from './contacts';
 import { listChats, createChat, deleteChat, getMessages, updateChatSettings, getWxSettings, updateWxSettings } from './wechat-store';
 import { getCallSettings, updateCallSettings } from './call-store';
 import { getForumSettings, updateForumSettings, getBoards, createBoard } from './forum-store';
@@ -170,8 +170,8 @@ const HOME_WORLD_ENTRIES = [...CORE_WORLD_ENTRIES, '[DLC]云顶仙居_家'];
 
 export const CIJIAN_V2_APP_WB_ENTRIES: Record<string, string[]> = {
   readGlobal: CORE_WORLD_ENTRIES,
-  wstate: [...HOME_WORLD_ENTRIES, '万花镜_偶像企划名录', '[DLC]学年历与节庆'],
-  evolution: [...HOME_WORLD_ENTRIES, '万花镜_偶像企划名录', '[DLC]学年历与节庆'],
+  wstate: [...HOME_WORLD_ENTRIES, '万花镜_偶像企划名录', '[DLC]学年历_上半年', '[DLC]学年历_下半年'],
+  evolution: [...HOME_WORLD_ENTRIES, '万花镜_偶像企划名录', '[DLC]学年历_上半年', '[DLC]学年历_下半年'],
   wechat: ['[DLC]云顶仙居_家'],
   call: ['[DLC]云顶仙居_家'],
   forum: ['万花镜_偶像企划名录', '[地点]015秘密八卦茶话室'],
@@ -184,7 +184,7 @@ export const CIJIAN_V2_APP_WB_ENTRIES: Record<string, string[]> = {
   fanfan: ['[地点]002百味集市', '[地点]034百味珍馐坊', '[地点]013云上茶庭', '[地点]066深夜解忧铺'],
   browser: ['万花镜_偶像企划名录', '[地点]010星海书库', '[地点]129灵网主基站塔'],
   theater: ['[DLC]云顶仙居_家', '叙事指南'],
-  cal: ['[DLC]学年历与节庆', '星见丘学园周课表', '万花镜_偶像企划名录'],
+  cal: ['[DLC]学年历_上半年', '[DLC]学年历_下半年', '星见丘学园周课表', '万花镜_偶像企划名录'],
   diary: ['[DLC]云顶仙居_家', '星见丘学园周课表'],
   wkb: ['叙事指南', '[DLC]云顶仙居_家', '万花镜_偶像企划名录'],
 };
@@ -203,16 +203,16 @@ export const CIJIAN_V2_CAT_WB_ENTRIES: Record<string, Record<string, string[]>> 
     情趣内衣: ['[DLC]穿搭套1_情趣款式库', '[DLC]穿搭套1_情趣穿搭生成规则'],
     诱惑制服: ['[DLC]穿搭套1_情趣款式库', '[DLC]穿搭套1_情趣穿搭生成规则'],
     cos写真服: ['[DLC]穿搭套1_情趣款式库', '[DLC]NSFW_服装与丝袜特写'],
-    悦己玩具: ['[DLC]NSFW_道具_插入与震动', '[DLC]NSFW_道具_感官与配件'],
-    情趣道具: ['[DLC]NSFW_道具_插入与震动', '[DLC]NSFW_道具_约束具', '[DLC]NSFW_道具_家具与台架'],
-    束缚调教: ['[DLC]NSFW_道具_约束具', '[DLC]NSFW_道具_家具与台架'],
+    悦己玩具: ['[DLC]NSFW_道具_插入震动', '[DLC]NSFW_道具_感官配件'],
+    情趣道具: ['[DLC]NSFW_道具_插入震动', '[DLC]NSFW_道具_约束具', '[DLC]NSFW_道具_家具台架'],
+    束缚调教: ['[DLC]NSFW_道具_约束具', '[DLC]NSFW_道具_家具台架'],
   },
   red: {
     穿搭: ['[DLC]穿搭套1_普通穿搭生成规则', '[DLC]穿搭套1_衣物构建规则', '[DLC]穿搭套5_服饰设计库'],
     身材管理: ['肉体描写规则补充', '[DLC]偶像企划库_形体之美榜改选'],
     私服内搭: ['[DLC]穿搭套1_情趣穿搭生成规则', '[DLC]穿搭套1_内衣款式库', '[DLC]NSFW_服装与丝袜特写'],
     媚态写真: ['[DLC]穿搭套1_情趣款式库', '[DLC]NSFW_服装与丝袜特写'],
-    悦己好物: ['[DLC]NSFW_道具_插入与震动', '[DLC]NSFW_道具_感官与配件'],
+    悦己好物: ['[DLC]NSFW_道具_插入震动', '[DLC]NSFW_道具_感官配件'],
     姬圈日常: ['霜月仙宗设定', '[DLC]云顶仙居_家'],
   },
   bili: {
@@ -222,19 +222,19 @@ export const CIJIAN_V2_CAT_WB_ENTRIES: Record<string, Record<string, string[]>> 
     声色剧场: ['NSFW档案', '[DLC]NSFW_呻吟拟声与淫语对白', '[DLC]NSFW_亲吻与口部侍奉专项'],
     热舞诱惑: ['[DLC]穿搭套1_情趣款式库', '[DLC]NSFW_服装与丝袜特写'],
     媚惑Cos: ['[DLC]穿搭套1_情趣款式库', '[DLC]NSFW_服装与丝袜特写'],
-    百合美番: ['[DLC]NSFW_双女百合体位与情境', '[DLC]NSFW套17_综合玩法_女性向与女同'],
+    百合美番: ['[DLC]NSFW_体位_双女百合', '[DLC]NSFW套17_综合玩法_女性向与女同'],
   },
   tangxin: {
     ASMR: ['[DLC]NSFW_呻吟拟声与淫语对白', '[DLC]NSFW_亲吻与口部侍奉专项', '[DLC]NSFW套13_服装身体_ASMR'],
     深夜电台: ['[DLC]NSFW_呻吟拟声与淫语对白', 'NSFW档案'],
-    角色扮演: ['[DLC]NSFW_总目录', '[DLC]NSFW_玩法_契约游戏与互动'],
-    私密: ['[DLC]NSFW_双女百合体位与情境', '[DLC]NSFW_服装与丝袜特写'],
+    角色扮演: ['[DLC]NSFW_玩法_契约游戏'],
+    私密: ['[DLC]NSFW_体位_双女百合', '[DLC]NSFW_服装与丝袜特写'],
   },
   xmly: {
     ASMR助眠: ['[DLC]NSFW套13_服装身体_ASMR', '[DLC]NSFW_呻吟拟声与淫语对白'],
     声控福利: ['[DLC]NSFW套13_服装身体_ASMR', '[DLC]NSFW_亲吻与口部侍奉专项'],
     夜谈私语: ['NSFW档案', '[DLC]NSFW_呻吟拟声与淫语对白'],
-    双修引导: ['[DLC]NSFW_双女百合体位与情境', '[DLC]NSFW套17_综合玩法_女性向与女同'],
+    双修引导: ['[DLC]NSFW_体位_双女百合', '[DLC]NSFW套17_综合玩法_女性向与女同'],
     国风音乐: ['[地点]003镜花水月大舞台', '万花镜_偶像企划名录'],
     电台夜话: ['[地点]066深夜解忧铺', '[地点]015秘密八卦茶话室'],
   },
@@ -242,27 +242,27 @@ export const CIJIAN_V2_CAT_WB_ENTRIES: Record<string, Record<string, string[]>> 
     世界观风味: ['[地点]034百味珍馐坊', '[地点]144玉盘珍馐宴'],
     世界观食材: ['[地点]007灵膳百草园', '[地点]070灵露采摘园'],
     世界观丹药: ['[地点]145百药堂', '[地点]149醉魂药榭'],
-    计生情趣: ['[DLC]NSFW_道具_感官与配件', '[DLC]NSFW_道具_插入与震动'],
+    计生情趣: ['[DLC]NSFW_道具_感官配件', '[DLC]NSFW_道具_插入震动'],
     奶茶果茶: ['[地点]013云上茶庭', '[地点]070灵露采摘园'],
     丽人SPA: ['[地点]025百花大浴场', '[地点]032瑶池汤泉'],
   },
   forum: {
     八卦茶话室: ['[地点]015秘密八卦茶话室', '万花镜_偶像企划名录'],
     赛事与打榜区: ['万花镜_偶像企划名录', '[DLC]偶像企划库_冬季总选举速报', '[DLC]偶像企划库_秋季总选举', '[DLC]偶像企划库_岁末灵网大赏'],
-    霜月周刊: ['万花镜_偶像企划名录', '[DLC]学年历与节庆'],
+    霜月周刊: ['万花镜_偶像企划名录', '[DLC]学年历_上半年', '[DLC]学年历_下半年'],
     结社与活动版: ['星见丘学院设定', '[地点]026灵网竞技中心'],
     集市与拼单区: ['[地点]005云端商业街', '[地点]134灵石大超市'],
     风尚与美学版: ['[DLC]穿搭套1_普通穿搭生成规则', '[DLC]穿搭套2_款式总库', '[地点]028云端高定秀场'],
   },
   browser: {
     百科: ['[DLC]世界观设定（严肃版）', '[地点]010星海书库'],
-    头条新闻: ['万花镜_偶像企划名录', '[DLC]学年历与节庆'],
+    头条新闻: ['万花镜_偶像企划名录', '[DLC]学年历_上半年', '[DLC]学年历_下半年'],
     文库: ['[地点]010星海书库', '星见丘学院设定'],
-    蜜窟: ['NSFW档案', '[DLC]NSFW_总目录', '[DLC]NSFW_总控与叙事节奏', '[地点]102万花灵欲阁'],
+    蜜窟: ['NSFW档案', '[DLC]NSFW_总控与叙事节奏', '[地点]102万花灵欲阁'],
     绮文: ['[DLC]NSFW_总控与叙事节奏', '[DLC]文风3_色情叙事技法', '[DLC]NSFW套17_综合玩法_女性向与女同'],
-    欢愉论坛: ['NSFW档案', '[DLC]NSFW_玩法_契约游戏与互动'],
-    姬阁: ['[DLC]NSFW_双女百合体位与情境', '[DLC]NSFW套17_综合玩法_女性向与女同'],
-    悦己阁: ['[DLC]NSFW_道具_插入与震动', '[DLC]NSFW_道具_感官与配件', '[DLC]NSFW_道具_约束具'],
+    欢愉论坛: ['NSFW档案', '[DLC]NSFW_玩法_契约游戏'],
+    姬阁: ['[DLC]NSFW_体位_双女百合', '[DLC]NSFW套17_综合玩法_女性向与女同'],
+    悦己阁: ['[DLC]NSFW_道具_插入震动', '[DLC]NSFW_道具_感官配件', '[DLC]NSFW_道具_约束具'],
   },
   fanfan: {
     热门榜单: ['[地点]002百味集市', '[地点]034百味珍馐坊', '[地点]013云上茶庭', '[地点]066深夜解忧铺'],
@@ -297,6 +297,41 @@ const LEGACY_REMOVED_ENTRIES = new Set([
   '[DLC]NSFW_服装特写',
   '[DLC]NSFW_齁哦呻吟',
   '[DLC]NSFW_口部侍奉拟声与符号规范',
+  '[DLC]NSFW_总目录',
+  '[DLC]学年历与节庆',
+  '[DLC]NSFW_道具_家具与台架',
+  '[DLC]NSFW_道具_感官与配件',
+  '[DLC]NSFW_道具_插入与震动',
+  '[DLC]NSFW_体位_体型差特化',
+  '[DLC]NSFW_体位_俯跪与后入姿态',
+  '[DLC]NSFW_体位_双穴同贯与多插',
+  '[DLC]NSFW_体位_多人同场与轮番',
+  '[DLC]NSFW_体位_屈折与极限开脚',
+  '[DLC]NSFW_体位_常规卧坐与骑乘',
+  '[DLC]NSFW_体位_站立与悬抱姿态',
+  '[DLC]NSFW_体位_绳缚束缚体式',
+  '[DLC]NSFW_体位_非插入与体表摩擦',
+  '[DLC]NSFW_双女百合体位与情境',
+  '[DLC]NSFW_技巧_口腔含吮与深喉吞吐',
+  '[DLC]NSFW_技巧_口舌舔吻与外阴调情',
+  '[DLC]NSFW_技巧_手交握捋与协同',
+  '[DLC]NSFW_技巧_指奸抠探与深层敏感按压',
+  '[DLC]NSFW_技巧_敏感带微操与拍打刺激',
+  '[DLC]NSFW_技巧_胸乳侍奉微观技巧',
+  '[DLC]NSFW_技巧_腔道紧缩与生理诱导',
+  '[DLC]NSFW_技巧_足腿夹磨与织物摩擦',
+  '[DLC]NSFW_技巧_高潮光谱与生理细节',
+  '[DLC]NSFW_玩法_体质体液与自慰开发',
+  '[DLC]NSFW_玩法_场景遮掩与露出',
+  '[DLC]NSFW_玩法_契约游戏与互动',
+  '[DLC]NSFW_玩法_强控惩戒与认知调教',
+  '[DLC]NSFW_玩法_规训羞辱与服从任务',
+  '[DLC]NSFW_玩法_身份反差与伦理',
+  '[DLC]NSFW_玩法_余韵温存与次日清算',
+  '[DLC]NSFW_玩法_真实插曲与微环境',
+  '[DLC]NSFW_玩法_心理攻防与反差',
+  '[DLC]NSFW_玩法_优雅BDSM与桌游引擎',
+  '[DLC]NSFW_玩法_灵术奇幻与感官滤镜',
   '[地点]028天衣云裳阙',
 ]);
 
@@ -386,7 +421,7 @@ export type CijianSeedReport = {
 };
 
 type SeedMark = { version: number; book: string; at: number };
-const CURRENT_SEED_VERSION = 5;
+const CURRENT_SEED_VERSION = 7;
 
 /**
  * 幂等初始化「此间天地V2」默认绑定与活态生态。
@@ -479,7 +514,9 @@ export function ensureCijianV2Defaults(opts?: { force?: boolean; resetWb?: boole
     const evoCfg = getEvoConfig();
     const curRefs = resetWb
       ? []
-      : (evoCfg.globalWbRefs || []).map(r => (oldBook && r.book === oldBook ? { ...r, book } : r));
+      : (evoCfg.globalWbRefs || [])
+          .filter(r => !LEGACY_REMOVED_ENTRIES.has(String(r?.name || '').trim()))
+          .map(r => (oldBook && r.book === oldBook ? { ...r, book } : r));
     const seen = new Set(curRefs.map(r => r.name));
     const nextRefs: EvoWbRef[] = [...curRefs];
     for (const entryName of CIJIAN_V2_APP_WB_ENTRIES.evolution) {
@@ -492,15 +529,17 @@ export function ensureCijianV2Defaults(opts?: { force?: boolean; resetWb?: boole
     report.appWbBound++;
   } catch (e) { void e; }
 
-  // 5. 分类/分区级默认世界书绑定（增量保留手动条目）
+  // 5. 分类/分区级默认世界书绑定（增量保留手动条目；单次批量落盘，避免 59 次同步 JSON 写放大）
   try {
+    const catUpdates: Array<{ appId: string; catName: string; keys: string[] }> = [];
     for (const [appId, catMap] of Object.entries(CIJIAN_V2_CAT_WB_ENTRIES)) {
       for (const [catName, entries] of Object.entries(catMap)) {
         const next = mergeUniqueKeys(getCatWbKeys(appId, catName), toKeys(book, entries), resetWb, oldBook);
-        setCatWbKeys(appId, catName, next);
+        catUpdates.push({ appId, catName, keys: next });
         report.catWbBound++;
       }
     }
+    setCatWbBulk(catUpdates);
   } catch (e) { void e; }
 
   // 6-10 & 12: 仅重置世界书映射（wbOnly）时跳过联系人/群聊/地址/论坛/日历重建，严格保留玩家自定义内容
@@ -542,19 +581,20 @@ export function ensureCijianV2Defaults(opts?: { force?: boolean; resetWb?: boole
     }
   } catch (e) { void e; }
 
-  // 7. 全部 33 位仙主导入统一通讯录 + 自动绑定各自「角色档案X_姓名」
+  // 7. 全部 33 位仙主导入统一通讯录 + 自动绑定各自「角色档案X_姓名」（单次批量落盘）
   const contactByName = new Map<string, WorldContact>();
   try {
     const existing = getContacts();
     for (const c of existing) {
       if (!c.isUser && c.name) contactByName.set(c.name, c);
     }
+    const batchContacts: Array<Partial<WorldContact> & { name: string; source: 'charcard' | WorldContact['source'] }> = [];
     for (const imm of CIJIAN_V2_IMMORTALS) {
       const wbKey = wbEntryKey(book, imm.wbEntry);
       const hit = contactByName.get(imm.name);
       if (hit) {
         const nextWb = mergeUniqueKeys(hit.wbKeys, [wbKey], resetWb, oldBook);
-        const updated = upsertContact({
+        batchContacts.push({
           id: hit.id,
           source: hit.source,
           name: hit.name,
@@ -567,10 +607,9 @@ export function ensureCijianV2Defaults(opts?: { force?: boolean; resetWb?: boole
           note: hit.note || imm.identity,
           wbKeys: nextWb,
         });
-        contactByName.set(imm.name, updated);
         report.contactsUpdated++;
       } else {
-        const created = upsertContact({
+        batchContacts.push({
           source: 'charcard',
           sourceRef: `cijian_v2:immortal:${imm.idx}`,
           name: imm.name,
@@ -583,9 +622,11 @@ export function ensureCijianV2Defaults(opts?: { force?: boolean; resetWb?: boole
           note: imm.identity,
           wbKeys: [wbKey],
         });
-        contactByName.set(imm.name, created);
         report.contactsAdded++;
       }
+    }
+    for (const saved of upsertContactsBulk(batchContacts)) {
+      if (saved.name) contactByName.set(saved.name, saved);
     }
   } catch (e) { void e; }
 

@@ -202,16 +202,16 @@ export function buildWorldStateSummary(s: {
       }).join('、')}`);
     }
   }
-  // 后台线索：跳过 hidden；trace 仅展示 publicTrace；高热度优先，最多 4 条
+  // 后台线索：跳过 hidden 及无公开端倪的 trace；trace 仅展示 publicTrace；高热度优先，最多 4 条
   if (on('thread')) {
     const th = (s.threads || [])
-      .filter(t => !(t as any).stall && (t as any).visibility !== 'hidden')
+      .filter(t => !(t as any).stall && (t as any).visibility !== 'hidden' && ((t as any).visibility !== 'trace' || !!(t as any).publicTrace))
       .sort((a, b) => b.heat - a.heat)
       .slice(0, 4);
     th.forEach(t => {
       const vis = (t as any).visibility;
       const trace = (t as any).publicTrace;
-      const body = vis === 'trace' && trace ? `外溢端倪：${trace}` : t.desc;
+      const body = vis === 'trace' ? `外溢端倪：${trace}` : t.desc;
       lines.push(`· 进行中：「${t.name}」(${t.stage}) ${body}`);
     });
   }

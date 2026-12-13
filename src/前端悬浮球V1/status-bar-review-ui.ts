@@ -281,7 +281,7 @@ export function bindReviewDrawer(deps: ReviewDrawerDeps): void {
     const onEditEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
     };
-    __doc.addEventListener('keydown', onEditEsc, true);
+    __doc.addEventListener('keydown', onEditEsc, { capture: true, signal: deps.sigOpt()?.signal });
     qsRoot('.th-review-edit-cancel', overlay)?.addEventListener('click', close);
     qsRoot('.th-review-edit-confirm', overlay)?.addEventListener('click', async () => {
       const newValRaw = input?.value ?? '';

@@ -40,26 +40,30 @@ const read = rel => fs.readFileSync(path.join(v1, rel), 'utf8');
   assert.ok(sa.includes('ensureCijianV2Defaults({ force: true, resetWb: true, wbOnly: true })'), 'Reset worldbook button must pass wbOnly: true');
 }
 
-// 4. P1-2 & 2026-12-13 V2 sync: nsfw-toggle.ts persists auto-detected scope + matches latest 35 default entries
+// 4. P1-2 & 2026-12-13 V2 sync: nsfw-toggle.ts persists auto-detected scope + matches latest 45 split/short green default entries
 {
   const nt = read('modules/nsfw-toggle.ts');
   assert.match(nt, /if \(!Array\.isArray\(curStore\[before\.book\]\) && before\.scope\.length > 0\)\s*\{\s*setNsfwToggleScope\(before\.book, before\.scope\);\s*\}/, 'toggleNsfwMode must persist auto-detected scope before disabling');
   const defBlock = nt.match(/export const DEFAULT_NSFW_TOGGLE_ENTRIES: readonly string\[\] = \[([\s\S]*?)\];/);
   assert.ok(defBlock, 'DEFAULT_NSFW_TOGGLE_ENTRIES must exist');
   const entries = [...defBlock[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
-  assert.equal(entries.length, 35, 'DEFAULT_NSFW_TOGGLE_ENTRIES must align with 35 enabled V2 NSFW entries');
+  assert.equal(entries.length, 45, 'DEFAULT_NSFW_TOGGLE_ENTRIES must align with 45 enabled V2 green NSFW entries');
   for (const mustHave of [
-    '[DLC]NSFW_总目录',
-    '[DLC]NSFW_技巧_高潮光谱与生理细节',
-    '[DLC]NSFW_玩法_余韵温存与次日清算',
-    '[DLC]NSFW_玩法_真实插曲与微环境',
-    '[DLC]NSFW_玩法_心理攻防与反差',
-    '[DLC]NSFW_玩法_优雅BDSM与桌游引擎',
-    '[DLC]NSFW_玩法_灵术奇幻与感官滤镜',
+    '[DLC]NSFW_技巧_高潮细节',
+    '[DLC]NSFW_玩法_事后余韵',
+    '[DLC]NSFW_玩法_日常插曲',
+    '[DLC]NSFW_玩法_心理攻防',
+    '[DLC]NSFW_玩法_优雅支配',
+    '[DLC]NSFW_玩法_桌游雅戏',
+    '[DLC]NSFW_玩法_灵术滤镜',
+    '[DLC]NSFW_玩法_替身幻阵',
+    '[DLC]NSFW_玩法_女性自慰',
+    '[DLC]NSFW_体位_双女百合',
   ]) {
     assert.ok(entries.includes(mustHave), `DEFAULT_NSFW_TOGGLE_ENTRIES missing ${mustHave}`);
   }
   for (const mustExclude of [
+    '[DLC]NSFW_总目录',
     'NSFW档案',
     '肉体描写规则补充',
     '[DLC]NSFW_总控与叙事节奏',
@@ -67,16 +71,20 @@ const read = rel => fs.readFileSync(path.join(v1, rel), 'utf8');
     '[DLC]NSFW_呻吟拟声与淫语对白',
     '[DLC]NSFW_亲吻与口部侍奉专项',
   ]) {
-    assert.ok(!entries.includes(mustExclude), `DEFAULT_NSFW_TOGGLE_ENTRIES must exclude default-OFF/base entry ${mustExclude}`);
+    assert.ok(!entries.includes(mustExclude), `DEFAULT_NSFW_TOGGLE_ENTRIES must exclude removed/default-OFF/base entry ${mustExclude}`);
   }
   assert.ok(nt.includes('LEGACY_V1_34_DEFAULT_SET'), 'nsfw-toggle must migrate unmodified legacy 34-entry default scope');
+  assert.ok(nt.includes('LEGACY_V2_35_DEFAULT_SET'), 'nsfw-toggle must migrate legacy 35-entry scope containing deleted 总目录');
+  assert.ok(nt.includes('LEGACY_V2_34_DEFAULT_SET'), 'nsfw-toggle must migrate pre-split 34-entry green scope');
 }
 
-// 5. P1-3: cijian-v2-seed.ts v5 migration + wbOnly + worldbook foreign guard
+// 5. P1-3: cijian-v2-seed.ts v7 migration + wbOnly + worldbook foreign guard
 {
   const seed = read('lib/world/cijian-v2-seed.ts');
   const wb = read('lib/world/worldbook.ts');
-  assert.ok(seed.includes('const CURRENT_SEED_VERSION = 5;'), 'cijian-v2-seed version must be bumped to 5');
+  assert.ok(seed.includes('const CURRENT_SEED_VERSION = 7;'), 'cijian-v2-seed version must be bumped to 7');
+  assert.ok(seed.includes("'[DLC]NSFW_总目录'"), 'deleted 总目录 entry must be in legacy cleanup set');
+  assert.ok(seed.includes("'[DLC]学年历与节庆'"), 'split calendar entry must be in legacy cleanup set');
   assert.ok(seed.includes("'[地点]028天衣云裳阙'"), 'renamed old place entry must be in legacy cleanup set');
   assert.ok(seed.includes('export function isCijianV2ActiveCard(): boolean'), 'isCijianV2ActiveCard must be exported');
   assert.ok(seed.includes('if (wbOnly) {'), 'ensureCijianV2Defaults must support wbOnly reset path');
@@ -140,7 +148,7 @@ const read = rel => fs.readFileSync(path.join(v1, rel), 'utf8');
   assert.ok(tx.includes('if (ke.isComposing || ke.keyCode === 229) return;'), 'tangxin Enter-to-send must guard IME composition');
   assert.ok(tx.includes('function fillPromptVars('), 'tangxin must use single-pass fillPromptVars');
   assert.ok(sh.includes('@compositionend="onTapInput"'), 'Shell.vue Tap search must handle compositionend');
-  assert.ok(sh.includes("hostWindow.document?.querySelector('.th-dlg-overlay')"), 'Shell.vue onTapKeydown must yield to upper th-dlg-overlay');
+  assert.ok(/hostWindow\.document\?\.querySelector\(['"]\.th-dlg-overlay(?::not\(\[aria-hidden="true"\]\))?['"]\)/.test(sh), 'Shell.vue onTapKeydown must yield to upper th-dlg-overlay');
   assert.ok(dw.includes('getWStateConfig().spoilerFree !== false'), 'desktop widget must respect spoilerFree');
   assert.ok(dw.includes('getWalletSyncPrefs().followMvuMoney'), 'desktop widget wallet must sync MVU balance when enabled');
   assert.ok(ws.includes("const calHeroCard = showSec('season') && s.calendar"), 'world-state calendar hero card must respect season toggle');

@@ -97,19 +97,34 @@ export function installHScroll(doc: Document): () => void {
   };
 
   // 只在插件自身容器上挂 { passive: false } 的 wheel 监听，避免阻塞宿主 SillyTavern 主聊天滚动合成线程
-  const wheelHosts = Array.from(doc.querySelectorAll<HTMLElement>('.th-fab-panel,.th-modal-overlay,.th-modal-overlay-2'));
-  const hostsToBind: EventTarget[] = wheelHosts.length ? wheelHosts : [doc];
-  for (const h of hostsToBind) h.addEventListener('wheel', onWheel, { passive: false });
+  const boundHosts = new Set<EventTarget>();
+  const attachHosts = () => {
+    const wheelHosts = Array.from(doc.querySelectorAll<HTMLElement>('.th-fab-panel,.th-modal-overlay,.th-modal-overlay-2'));
+    for (const h of wheelHosts) {
+      if (boundHosts.has(h)) continue;
+      boundHosts.add(h);
+      h.addEventListener('wheel', onWheel, { passive: false });
+    }
+  };
+  attachHosts();
+  (doc as any).__thHScrollAttach = attachHosts;
   doc.addEventListener('pointerdown', onPointerDown, true);
   doc.addEventListener('click', onClick, true);
   view.addEventListener('blur', end);
 
   return () => {
     end();
-    for (const h of hostsToBind) h.removeEventListener('wheel', onWheel);
+    for (const h of boundHosts) h.removeEventListener('wheel', onWheel);
+    boundHosts.clear();
     doc.removeEventListener('pointerdown', onPointerDown, true);
     doc.removeEventListener('click', onClick, true);
     view.removeEventListener('blur', end);
+    delete (doc as any).__thHScrollAttach;
     delete (doc as any).__thHScrollReady;
   };
+}
+
+/** 在异步挂载 .th-modal-overlay / .th-modal-overlay-2 后补绑滚轮横滑宿主（幂等 O(1)） */
+export function attachHScrollHosts(doc?: Document | null): void {
+  try { (doc as any)?.__thHScrollAttach?.(); } catch { /* ignore */ }
 }

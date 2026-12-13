@@ -847,8 +847,16 @@ export function openAppearanceSettings(): void {
 }
 
 function repaint(s: AppearanceSettings): void {
-  const body = qs('.th-modal-body-2');
-  if (body) body.innerHTML = renderBody(s);
+  const body = qs<HTMLElement>('.th-modal-body-2');
+  if (!body) return;
+  const advOpen = Boolean(body.querySelector<HTMLDetailsElement>('.th-ap-adv')?.open);
+  const prevScroll = body.scrollTop;
+  body.innerHTML = renderBody(s);
+  if (advOpen) {
+    const adv = body.querySelector<HTMLDetailsElement>('.th-ap-adv');
+    if (adv) adv.open = true;
+  }
+  body.scrollTop = prevScroll;
 }
 function commit(s: AppearanceSettings, needRepaint = false): void {
   applyAppearance(s);
@@ -862,8 +870,9 @@ function bindAppearance(): void {
   body.dataset.apBound = '1';
 
   body.addEventListener('click', ev => {
-    const s = _apState;
     const t = ev.target as HTMLElement;
+    if (!t || !t.closest('.th-ap-wrap')) return;
+    const s = _apState;
 
     const accent = t.closest('[data-ap-accent]') as HTMLElement | null;
     if (accent) {
@@ -1012,8 +1021,9 @@ function bindAppearance(): void {
 
   /* 滑块：三个都是「拖动即时生效 + 只更新数字标签」，不整块重绘（避免拖动中被重绘打断） */
   body.addEventListener('input', ev => {
-    const s = _apState;
     const t = ev.target as HTMLElement;
+    if (!t || !t.closest('.th-ap-wrap')) return;
+    const s = _apState;
     if (t.matches('[data-ap-slider]')) {
       const key = t.getAttribute('data-ap-slider') || '';
       const v = Number((t as HTMLInputElement).value);
@@ -1034,16 +1044,11 @@ function bindAppearance(): void {
       qsa('.th-ap-sw-pick').forEach(b => b.classList.add('on'));
       return;
     }
-    if (t.matches('[data-ap-toggle]')) {
-      const k = t.getAttribute('data-ap-toggle');
-      if (k === 'mist') s.mist = (t as HTMLInputElement).checked;
-      if (k === 'glow') s.glow = (t as HTMLInputElement).checked;
-      flushAppearanceSave();
-    }
   });
   body.addEventListener('change', ev => {
-    const s = _apState;
     const t = ev.target as HTMLElement;
+    if (!t || !t.closest('.th-ap-wrap')) return;
+    const s = _apState;
     if (t.matches('[data-ap-toggle]')) {
       const k = t.getAttribute('data-ap-toggle');
       if (k === 'mist') s.mist = (t as HTMLInputElement).checked;
@@ -1063,5 +1068,5 @@ registerCenterPage('appearance', openAppearanceSettings);
 
 /** 供其它模块读取当前强调色（比如生成占位图时对齐主题） */
 export function currentAccent(): string {
-  return normAccent(loadSettings().accent);
+  return normAccent(_apState.accent || loadSettings().accent);
 }

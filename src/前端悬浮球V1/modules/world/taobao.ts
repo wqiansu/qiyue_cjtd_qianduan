@@ -1121,19 +1121,20 @@ function parseLogiNodes(raw: string): string[] {
   return [];
 }
 async function sendServiceMsg(text: string): Promise<void> {
-  if (_busy || !_serviceShopId) return;
+  const shopId = _serviceShopId;
+  if (_busy || !shopId) return;
   if (!isFeatureOn('taobao', 'service')) { thToast('「客服对话」生成已在 API 设置中关闭', 'warn'); return; }
   _serviceLog.push({ who: 'me', text });
   _busy = true; render();
   try {
-    const sh = getShop(_serviceShopId);
+    const sh = getShop(shopId);
     const history = _serviceLog.slice(-8).map(m => `${m.who === 'me' ? '我' : '客服'}：${m.text}`).join('\n');
     const system = getPromptText('taobao.service')
-      .replace('{{product}}', sh ? `店铺：${sh.name}（${sh.type}，评分${sh.rating}）` : '某店铺')
-      .replace('{{history}}', history).replace('{{userMsg}}', text).replace('{{eco}}', ecoDirective());
+      .replace('{{product}}', () => (sh ? `店铺：${sh.name}（${sh.type}，评分${sh.rating}）` : '某店铺'))
+      .replace('{{history}}', () => history).replace('{{userMsg}}', () => text).replace('{{eco}}', () => ecoDirective());
     const out = (await callGen('taobao.service', system)).trim().replace(/^["']|["']$/g, '');
-    _serviceLog.push({ who: 'cs', text: out || '亲亲～客服暂时不在哦，稍后回复您～' });
-  } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[taobao] service', e); _serviceLog.push({ who: 'cs', text: '（客服连接失败，请检查 API 设置）' }); }
+    if (_serviceShopId === shopId) _serviceLog.push({ who: 'cs', text: out || '亲亲～客服暂时不在哦，稍后回复您～' });
+  } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[taobao] service', e); if (_serviceShopId === shopId) _serviceLog.push({ who: 'cs', text: '（客服连接失败，请检查 API 设置）' }); }
   finally { _busy = false; render(); }
 }
 

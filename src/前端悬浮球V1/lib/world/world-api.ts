@@ -272,10 +272,17 @@ function getFn<T = any>(name: string): T | null {
   } catch (e) { void e; }
   return null;
 }
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label}超时（>${Math.round(ms / 1000)}s）`)), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => { if (timer) clearTimeout(timer); });
+}
 export async function fetchWorldApiModels(preset: WorldApiPreset): Promise<string[]> {
   const fn = getFn<(cfg: { apiurl: string; key?: string }) => Promise<string[]>>('getModelList');
   if (!fn || !preset.apiurl) return [];
-  try { return (await fn({ apiurl: preset.apiurl, key: preset.key || undefined })) || []; }
+  try { return (await withTimeout(fn({ apiurl: preset.apiurl, key: preset.key || undefined }), 20_000, '拉取模型列表')) || []; }
   catch (e) { void e; return []; }
 }
 // 连接测试：用指定预设发一句 ping。成功返回回复文本，失败 throw。
@@ -285,7 +292,11 @@ export async function testWorldApi(preset: WorldApiPreset): Promise<string> {
   if (!preset.apiurl) throw new Error('请先填写 Base URL');
   const c: WorldCustomApi = { source: preset.source, apiurl: preset.apiurl, model: preset.model };
   if (preset.key) c.key = preset.key;
-  const ret = await gen({ ordered_prompts: [{ role: 'user', content: 'ping' }], should_silence: true, custom_api: c });
+  const ret = await withTimeout(
+    gen({ ordered_prompts: [{ role: 'user', content: 'ping' }], should_silence: true, custom_api: c }),
+    30_000,
+    '连接测试',
+  );
   const rawText = typeof ret === 'string' ? ret : JSON.stringify(ret);
   const cleaned = rawText
     .replace(/<!--\s*<(?:think|thinking|thought|reasoning|think_nya|scratchpad)\b[^>]*>[\s\S]*?<\/(?:think|thinking|thought|reasoning|think_nya|scratchpad)>\s*-->/gi, '')

@@ -5,6 +5,7 @@ import { getRoot } from '../../lib/tavern-api';
 import { wbEntryKey, parseWbEntryKey, loadEntriesCached } from '../../lib/world/worldbook';
 import { wbPickerHtml } from '../../lib/world/wb-picker';
 import { isEvolutionLocked } from '../../lib/world/evolution-snapshot';
+import { getWStateConfig } from '../../lib/world/world-state-store';
 import {
   type EvoEntry, type EvoWbRef, type EvoActor, type EvoEventKind, type EvoReflow,
   getActors, getActor, getEvoConfig, GROWTH_KIND_LABEL, EVO_TONES, getEvoTone, GOAL_STAGES,
@@ -129,12 +130,14 @@ function returnNudgeHtml(): string {
 // 火候条：把 goals 的 stage 渲染成小进度点
 function goalPipsHtml(a: EvoActor): string {
   if (a.source === 'world') return ''; // 世界背景线不展示「惦记的事」火候
+  const hideSecret = getWStateConfig().spoilerFree !== false;
   const active = (a.goals || []).filter(g => !g.resolved).slice(0, 3);
   if (!active.length) return '';
   return `<div class="thw-evo-goals">${active.map(g => {
     const lock = g.secret ? `<span class="thw-evo-goal-lock" title="私密盘算">${iconHtml('fa-lock')}</span>` : '';
     const pips = GOAL_STAGES.map((_, i) => `<i class="thw-evo-pip${i <= g.stage ? ' on' : ''}"></i>`).join('');
-    return `<div class="thw-evo-goal" title="${esc(GOAL_STAGES[g.stage] || '')}">${lock}<span class="thw-evo-goal-tx">${esc(g.text.slice(0, 18))}</span><span class="thw-evo-pips">${pips}</span></div>`;
+    const label = g.secret && hideSecret ? '（私密盘算·防剧透已隐）' : g.text.slice(0, 18);
+    return `<div class="thw-evo-goal" title="${esc(GOAL_STAGES[g.stage] || '')}">${lock}<span class="thw-evo-goal-tx">${esc(label)}</span><span class="thw-evo-pips">${pips}</span></div>`;
   }).join('')}</div>`;
 }
 
@@ -459,8 +462,9 @@ export function renderEvoDetailHtml(actorId: string, busy: boolean): string {
     goalsCard = brewBody ? `<div class="thw-evo-ins-card"><div class="thw-evo-ins-h">${iconHtml('fa-flag')} 这条线在酝酿的大事</div>
       <div class="thw-evo-ins-b">${brewBody}</div></div>` : '';
   } else {
+    const hideSecret = getWStateConfig().spoilerFree !== false;
     goalsCard = `<div class="thw-evo-ins-card"><div class="thw-evo-ins-h" style="display:flex;justify-content:space-between;align-items:center"><span>${iconHtml('fa-bullseye')} ta 此刻惦记的事</span><button class="th-ws-iop" data-evo-goal-add="${esc(a.id)}" type="button" title="手工添加目标">${iconHtml('fa-plus')}</button></div>
-    <div class="thw-evo-ins-b">${goals.length ? goals.map(g => `<div class="thw-evo-igoal" style="display:flex;align-items:center;gap:5px">${g.secret ? iconHtml('fa-lock') + ' ' : ''}<span style="flex:1">${esc(g.text)}</span><em>${esc(GOAL_STAGES[g.stage] || '')}</em><button class="th-ws-iop" data-evo-goal-done="${esc(a.id)}:${esc(g.id)}" type="button" title="标记了结">${iconHtml('fa-check')}</button><button class="th-ws-iop th-ws-iop-del" data-evo-goal-del="${esc(a.id)}:${esc(g.id)}" type="button" title="删除">${iconHtml('fa-xmark')}</button></div>`).join('') : '<span class="thw-evo-dim">暂无目标，点右上角 + 可手工添加</span>'}</div></div>`;
+    <div class="thw-evo-ins-b">${goals.length ? goals.map(g => `<div class="thw-evo-igoal" style="display:flex;align-items:center;gap:5px">${g.secret ? iconHtml('fa-lock') + ' ' : ''}<span style="flex:1">${esc(g.secret && hideSecret ? '（私密盘算·防剧透模式已隐去）' : g.text)}</span><em>${esc(GOAL_STAGES[g.stage] || '')}</em><button class="th-ws-iop" data-evo-goal-done="${esc(a.id)}:${esc(g.id)}" type="button" title="标记了结">${iconHtml('fa-check')}</button><button class="th-ws-iop th-ws-iop-del" data-evo-goal-del="${esc(a.id)}:${esc(g.id)}" type="button" title="删除">${iconHtml('fa-xmark')}</button></div>`).join('') : '<span class="thw-evo-dim">暂无目标，点右上角 + 可手工添加</span>'}</div></div>`;
   }
   const rels = a.relations || [];
   const relCard = `<div class="thw-evo-ins-card"><div class="thw-evo-ins-h" style="display:flex;justify-content:space-between;align-items:center"><span>${iconHtml('fa-link')} 关系网</span><button class="th-ws-iop" data-evo-rel-add="${esc(a.id)}" type="button" title="手工添加关系">${iconHtml('fa-plus')}</button></div>

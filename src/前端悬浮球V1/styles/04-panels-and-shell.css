@@ -4267,8 +4267,7 @@ select.th-edit-select:focus {
   border-radius: 0 0 20px 20px;
 }
 .th-modal-body-2:has(.th-edit-actions) { padding-bottom: 0; }
-body:has(.th-modal-overlay[style*="flex"]) .th-loc-hover-tip,
-body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
+body.th-modal-open .th-loc-hover-tip {
   display: none !important;
 }
 
@@ -4607,7 +4606,7 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
    改造后：单色细线 + 一层柔影；表头纯白；时段覆盖层保留但降为 8% 的单色，
    只起「明暗提示」作用，不再换色相。
    ══════════════════════════════════════════════════════════════════════════ */
-.th-fab-dock .th-fab-snap {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap {
   background: var(--pw-surface, #fffdfe);
   border: 1px solid var(--pw-line, #f2ebf0);
   border-radius: 18px;
@@ -4618,36 +4617,36 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
 }
 /* 卡顶那条彩虹线：改成「只在顶部 2px 出现的一段玫瑰渐变」——
    仍然有辨识度，但不再把紫和蓝拉进来。 */
-.th-fab-dock .th-fab-snap::before {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap::before {
   background: linear-gradient(90deg, transparent, var(--pw-accent, #ef6a80) 30%, #ffb3c8 55%, transparent 88%);
   height: 2px;
   opacity: 0.85;
 }
-.th-fab-dock .th-fab-snap.pinned,
-.th-fab-dock .th-fab-snap.resizing {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap.pinned,
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap.resizing {
   outline: 1.5px solid var(--pw-accent, #ef6a80);
 }
 
-.th-fab-dock .th-fab-snap-head {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-head {
   background: var(--pw-surface, #fffdfe);
   border-bottom: 1px solid #f4ebf1;
   padding: 9px 13px;
 }
 /* 时段覆盖：保留功能（一天四段的光线变化），但压成一层极淡的中性光，
    不再四段各自换色。 */
-.th-fab-dock .th-fab-snap-head::after {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-head::after {
   opacity: 1;
   background: linear-gradient(120deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0) 60%);
 }
-.th-fab-dock .th-fab-snap.dp-dawn .th-fab-snap-head::after,
-.th-fab-dock .th-fab-snap.dp-day .th-fab-snap-head::after,
-.th-fab-dock .th-fab-snap.dp-dusk .th-fab-snap-head::after,
-.th-fab-dock .th-fab-snap.dp-night .th-fab-snap-head::after {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap.dp-dawn .th-fab-snap-head::after,
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap.dp-day .th-fab-snap-head::after,
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap.dp-dusk .th-fab-snap-head::after,
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap.dp-night .th-fab-snap-head::after {
   background: linear-gradient(120deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0) 60%);
 }
 
 /* 世界信息胶囊：白底 + 1px 线，标签用玫瑰、值用墨 —— 一眼分出「字段 / 内容」 */
-.th-fab-dock .th-fab-snap-wchip {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-wchip {
   font-size: 12px;
   color: #4b364c;
   background: #ffffff;
@@ -4657,18 +4656,18 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
   box-shadow: none;
   font-weight: 600;
 }
-.th-fab-dock .th-fab-snap-wchip svg {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-wchip svg {
   color: var(--pw-accent, #ef6a80);
   opacity: 0.75;
 }
-.th-fab-dock .th-fab-snap-wchip b {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-wchip b {
   color: #a52d4e;
   font-size: 11px;
   font-weight: 700;
 }
 
 /* 表头动作钮：钉住 / 复原 / 刷新 / 关闭 */
-.th-fab-dock .th-fab-snap-act {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-act {
   width: 25px;
   height: 25px;
   border-radius: 8px;
@@ -4677,13 +4676,13 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
   color: var(--pw-muted, #8b6d8e);
   box-shadow: none;
 }
-.th-fab-dock .th-fab-snap-act:hover {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-act:hover {
   background: #fdf1f5;
   border-color: #f7dde6;
   color: var(--pw-accent-ink, #a52d4e);
   transform: none;
 }
-.th-fab-dock .th-fab-snap-act.on {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-act.on {
   background: var(--pw-accent, #ef6a80);
   border-color: transparent;
   color: #fff;
@@ -4698,17 +4697,17 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
    改：格子统一白底 + 1px 线；`--ac` 只留作 3px 圆点（谁都能看出分类，又不吵）；
        数字用墨色 + tabular-nums，扫读时对齐。
    ══════════════════════════════════════════════════════════════════════════ */
-.th-fab-dock .th-fab-snap-ucard {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-ucard {
   background: #ffffff;
   border: 1px solid var(--pw-line, #f2ebf0);
   border-radius: 14px;
   box-shadow: none;
 }
-.th-fab-dock .th-fab-snap-uname {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-uname {
   color: var(--pw-ink, #2d1b2e);
   font-weight: 800;
 }
-.th-fab-dock .th-fab-snap-uname em {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-uname em {
   background: #fdf1f5;
   color: #a52d4e;
   border-radius: 6px;
@@ -4717,44 +4716,44 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
 }
 /* 金钱 / 背包 / 技能：原来是「金底金字 / 紫底紫字」，改成同一套中性胶囊，
    只有数字保留一点点强调（金钱用暖金不变，它本来就有语义）。 */
-.th-fab-dock .th-fab-snap-money {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-money {
   background: #fffaf0;
   border: 1px solid #f6e6c8;
   color: #a8762c;
   box-shadow: none;
   border-radius: 999px;
 }
-.th-fab-dock .th-fab-snap-money svg { color: #c99a4e; }
-.th-fab-dock .th-fab-snap-mini {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-money svg { color: #c99a4e; }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-mini {
   background: #ffffff;
   border: 1px solid var(--pw-line, #f2ebf0);
   color: #6f5770;
   box-shadow: none;
   border-radius: 999px;
 }
-.th-fab-dock .th-fab-snap-mini svg { color: #9a86a0; }
-.th-fab-dock .th-fab-snap-mini i { color: var(--pw-ink, #2d1b2e); }
-.th-fab-dock .th-fab-snap-mini:hover {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-mini svg { color: #9a86a0; }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-mini i { color: var(--pw-ink, #2d1b2e); }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-mini:hover {
   background: #fdf1f5;
   border-color: #f7dde6;
   color: #a52d4e;
   transform: none;
 }
 /* 一句行（headline）：白底细线胶囊 */
-.th-fab-dock .th-fab-snap-hl {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-hl {
   background: #ffffff;
   border: 1px solid var(--pw-line, #f2ebf0);
   color: #4b364c;
   border-radius: 999px;
   box-shadow: none;
 }
-.th-fab-dock .th-fab-snap-hl b {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-hl b {
   color: var(--pw-muted, #8b6d8e);
   font-weight: 700;
 }
 
 /* —— 属性格 —— */
-.th-fab-dock .th-fab-snap-attr {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-attr {
   background: #ffffff;
   border: 1px solid var(--pw-line, #f2ebf0);
   box-shadow: none;
@@ -4764,13 +4763,13 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
   font-size: 12px;
   position: relative;
 }
-.th-fab-dock .th-fab-snap-attr b { color: #7d647e; font-weight: 600; }
-.th-fab-dock .th-fab-snap-attr i {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-attr b { color: #7d647e; font-weight: 600; }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-attr i {
   color: var(--pw-ink, #2d1b2e);
   font-weight: 800;
 }
 /* 分类点：把原来的「整块彩色底」压成 4px 圆点，色相信息还在，噪音归零 */
-.th-fab-dock .th-fab-snap-attr::before {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-attr::before {
   content: '';
   position: absolute;
   left: 4px;
@@ -4782,39 +4781,39 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
   background: var(--ac, #d9c8d6);
   opacity: 0.9;
 }
-.th-fab-dock .th-fab-snap-attr { padding-left: 13px; }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-attr { padding-left: 13px; }
 /* 最高属性：原来加金色描边 + 光晕；改成左侧点加粗 + 数字玫瑰，克制但能看出 */
-.th-fab-dock .th-fab-snap-attr.top {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-attr.top {
   border-color: #f7dde6;
   box-shadow: none;
   background: #fffafc;
 }
-.th-fab-dock .th-fab-snap-attr.top i { color: var(--pw-accent-ink, #a52d4e); }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-attr.top i { color: var(--pw-accent-ink, #a52d4e); }
 
 /* —— 衣着卡：四条绿色竖条是噪音源 ——
    原 `.th-fab-snap-card::before` 用 `var(--cc)`（每张卡不同色相），名字也用 `--cc`。
    改成：竖条统一淡玫瑰（仅为「这是一条」的视觉锚点），名字用墨色，
    状态胶囊（完好无损 / 有破损）保留语义色 —— 那才是需要颜色的地方。 */
-.th-fab-dock .th-fab-snap-card {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-card {
   background: #ffffff;
   border: 1px solid var(--pw-line, #f2ebf0);
   border-radius: 10px;
   box-shadow: none;
 }
-.th-fab-dock .th-fab-snap-card::before {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-card::before {
   background: #f6cfdb;
   opacity: 1;
   width: 3px;
 }
-.th-fab-dock .th-fab-snap-card:hover {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-card:hover {
   box-shadow: 0 3px 10px rgba(120, 70, 100, 0.08);
   transform: none;
 }
-.th-fab-dock .th-fab-snap-card-r1 b {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-card-r1 b {
   color: #35243a;
   font-weight: 700;
 }
-.th-fab-dock .th-fab-snap-cl-state {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-cl-state {
   border-radius: 999px;
 }
 
@@ -4822,39 +4821,39 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
    原：白粉渐变底 + 粉边；引文块是紫竖条 + 淡紫底 + 斜体 + 「」。
    改：统一白底 + 1px 线，只有引文块保留 3px 玫瑰竖条（区分「叙述」与「引述」），
    去掉斜体（长中文斜体很难读）。 */
-.th-fab-dock .th-fab-snap-field-long {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-field-long {
   background: #ffffff;
   border: 1px solid var(--pw-line, #f2ebf0);
   box-shadow: none;
   border-radius: 10px;
 }
-.th-fab-dock .th-fab-snap-field-long .th-fab-snap-flabel {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-field-long .th-fab-snap-flabel {
   color: var(--pw-muted, #8b6d8e);
 }
-.th-fab-dock .th-fab-snap-field-quote {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-field-quote {
   background: var(--pw-surface, #fffdfe);
   border-left: 3px solid #f6cfdb;
   border-radius: 0 10px 10px 0;
 }
-.th-fab-dock .th-fab-snap-field-quote .th-fab-snap-flabel { color: var(--pw-muted, #8b6d8e); }
-.th-fab-dock .th-fab-snap-field-quote .th-fab-snap-fval {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-field-quote .th-fab-snap-flabel { color: var(--pw-muted, #8b6d8e); }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-field-quote .th-fab-snap-fval {
   font-style: normal;
   color: #4b364c;
 }
-.th-fab-dock .th-fab-snap-field-quote .th-fab-snap-fval::before,
-.th-fab-dock .th-fab-snap-field-quote .th-fab-snap-fval::after {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-field-quote .th-fab-snap-fval::before,
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-field-quote .th-fab-snap-fval::after {
   color: #cbb6c4;
 }
-.th-fab-dock .th-fab-snap-fval { color: #4b364c; }
-.th-fab-dock .th-fab-snap-flabel { color: var(--pw-muted, #8b6d8e); }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-fval { color: #4b364c; }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-flabel { color: var(--pw-muted, #8b6d8e); }
 
 /* 分组标题（如「衣着」「姿态」前的短线）：原为粉→紫渐变短线 */
-.th-fab-dock .th-fab-snap-grp-t {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-grp-t {
   color: #7d647e;
   font-weight: 700;
   letter-spacing: 0.06em;
 }
-.th-fab-dock .th-fab-snap-grp-t::before {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-grp-t::before {
   background: #f6cfdb;
   width: 10px;
   height: 2px;
@@ -4868,25 +4867,25 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
    做彩虹底线 —— 这是最刺眼的一处。改 1px 实线。
    角色名胶囊是「紫→粉」渐变底白字，改成白底 + 玫瑰字（点，不是面）。
    ══════════════════════════════════════════════════════════════════════════ */
-.th-fab-dock .th-fab-snap-sec-h {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-sec-h {
   border-bottom: 1px solid var(--pw-line, #f2ebf0);
   border-image: none;
   padding-bottom: 6px;
 }
-.th-fab-dock .th-fab-snap-sec-t {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-sec-t {
   color: var(--pw-ink, #2d1b2e);
   font-weight: 800;
   letter-spacing: 0.04em;
   font-size: 14px;
 }
-.th-fab-dock .th-fab-snap-sec-t svg { color: var(--pw-accent, #ef6a80); }
-.th-fab-dock .th-fab-snap-sec-h em {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-sec-t svg { color: var(--pw-accent, #ef6a80); }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-sec-h em {
   background: #fdf1f5;
   color: #a52d4e;
   box-shadow: none;
   font-weight: 700;
 }
-.th-fab-dock .th-fab-snap-npc-name {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-npc-name {
   background: #ffffff;
   border: 1px solid var(--pw-line, #f2ebf0);
   color: #a52d4e;
@@ -4894,40 +4893,40 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
   font-weight: 700;
   letter-spacing: 0.04em;
 }
-.th-fab-dock .th-fab-snap-cnt {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-cnt {
   background: #ffffff;
   border: 1px solid var(--pw-line, #f2ebf0);
   color: #6f5770;
   box-shadow: none;
 }
-.th-fab-dock .th-fab-snap-cnt i { color: var(--pw-ink, #2d1b2e); }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-cnt i { color: var(--pw-ink, #2d1b2e); }
 
 /* 角色头像列（右侧那三个小圆）：白圈 + 一层极淡影，别再用粉投影 */
-.th-fab-dock .th-fab-snap-navdot {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-navdot {
   border: 1.5px solid #fff;
   box-shadow: 0 1px 4px rgba(90, 40, 70, 0.16);
 }
-.th-fab-dock .th-fab-snap-navdot:hover {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-navdot:hover {
   transform: translateY(-1px);
   box-shadow: 0 3px 8px rgba(90, 40, 70, 0.22);
 }
 /* 相册角标 */
-.th-fab-dock .th-fab-snap-gallery {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-gallery {
   background: rgba(255, 255, 255, 0.94);
   border: 1px solid var(--pw-line, #f2ebf0);
   color: var(--pw-muted, #8b6d8e);
   box-shadow: 0 1px 4px rgba(90, 40, 70, 0.1);
 }
-.th-fab-dock .th-fab-snap-gallery:hover {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-gallery:hover {
   background: #fdf1f5;
   border-color: #f7dde6;
   color: #a52d4e;
   transform: none;
 }
-.th-fab-dock .th-fab-snap-gallery.empty { color: #c2b0bc; }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-gallery.empty { color: #c2b0bc; }
 
 /* 空态：接上设置页的「虚线引导」语言 */
-.th-fab-dock .th-fab-snap-empty {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-empty {
   color: var(--pw-muted, #8b6d8e);
   font-size: 12.5px;
   line-height: 1.8;
@@ -4939,36 +4938,36 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
 }
 
 /* 四角缩放手柄：原来的粉色小三角在浅底上很跳，改成中性细线 */
-.th-fab-dock .th-fab-snap-rz::after {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-rz::after {
   border-color: #d8c6d2;
 }
-.th-fab-dock .th-fab-snap:hover .th-fab-snap-rz::after { opacity: 0.5; }
-.th-fab-dock .th-fab-snap-rz:hover::after,
-.th-fab-dock .th-fab-snap.resizing .th-fab-snap-rz::after {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap:hover .th-fab-snap-rz::after { opacity: 0.5; }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-rz:hover::after,
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap.resizing .th-fab-snap-rz::after {
   opacity: 1;
   border-color: var(--pw-accent, #ef6a80);
 }
 
 /* 滚动条：与面板同一套（6px、常态几乎透明） */
-.th-fab-dock .th-fab-snap-body::-webkit-scrollbar { width: 6px; }
-.th-fab-dock .th-fab-snap-body::-webkit-scrollbar-thumb {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-body::-webkit-scrollbar { width: 6px; }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-body::-webkit-scrollbar-thumb {
   background: rgba(160, 120, 150, 0.18);
   border-radius: 3px;
   border: none;
 }
-.th-fab-dock .th-fab-snap-body:hover::-webkit-scrollbar-thumb {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-body:hover::-webkit-scrollbar-thumb {
   background: rgba(160, 120, 150, 0.34);
 }
 
 /* 角色立绘的占位渐变（ph）：原来是一团粉紫，压成中性雾面，
    让真实立绘才是画面里唯一的高饱和物。 */
-.th-fab-dock .th-fab-snap-ava {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-ava {
   border: 2px solid #fff;
   box-shadow: 0 2px 10px rgba(90, 40, 70, 0.14);
   border-radius: 14px;
 }
-.th-fab-dock .th-fab-snap-ava-npc { border-radius: 16px; }
-.th-fab-dock .th-fab-snap-ava:hover {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-ava-npc { border-radius: 16px; }
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-ava:hover {
   transform: translateY(-1px);
   outline-color: #f7dde6;
   box-shadow: 0 6px 16px rgba(90, 40, 70, 0.18);
@@ -5363,13 +5362,13 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
 /* —— 名称行：让标题先拿宽度，部位标签退让 ——
    原来 `b` 没有 flex，标签 `flex: none` + `margin-left: auto`，
    250px 的卡里标题只剩 102px，「星见丘学园白衬衫」正好卡在省略号边缘。 */
-.th-fab-dock .th-fab-snap-cl-r1 b {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-cl-r1 b {
   flex: 1 1 auto;
   min-width: 0;
   font-size: 12px;
   letter-spacing: 0;
 }
-.th-fab-dock .th-fab-snap-cl-part {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-cl-part {
   flex: 0 0 auto;
   margin-left: 4px;
   background: #ffffff;
@@ -5379,82 +5378,82 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
 }
 
 /* —— 当前穿着：淡玫瑰药丸（唯一允许彩色的状态标） —— */
-.th-fab-dock .th-fab-snap-cl-wear {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-cl-wear {
   background: #fdf0f4;
   border: 1px solid #f6d6df;
   color: #b05c73;
   font-weight: 700;
 }
 /* 脱下：回到中性，与「穿着」形成一眼可辨的对比 */
-.th-fab-dock .th-fab-snap-card-cl.off .th-fab-snap-cl-wear {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-card-cl.off .th-fab-snap-cl-wear {
   background: #ffffff;
   border-color: #ebe4ee;
   color: #9d8ca3;
 }
 
 /* —— 品质：只留语义色的线与字，底一律冷白 —— */
-.th-fab-dock .th-fab-snap-cl-dmg {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-cl-dmg {
   background: #ffffff;
   border: 1px solid color-mix(in srgb, var(--cc, #4fa88a) 28%, #ffffff);
   box-shadow: none;
   color: color-mix(in srgb, var(--cc, #4fa88a) 86%, #3a2b36);
 }
 /* 三格 pip：底色压到 12%，点亮档仍是 --cc —— 一眼看出「第几档」 */
-.th-fab-dock .th-fab-snap-pips i {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-pips i {
   background: color-mix(in srgb, var(--cc, #4fa88a) 12%, transparent);
   box-shadow: none;
 }
 
 /* —— 衣物状态长文：白底 + 玫瑰竖条（原为黄紫渐变 + --cc 竖条） —— */
-.th-fab-dock .th-fab-snap-cl-state {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-cl-state {
   background: #ffffff;
   border-left: 2.5px solid #f0dfe7;
   color: #574253;
 }
 
 /* —— 卡片 hover：原来的同色投影（--cc 22%）在浅底上会晕出一圈绿/黄 —— */
-.th-fab-dock .th-fab-snap-card-cl:hover {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-card-cl:hover {
   border-color: #f7dde6;
   box-shadow: 0 3px 10px rgba(120, 70, 100, 0.08);
 }
 
 /* —— 头像占位：45° 细斜纹在 104×132 上像块布标 ——
    去掉斜纹，只留一层高光 + 角色本色（--ava-c 是身份色，保留）。 */
-.th-fab-dock .th-fab-snap-ava.ph {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-ava.ph {
   background:
     radial-gradient(120% 115% at 30% 20%, rgba(255, 255, 255, 0.52), transparent 62%),
     var(--ava-c, #ff9eb8);
   text-shadow: 0 1px 6px rgba(120, 50, 85, 0.22);
 }
-.th-fab-dock .th-fab-snap-ava {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-ava {
   outline: 1.5px solid #f2ebf0;
 }
 
 /* —— 在场角色卡：原来是「白边 + 白光晕 + 淡蓝紫径向渐变」，
    白边压在近白底上等于没有边，卡与卡之间全靠阴影分界，看着糊。 */
-.th-fab-dock .th-fab-snap-npc {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-npc {
   background: #ffffff;
   border: 1px solid var(--pw-line, #f2ebf0);
   box-shadow: none;
   border-radius: 14px;
 }
-.th-fab-dock .th-fab-snap-npc:hover {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-npc:hover {
   transform: none;
   border-color: #f7dde6;
   box-shadow: 0 3px 12px rgba(120, 70, 100, 0.08);
 }
-.th-fab-dock .th-fab-snap-npc::before {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-npc::before {
   background: #f6cfdb;
   opacity: 1;
 }
 
 /* —— 主角卡与内嵌小卡拉开一层：主角卡极淡冷白（B≥R），内卡纯白 —— */
-.th-fab-dock .th-fab-snap-ucard {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-ucard {
   background: #fdfbfd;
 }
 
 /* —— 滚动区底部留白：最后一张卡原来贴着渐隐遮罩的下沿被切掉 —— */
-.th-fab-dock .th-fab-snap-body {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-body {
   padding-bottom: 20px;
 }
 
@@ -5468,10 +5467,10 @@ body:has(.th-modal-overlay-2[style*="flex"]) .th-loc-hover-tip {
    ② 滚动区底部原本只渐隐 14px，最后一张在场角色卡像被刀切了一半。
       加长到 40px，读起来才是「下面还有，可以滚」，而不是「这里坏了」。
    ══════════════════════════════════════════════════════════════════════════ */
-.th-fab-dock .th-fab-snap-ubody {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-ubody {
   align-items: stretch;
 }
-.th-fab-dock .th-fab-snap-body {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-body {
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 12px, #000 calc(100% - 40px), transparent 100%);
   mask-image: linear-gradient(180deg, transparent 0, #000 12px, #000 calc(100% - 40px), transparent 100%);
 }

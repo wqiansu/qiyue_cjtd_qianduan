@@ -65,6 +65,34 @@ export function upsertContact(c: Partial<WorldContact> & { name: string; source:
   saveContacts(list);
   return created;
 }
+export function upsertContactsBulk(items: Array<Partial<WorldContact> & { name: string; source: ContactSource }>): WorldContact[] {
+  if (!items.length) return [];
+  const list = getContacts().slice();
+  const t = Date.now();
+  const out: WorldContact[] = [];
+  for (const c of items) {
+    if (c.id) {
+      const i = list.findIndex(x => x.id === c.id);
+      if (i >= 0) {
+        list[i] = { ...list[i], ...c, updatedAt: t } as WorldContact;
+        out.push(list[i]);
+        continue;
+      }
+    }
+    const created: WorldContact = {
+      id: c.id || uid(), source: c.source, sourceRef: c.sourceRef,
+      name: c.name, avatar: c.avatar, persona: c.persona,
+      appearance: c.appearance, gender: c.gender, imageTag: c.imageTag, note: c.note,
+      isUser: c.isUser, relationship: c.relationship, birthday: c.birthday,
+      tags: c.tags, apps: c.apps, aliases: c.aliases, wbKeys: c.wbKeys, archived: c.archived,
+      createdAt: t, updatedAt: t,
+    };
+    list.push(created);
+    out.push(created);
+  }
+  saveContacts(list);
+  return out;
+}
 export function deleteContact(id: string): void {
   saveContacts(getContacts().filter(c => c.id !== id));
 }

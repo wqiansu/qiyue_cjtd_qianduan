@@ -322,9 +322,9 @@ export function buildNPCCard(npc:{name:string;info:Record<string,any>},idx:numbe
   const hasImg=!!safeNpcAv;
   const ac=getAvatarColor(name,idx);
 
-  // 头像 HTML
+  // 头像 HTML（离线/CDN 失败时自动回退首字占位，不留破图）
   let av;
-  if(hasImg) av=`<div class="th-npc-avatar-ring ${present?'present':'absent'}"><div class="th-npc-avatar-img-wrap"><img class="th-npc-avatar-img" src="${escAttr(safeNpcAv)}" alt=""></div></div>`;
+  if(hasImg) av=`<div class="th-npc-avatar-ring ${present?'present':'absent'}"><div class="th-npc-avatar-img-wrap"><img class="th-npc-avatar-img" src="${escAttr(safeNpcAv)}" alt="" onerror="this.onerror=null;this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='';"><span class="th-npc-avatar-placeholder" style="color:${ac};display:none">${esc(name[0]||'?')}</span></div></div>`;
   else av=`<div class="th-npc-avatar-ring ${present?'present':'absent'}"><div class="th-npc-avatar-img-wrap"><span class="th-npc-avatar-placeholder" style="color:${ac}">${esc(name[0]||'?')}</span></div></div>`;
 
   // 4 图标行
@@ -402,7 +402,7 @@ export function buildRosterRow(npc:{name:string;info:Record<string,any>},idx:num
   const url=safeImgUrl(getAvatarImages()['npc:'+name]||'');
   const ac=getAvatarColor(name,idx);
   const ava=url
-    ?`<img class="th-rr-ava-img" src="${escAttr(url)}" alt="">`
+    ?`<img class="th-rr-ava-img" src="${escAttr(url)}" alt="" onerror="this.onerror=null;this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='';"><span style="color:${ac};display:none">${esc(name[0]||'?')}</span>`
     :`<span style="color:${ac}">${esc(name[0]||'?')}</span>`;
   const thought=String(info['内心想法']||'');
   return `<div class="th-roster-row" data-npc-name="${esc(name)}">

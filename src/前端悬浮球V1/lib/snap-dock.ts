@@ -186,13 +186,37 @@ export function createSnapDockController(
     return inlineHost;
   }
 
+  function isVisibleEl(el: Element | null): el is HTMLElement {
+    if (!el) return false;
+    const h = el as HTMLElement;
+    if (h.hidden) return false;
+    if (h.style?.display === 'none' || h.style?.visibility === 'hidden') return false;
+    try {
+      if (typeof hostWindow.getComputedStyle === 'function') {
+        const cs = hostWindow.getComputedStyle(h);
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+        if (typeof h.getBoundingClientRect === 'function') {
+          const rect = h.getBoundingClientRect();
+          if (rect.width <= 0 && rect.height <= 0) return false;
+        }
+      }
+    } catch { /* ignore */ }
+    return true;
+  }
+
   function findLastMessageBlock(): HTMLElement | null {
     const chat = doc.getElementById('chat');
     if (!chat) return null;
     const messages = chat.querySelectorAll(':scope > .mes');
     for (let i = messages.length - 1; i >= 0; i -= 1) {
       const mes = messages[i] as HTMLElement;
-      if (mes.style.display === 'none' || mes.hidden) continue;
+      if (mes.style?.display === 'none' || mes.hidden) continue;
+      if (typeof mes.getAttribute === 'function' && mes.getAttribute('is_system') === 'true') continue;
+      if (typeof hostWindow.getComputedStyle === 'function') {
+        try {
+          if (hostWindow.getComputedStyle(mes)?.display === 'none') continue;
+        } catch { /* ignore */ }
+      }
       const block = mes.querySelector('.mes_block') as HTMLElement | null;
       if (block) return block;
     }
@@ -312,7 +336,7 @@ export function createSnapDockController(
 
   function measureQrAnchorBottom(): number {
     try {
-      const vh = hostWindow.innerHeight || 800;
+      const vh = hostWindow.visualViewport?.height || hostWindow.innerHeight || 800;
       const anchor = (qrBtn && qrBtn.isConnected ? qrBtn : null)
         || doc.getElementById('qr--bar')
         || doc.getElementById('send_form');
@@ -331,22 +355,31 @@ export function createSnapDockController(
     if (disposed || requested !== 'qr') return;
     ensureQrElements();
     const form = doc.getElementById('send_form');
-    if (observedForm !== form) {
+    const desiredObserveRoot = form || doc.body;
+    if (observedForm !== desiredObserveRoot) {
       qrObserver?.disconnect();
-      if (doc.body) qrObserver?.observe(doc.body, { attributes: true, attributeFilter: ['class'] });
-      const observeRoot = form || doc.documentElement;
-      if (observeRoot) qrObserver?.observe(observeRoot, { childList: true, subtree: true });
-      observedForm = form;
+      if (doc.body) {
+        qrObserver?.observe(doc.body, form
+          ? { attributes: true, attributeFilter: ['class'] }
+          : { childList: true, attributes: true, attributeFilter: ['class'] });
+      }
+      if (form) qrObserver?.observe(form, { childList: true, subtree: true });
+      observedForm = desiredObserveRoot;
     }
     const bar = doc.getElementById('qr--bar');
-    const useAssistant = !!bar && !!doc.body?.classList.contains('qra-enabled');
-    let container: Element | null = useAssistant
-      ? bar
-      : (bar?.querySelector(':scope > .qr--buttons') || bar);
+    const barVisible = isVisibleEl(bar);
+    const useAssistant = barVisible && !!doc.body?.classList.contains('qra-enabled');
+    let container: Element | null = null;
+    if (barVisible && bar) {
+      const sub = useAssistant ? bar : bar.querySelector(':scope > .qr--buttons');
+      container = (sub && isVisibleEl(sub)) ? sub : bar;
+    }
     if (container) {
       removeQrFallbackBar();
-    } else if (form) {
+    } else if (form && isVisibleEl(form)) {
       container = ensureQrFallbackBar(form);
+    } else {
+      removeQrFallbackBar();
     }
     if (container && qrBtn) {
       if (qrBtn.parentElement !== container) {
@@ -359,8 +392,15 @@ export function createSnapDockController(
     emitState();
   }
 
-  function scheduleQr() {
+  function scheduleQr(records?: MutationRecord[]) {
     if (disposed || requested !== 'qr' || qrRaf) return;
+    if (records && records.length && qrBtn) {
+      const allSelf = records.every(r => {
+        const t = r?.target;
+        return t === qrBtn || t === qrBadgeEl || (t instanceof Node && qrBtn!.contains(t));
+      });
+      if (allSelf) return;
+    }
     qrRaf = hostWindow.requestAnimationFrame(() => {
       qrRaf = 0;
       mountQr();
@@ -421,15 +461,14 @@ export function createSnapDockController(
     const parts: string[] = [];
     if (presentCount > 0) parts.push(`${presentCount}人在场`);
     if (timeText) parts.push(timeText);
-    if (parts.length) {
-      qrBadgeEl.textContent = presentCount > 0 ? `${presentCount}人` : timeText || '';
-      qrBadgeEl.hidden = false;
-      qrBtn.title = `世界速览卡（${parts.join(' · ')}）· 点击展开 / 收起`;
-    } else {
-      qrBadgeEl.textContent = '';
-      qrBadgeEl.hidden = true;
-      qrBtn.title = '世界速览卡 · 点击展开 / 收起';
-    }
+    const nextBadge = parts.length ? (presentCount > 0 ? `${presentCount}人` : timeText || '') : '';
+    const nextHidden = !parts.length;
+    const nextTitle = parts.length
+      ? `世界速览卡（${parts.join(' · ')}）· 点击展开 / 收起`
+      : '世界速览卡 · 点击展开 / 收起';
+    if (qrBadgeEl.textContent !== nextBadge) qrBadgeEl.textContent = nextBadge;
+    if (qrBadgeEl.hidden !== nextHidden) qrBadgeEl.hidden = nextHidden;
+    if (qrBtn.title !== nextTitle) qrBtn.title = nextTitle;
   }
 
   function refreshMount() {

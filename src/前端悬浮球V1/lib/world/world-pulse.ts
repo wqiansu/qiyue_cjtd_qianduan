@@ -19,7 +19,7 @@ import { getWorldState, saveWorldState, mergeWorldUpdate, getWStateConfig, getSh
 import { getActors, getSubscriptions, addEntry as addEvoEntry, addChronicle, mergeActorGoals, mergeActorRelations, mergeActorGrowth } from './evolution-store';
 import { ensureSession, appendTurn } from './memory';
 import { getPlaces, mergePlacesUpdate } from './place-store';
-import { captureEvolutionBase, stageEvolutionCandidate, commitStagedEvolution, readStagedEvolution, clearStagedEvolution } from './evolution-snapshot';
+import { captureEvolutionBase, stageEvolutionCandidate, commitStagedEvolution, readStagedEvolution, clearStagedEvolution, evolutionChatId } from './evolution-snapshot';
 import { advanceClock, formatWorldClock, getWorldClock } from './world-clock';
 import { getContacts } from './contacts';
 import { getBoards, getForumSettings, createBoard as createForumBoard, createPost as createForumPost, addReply as addForumReply, setHotList as setForumHotList } from './forum-store';
@@ -532,10 +532,16 @@ export async function runWorldPulse(opts?: { silent?: boolean }): Promise<boolea
         );
       }
       if (Array.isArray(data.ledgerUpdates) && data.ledgerUpdates.length) {
-        try { applyLedgerDelta(data.ledgerUpdates); } catch { /* ignore */ }
+        const normalizedLedger = data.ledgerUpdates.map((item: any) => (
+          item && typeof item === 'object' && !item.action && item.op ? { ...item, action: item.op } : item
+        ));
+        try { applyLedgerDelta(normalizedLedger); } catch { /* ignore */ }
       }
-      if (data.lore && typeof data.lore === 'object' && data.lore.title && data.lore.text) {
-        try { addDashedLore({ category: data.lore.category, title: data.lore.title, text: data.lore.text }); } catch { /* ignore */ }
+      const loreCandidate = (data.lore && typeof data.lore === 'object' && data.lore.title && data.lore.text)
+        ? data.lore
+        : (Array.isArray(data.dashedLore) ? data.dashedLore.find((x: any) => x && x.title && x.text) : null);
+      if (loreCandidate) {
+        try { addDashedLore({ category: loreCandidate.category || loreCandidate.tag, title: loreCandidate.title, text: loreCandidate.text }); } catch { /* ignore */ }
       }
       try { if (getWorldClock().autoAdvance) advanceClock(advanceMins); } catch { /* ignore */ }
     };
@@ -644,6 +650,7 @@ export async function runSocialPulse(opts?: { silent?: boolean; apps?: PulseExte
   _pulseBusy = true;
   const _t0 = Date.now();
   try {
+    const startChatId = evolutionChatId();
     const cfg = getPulseConfig();
     const enabled = (opts?.apps && opts.apps.length ? opts.apps : cfg.enabledSocialApps).slice();
     if (!enabled.length) {
@@ -687,14 +694,17 @@ export async function runSocialPulse(opts?: { silent?: boolean; apps?: PulseExte
     // 丰富全网联动输入：整合大势 + 公开线索 + 坊间传闻 + 最新离场角色动态 + 地点近况（严格过滤 hidden）
     const richDigestParts: string[] = [];
     if (state.digest) richDigestParts.push(`大势：${state.digest}`);
-    const pubThreads = (state.threads || []).filter(t => !t.stall && t.visibility !== 'hidden').slice(0, 2);
+    const pubThreads = (state.threads || []).filter(t => !t.stall && t.visibility !== 'hidden' && (t.visibility !== 'trace' || !!t.publicTrace)).slice(0, 2);
     if (pubThreads.length) {
-      richDigestParts.push('公开线索：' + pubThreads.map(t => `「${t.name}」${t.visibility === 'trace' && t.publicTrace ? t.publicTrace : t.desc}`).join('；'));
+      richDigestParts.push('公开线索：' + pubThreads.map(t => `「${t.name}」${t.visibility === 'trace' ? t.publicTrace : t.desc}`).join('；'));
     }
     const pubBuzz = (state.buzz || []).filter(b => b.spread >= 2 && b.content).slice(0, 2);
     if (pubBuzz.length) richDigestParts.push('传闻：' + pubBuzz.map(b => b.content).join('；'));
-    const recentActors = getActors().filter(a => a.source !== 'world' && a.timeline.length > 0).slice(0, 3)
-      .map(a => `${a.name}：${(a.timeline[a.timeline.length - 1]?.rumor || a.timeline[a.timeline.length - 1]?.summary || '').slice(0, 60)}`);
+    const recentActors = getActors().filter(a => a.source !== 'world' && a.timeline.length > 0)
+      .map(a => ({ name: a.name, rumor: String(a.timeline[a.timeline.length - 1]?.rumor || '').trim() }))
+      .filter(a => a.rumor)
+      .slice(0, 3)
+      .map(a => `${a.name}：${a.rumor.slice(0, 60)}`);
     if (recentActors.length) richDigestParts.push('近期人物风声：' + recentActors.join('；'));
     const recentPlaces = getPlaces().filter(p => p.busy).slice(0, 2).map(p => `${p.name}（${p.busy.slice(0, 45)}）`);
     if (recentPlaces.length) richDigestParts.push('地点动静：' + recentPlaces.join('；'));
@@ -722,6 +732,9 @@ export async function runSocialPulse(opts?: { silent?: boolean; apps?: PulseExte
       actionId: 'social.pulse',
       appId: 'social',
     });
+    if (evolutionChatId() !== startChatId) {
+      return false;
+    }
     const obj = parseLooseJson(raw);
     if (!obj || typeof obj !== 'object') throw new Error('社区脉搏返回结果无效');
 
@@ -813,13 +826,13 @@ export async function runSocialPulse(opts?: { silent?: boolean; apps?: PulseExte
 
     if (enabled.includes('red') && Array.isArray(obj.red) && obj.red.length) {
       const notes = obj.red
-        .filter((x: any) => x && (x.title || x.body))
+        .filter((x: any) => x && (x.title || x.body || x.content))
         .slice(0, 3)
         .map((x: any) => ({
           author: String(x.author || '路人笔记').trim(),
           title: String(x.title || '今日随拍').trim(),
-          body: String(x.body || '').trim(),
-          category: String(x.category || '日常').trim(),
+          body: String(x.body || x.content || '').trim(),
+          category: String(x.category || x.tag || '日常').trim(),
           topics: Array.isArray(x.topics) ? x.topics.map((t: any) => String(t).replace(/^#/, '').trim()).filter(Boolean) : [],
           coverDesc: x.coverDesc ? String(x.coverDesc).trim() : undefined,
           imgCount: 1,
@@ -835,19 +848,21 @@ export async function runSocialPulse(opts?: { silent?: boolean; apps?: PulseExte
       const vids = obj.bili
         .filter((x: any) => x && x.title)
         .slice(0, 3)
-        .map((x: any) => ({
-          up: String(x.up || '路人UP').trim(),
-          title: String(x.title).trim(),
-          partition: String(x.partition || '生活').trim(),
-          duration: String(x.duration || '05:20').trim(),
-          views: `${(Math.random() * 8 + 0.4).toFixed(1)}万`,
-          desc: x.desc ? String(x.desc).trim() : '',
-          coverDesc: x.coverDesc ? String(x.coverDesc).trim() : undefined,
-          danmus: Array.isArray(x.danmus)
-            ? x.danmus.map((d: any, idx: number) => ({ id: `dm_${Date.now().toString(36)}_${idx}`, text: String(d || '').trim() })).filter((d: any) => d.text)
-            : [],
-          comments: [],
-        }));
+        .map((x: any) => {
+          const rawDanmus = Array.isArray(x.danmus) ? x.danmus : (Array.isArray(x.danmaku) ? x.danmaku : []);
+          return {
+            up: String(x.up || '路人UP').trim(),
+            title: String(x.title).trim(),
+            partition: String(x.partition || x.zone || '生活').trim(),
+            duration: String(x.duration || '05:20').trim(),
+            views: `${(Math.random() * 8 + 0.4).toFixed(1)}万`,
+            desc: x.desc ? String(x.desc).trim() : '',
+            coverDesc: x.coverDesc ? String(x.coverDesc).trim() : undefined,
+            danmus: rawDanmus
+              .map((d: any, idx: number) => ({ id: `dm_${Date.now().toString(36)}_${idx}`, text: String(d || '').trim() })).filter((d: any) => d.text),
+            comments: [],
+          };
+        });
       if (vids.length) {
         addBiliVideos(vids);
         for (const v of vids) socialItems.push({ app: 'B站', title: `${v.up} · ${v.title}`, preview: (v.desc || v.coverDesc || v.partition).slice(0, 90) });

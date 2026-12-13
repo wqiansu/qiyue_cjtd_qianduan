@@ -128,6 +128,15 @@ function transpile(rel) {
   }
 
   const byId = new Map();
+  const findById = (node, id) => {
+    if (!node) return null;
+    if (node.id === id) return node;
+    for (const c of node.children || []) {
+      const hit = findById(c, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
   const doc = {
     documentElement: new FakeEl('html'),
     body: new FakeEl('body'),
@@ -135,7 +144,8 @@ function transpile(rel) {
     createElementNS: (_ns, tag) => new FakeEl(tag),
     getElementById: id => {
       const hit = byId.get(id);
-      return hit && hit.isConnected ? hit : null;
+      if (hit && hit.isConnected) return hit;
+      return findById(doc.body, id);
     },
     querySelectorAll: () => [],
   };
@@ -195,11 +205,70 @@ function transpile(rel) {
   qrButtons.children[0].click();
   assert.equal(qrToggleCount, 1, 'clicking QR button must invoke onQrToggle');
 
+  // Case C2: hidden #qr--bar falls back to #th-snap-qr-fallback inside #send_form (never traps button)
+  qrBar.style.display = 'none';
+  ctrl.refreshMount();
+  assert.equal(latestState.effective, 'qr', 'hidden #qr--bar must fall back to #send_form bar');
+  assert.ok(doc.getElementById('th-snap-qr-fallback')?.children?.length === 1, 'fallback bar inside #send_form must hold QR button');
+  qrBar.style.display = '';
+  ctrl.refreshMount();
+  assert.equal(doc.getElementById('th-snap-qr-fallback'), null, 'fallback bar must be removed once #qr--bar becomes visible again');
+
   // Case D: switch back to hover & dispose -> cleans all injected DOM nodes
   ctrl.setMode('hover');
   assert.equal(latestState.effective, 'hover');
   assert.equal(qrButtons.children.length, 0, 'switching back to hover must remove QR button');
   ctrl.dispose();
+}
+
+// 4. Permanent anti-regression guard: verify every relative named value import in all .vue SFCs is actually exported by target .ts
+{
+  const vueFiles = [];
+  const walk = dir => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(full);
+      else if (ent.name.endsWith('.vue')) vueFiles.push(full);
+    }
+  };
+  walk(v1);
+  assert.ok(vueFiles.length >= 2, 'expected Shell.vue and WorldSnapshotCard.vue');
+  for (const vf of vueFiles) {
+    const src = fs.readFileSync(vf, 'utf8');
+    const scriptMatch = src.match(/<script\b[^>]*>([\s\S]*?)<\/script>/);
+    if (!scriptMatch) continue;
+    const importRe = /import\s+(?!type\s)\{([^}]*)\}\s+from\s+['"](\.[^'"]+)['"]/g;
+    for (const m of scriptMatch[1].matchAll(importRe)) {
+      const spec = m[2];
+      const base = path.resolve(path.dirname(vf), spec);
+      const targetFile = ['.ts', '.js', '/index.ts'].map(ext => base + ext).find(p => fs.existsSync(p));
+      if (!targetFile) continue;
+      const targetSrc = fs.readFileSync(targetFile, 'utf8');
+      const names = m[1]
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => s && !s.startsWith('type '))
+        .map(s => s.split(/\s+as\s+/)[0].trim());
+      for (const sym of names) {
+        const exported =
+          new RegExp(`\\bexport\\s+(?:async\\s+)?(?:function|const|let|var|class|enum)\\s+${sym}\\b`).test(targetSrc) ||
+          new RegExp(`\\bexport\\s*\\{[\\s\\S]*?\\b${sym}\\b[\\s\\S]*?\\}`).test(targetSrc);
+        assert.ok(exported, `${path.relative(root, vf)} imports missing export "${sym}" from ${spec}`);
+      }
+    }
+  }
+}
+
+// 5. Teleported snapshot theme & P0 contract anti-regression guards
+{
+  const css04 = read('styles/04-panels-and-shell.css');
+  assert.ok(!/\.th-fab-dock\s+\.th-fab-snap/.test(css04), '04-panels-and-shell.css must not lock .th-fab-snap theme rules behind .th-fab-dock');
+  assert.ok(!/body:has\(\.th-modal-overlay/.test(css04), '04-panels-and-shell.css must use body.th-modal-open instead of body:has(...)');
+  const contracts = read('lib/world/action-contracts.ts');
+  assert.ok(/red:\s*array\(oneOfFields\(\{[\s\S]{0,160}body:\s*text/.test(contracts), 'social.pulse.red contract must accept body');
+  assert.ok(/lore:\s*object\(/.test(contracts), 'world.pulse contract must include lore');
+  const tailDisp = read('lib/world/tail-display.ts');
+  assert.ok(tailDisp.includes('.th-snap-inline-host'), 'tail-display OWNED_UI_SEL must exclude .th-snap-inline-host');
 }
 
 console.log('PASS floating-v1 snap-dock multi-mount verified');

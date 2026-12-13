@@ -187,11 +187,6 @@ function readVariables(option: VariableOption): Record<string,any> {
   throw new Error('No variable reader is available');
 }
 
-function hasStatData(option: VariableOption): boolean {
-  try { return _.has(readVariables(option),'stat_data'); }
-  catch(e){ void e; return false; }
-}
-
 let _statDataScope: 'message' | 'chat' = 'message';
 function readData(): Record<string,any>|null {
   try {
@@ -419,19 +414,20 @@ function render(data: Record<string,any>) {
   const user = getUser(data);
   const uname = getUN(data);
 
+  let dirty = false;
   const worldKey = stableRenderKey({ data:world, edit:isEditMode });
-  if(worldKey!==_renderCache.world){ _renderCache.world=worldKey; renderWorldInfo(data); }
+  if(worldKey!==_renderCache.world){ _renderCache.world=worldKey; renderWorldInfo(data); dirty = true; }
 
   const userKey = stableRenderKey({ data:user, uname, area:world['当前所处区域名称'], edit:isEditMode, avatarVersion });
-  if(userKey!==_renderCache.user){ _renderCache.user=userKey; renderUserPanel(data); }
+  if(userKey!==_renderCache.user){ _renderCache.user=userKey; renderUserPanel(data); dirty = true; }
 
   const npcKey = stableRenderKey({ data:_.get(data,'NPC',{}), filter:npcFilter, search:npcSearchText, avatarVersion });
-  if(npcKey!==_renderCache.npc){ _renderCache.npc=npcKey; renderNPCGrid(data); }
+  if(npcKey!==_renderCache.npc){ _renderCache.npc=npcKey; renderNPCGrid(data); dirty = true; }
 
-  // 数值条数字 CountUp 入口动画（gsap 0→目标值 滚动 + 已有 width CSS transition 配合）
-  // 限制：jQuery 每次 render 重建元素，无 from value，每次 render 数字都从 0 涨——视觉是"看到数据变化"，可接受
-  countUpNumericValues();
-  try { window.dispatchEvent(new CustomEvent('th-snapshot-dirty')); } catch (e) { void e; }
+  if (dirty) {
+    countUpNumericValues();
+    try { window.dispatchEvent(new CustomEvent('th-snapshot-dirty')); } catch (e) { void e; }
+  }
 }
 
 // 找所有数值类数字元素（.th-attr-val / .th-npc-metric-val），gsap 从 0 滚到目标值
@@ -477,7 +473,7 @@ function renderUserAvatar() {
   const ph=qs<HTMLElement>('.th-user-hero .th-avatar-placeholder');
   const btn=qs<HTMLElement>('.th-avatar-btns');
   const url=avatarImages['user']||'';
-  if(img&&url){ img.setAttribute('src',url); img.style.display='block'; if(ph)ph.style.display='none'; if(btn)btn.style.display='flex'; }
+  if(img&&url){ img.onerror=()=>{ img.onerror=null; img.style.display='none'; if(ph)ph.style.display=''; }; img.setAttribute('src',url); img.style.display='block'; if(ph)ph.style.display='none'; if(btn)btn.style.display='flex'; }
   else { if(ph)ph.style.display=''; if(img){img.style.display='none';img.removeAttribute('src');} if(btn)btn.style.display='none'; }
 }
 
@@ -745,6 +741,10 @@ export function openClothingListModal(npcName:string, clothing:Record<string,any
 // ================================================================
 //  弹窗系统 — 二级弹窗支持堆叠
 // ================================================================
+function syncModalOpenClass(){
+  const o1=qs('.th-modal-overlay'), o2=qs2('.th-modal-overlay-2');
+  try{ __body.classList.toggle('th-modal-open', Boolean((o1&&o1.style.display==='flex')||(o2&&o2.style.display==='flex'))); }catch(e){ void e; }
+}
 export function openModal(t:string,b:string){
   hideHoverTipNow(); hideMetricWheel();
   const o=qs('.th-modal-overlay');
@@ -755,8 +755,9 @@ export function openModal(t:string,b:string){
   } else {
     setH('.th-modal-title',t); setH('.th-modal-body',b);
   }
+  syncModalOpenClass();
 }
-export function closeModal(){ const o=qs('.th-modal-overlay'); if(o){ o.style.display='none'; const bd=o.querySelector<HTMLElement>('.th-modal-body'); if(bd) bd.innerHTML=''; } }
+export function closeModal(){ const o=qs('.th-modal-overlay'); if(o){ o.style.display='none'; const bd=o.querySelector<HTMLElement>('.th-modal-body'); if(bd) bd.innerHTML=''; } syncModalOpenClass(); }
 
 // 二级弹窗堆栈：解决嵌套 modal 关闭后父级丢失。
 // 项目事件绑在 modal body 子元素上（非容器委托），innerHTML 快照恢复会丢事件；
@@ -898,6 +899,7 @@ export function openModal2(t:string,b:string,opts?:{maxWidth?:string;revive?:()=
     } else overlay2El.removeAttribute('data-wtheme');
   }
   overlay.style.display='flex';
+  syncModalOpenClass();
   // 世界外壳可拖动：每次 phone 模式重渲染后重挂拖拽 + 复用持久偏移（切 app 不跳位）。
   if(opts?.phone){ try{ applyPhoneDrag(); }catch(e){ void e; } }
   // 世界(phone)打开时：中和主面板的绘制/拦截，避免面板玻璃从透明遮罩后透出（「动态玻璃」）、
@@ -935,6 +937,7 @@ export function closeModal2(){
     return;
   }
   if(overlay) overlay.style.display='none';
+  syncModalOpenClass();
   const titleEl=qs2('.th-modal-title-2'); if(titleEl) titleEl.innerHTML='';
   const bodyEl=qs2('.th-modal-body-2'); if(bodyEl) bodyEl.innerHTML='';
   // 复位宽度，确保下次 openModal2 不带 opts 时回到默认宽度
@@ -951,6 +954,7 @@ export function closeAllModal2(){
   stopPhoneDrag();
   worldRuntime.closeModal();
   const overlay=qs2('.th-modal-overlay-2'); if(overlay) overlay.style.display='none';
+  syncModalOpenClass();
   const modal2=qs2<HTMLElement>('.th-modal-2'); if(modal2) { modal2.style.maxWidth=''; modal2.classList.remove('th-phone-host', 'th-center', 'th-map-host'); }
   if(overlay) overlay.classList.remove('th-phone-overlay');
   try { __body.classList.remove('th-world-active'); } catch(e){ void e; }
@@ -1071,16 +1075,20 @@ function applyEdit(path:string,val:string) {
         }
       }
     }
-    // 仅当原值已是数字（或为合法有限数字且非前导零编号串）时转为 number，防止 "007"/"Infinity" 误转
+    // 严格遵守原字段类型：原值为 string 时保留 string（不违反 V2 Zod z.string()）；原值为 number 且清空时归 0
     let parsedVal:any=val;
     const prevVal = _.get(currentData, resolvedSegs);
     const trimmed = val.trim();
     const num = Number(trimmed);
     const isLeadingZeroCode = /^0\d+$/.test(trimmed);
-    if (trimmed !== '' && Number.isFinite(num) && (typeof prevVal === 'number' || !isLeadingZeroCode)) parsedVal = num;
+    if (typeof prevVal === 'number') {
+      parsedVal = trimmed === '' ? 0 : (Number.isFinite(num) ? num : prevVal);
+    } else if (typeof prevVal !== 'string' && trimmed !== '' && Number.isFinite(num) && !isLeadingZeroCode) {
+      parsedVal = num;
+    }
     _.set(currentData, resolvedSegs, parsedVal);
     saveData(currentData);
-    // 本地编辑统一采集审核变更
+    __lastStatHash = _statDataHash(currentData);
     try { collectStatDataChange(currentData, { snapshot: true, label: 'applyEdit' }); } catch(e) { void e; }
     // 延迟重新渲染（避免在 change 事件处理过程中刷新 DOM）
     setTimeout(()=>{ renderCurrent(); },50);
@@ -1495,8 +1503,8 @@ function bindEvents() {
   qs('.th-title-crown-r')?.addEventListener('click',(e:Event)=>{ e.stopPropagation(); toggleCollapse(); });
 
   // 头像
-  qs('.th-avatar-upload')?.addEventListener('click',()=>{const u=avatarImages['user']||'';if(u)showImage(u);else{uploadingTarget='user';qs<HTMLInputElement>('.th-avatar-file-input')?.click();}});
-  qs('.th-avatar-btn-upload')?.addEventListener('click',(e:Event)=>{e.stopPropagation();uploadingTarget='user';qs<HTMLInputElement>('.th-avatar-file-input')?.click();});
+  qs('.th-avatar-upload')?.addEventListener('click',()=>{const u=avatarImages['user']||'';if(u)showImage(u);else{(window as any).__galleryTarget__='';uploadingTarget='user';qs<HTMLInputElement>('.th-avatar-file-input')?.click();}});
+  qs('.th-avatar-btn-upload')?.addEventListener('click',(e:Event)=>{e.stopPropagation();(window as any).__galleryTarget__='';uploadingTarget='user';qs<HTMLInputElement>('.th-avatar-file-input')?.click();});
   qs('.th-avatar-btn-delete')?.addEventListener('click',(e:Event)=>{e.stopPropagation();deleteAvatar('user');});
   qs('.th-avatar-btn-gallery')?.addEventListener('click',(e:Event)=>{e.stopPropagation();openGalleryModal('user',getUN(currentData||{}));});
 
@@ -1724,28 +1732,23 @@ function startPersistentPoll(): void {
     } catch(e) { void e; }
   };
 
-  // 立即跑一次不等定时器
+  const lowTick = () => { if (!__doc.hidden) tick('poll:low'); };
+  if (currentData && getReviewBaseline()) {
+    __initPollDone = true;
+    __lowPollTimer = window.setInterval(lowTick, LOW_POLL_MS);
+    return;
+  }
   tick('poll:init');
-  // 初始化阶段高频轮询
   __initPollStartedAt = Date.now();
   __initPollDone = false;
   const initStep = () => {
     if (__initPollDone) return;
     tick('poll:init');
-    const data = (() => { try { return readData(); } catch(e) { void e; return null; } })();
     const elapsed = Date.now() - __initPollStartedAt;
-    if (data && getReviewBaseline()) {
+    if ((currentData && getReviewBaseline()) || elapsed >= INIT_POLL_TIMEOUT_MS) {
       __initPollDone = true;
       if (__initPollTimer !== null) { window.clearInterval(__initPollTimer); __initPollTimer = null; }
-      // 切到低频兜底
-      __lowPollTimer = window.setInterval(() => tick('poll:low'), LOW_POLL_MS);
-      return;
-    }
-    if (elapsed >= INIT_POLL_TIMEOUT_MS) {
-      __initPollDone = true;
-      if (__initPollTimer !== null) { window.clearInterval(__initPollTimer); __initPollTimer = null; }
-      // 超时也切到低频，避免完全失明
-      __lowPollTimer = window.setInterval(() => tick('poll:low'), LOW_POLL_MS);
+      __lowPollTimer = window.setInterval(lowTick, LOW_POLL_MS);
     }
   };
   __initPollTimer = window.setInterval(initStep, INIT_POLL_MS);
@@ -1756,14 +1759,10 @@ function startPersistentPoll(): void {
  * 返回 destroy 用于卸载脚本时清理全局监听 / 定时器 / 额外创建的 DOM。
  */
 export async function setupStatusBar(signal?: AbortSignal): Promise<{ destroy: () => void }> {
-  const cancelled = { destroy: () => { restoreFaStrip(); } };
+  const cancelled = { destroy: () => {} };
   if (signal?.aborted) return cancelled;
   try {
     if (!hasVariableApi()) await waitUntil(() => !!signal?.aborted || hasVariableApi(), 150, 15000);
-    if (signal?.aborted) return cancelled;
-    // An aborted mount must exit before querying a replacement wrapper or installing host listeners.
-    try { await waitUntil(() => !!signal?.aborted || hasStatData(activeMessageOption), 150, 3500); }
-    catch (e) { void e; }
     if (signal?.aborted) return cancelled;
   } catch (e) {
     if (signal?.aborted) return cancelled;

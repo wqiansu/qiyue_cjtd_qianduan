@@ -5,7 +5,7 @@ import { createApp, type App } from 'vue';
 import Shell from './Shell.vue';
 import './styles/01-legacy-base.css';          // 层 1：历史基座（已剥离废弃 .thm-* 旧地图规则）
 import './styles/02-tokens.css';               // 层 2：全表面粉白瓷设计令牌（--pw-* 覆盖 :root 与全部浮层）
-import './styles/03-fonts.css';                // 层 3：内嵌团圆体子集（"PW Round"，断网可用）
+import fontCss from './styles/03-fonts.css?raw'; // 层 3：内嵌团圆体子集（"PW Round"，持久化单次注入父页，切聊不重解析）
 import './styles/04-panels-and-shell.css';     // 层 4：主模态族 / 悬浮球外壳 / 速览卡 / PC 注入台
 import './styles/05-atlas.css';                // 层 5：云海舆图（mk-* 独立命名空间）
 import './styles/06-world-apps-and-settings.css'; // 层 6：世界平板外壳 / 20 应用宽屏版式 / 统一设置骨架
@@ -29,17 +29,32 @@ $(() => {
   try {
     // 聊天切换后重载整个脚本，清除当前聊天相关的临时状态和 DOM；句柄注册到 hostScope 防卸载泄漏。
     hostScope.external(reloadOnChatChange());
+    const parentDoc = window.parent.document;
+    // 清理异常重载可能残留的旧挂载容器与旧样式标签，防止双球/双份 CSSOM 堆叠
+    try {
+      const sid = getScriptId();
+      if (sid) parentDoc.querySelectorAll(`[script_id="${sid}"]`).forEach(el => el.remove());
+    } catch { /* ignore */ }
+    // 持久化内嵌字体：仅首次注入父页面 head，切聊重载直接复用，省去每次 1.35 MB Base64 字体重解析
+    try {
+      if (fontCss && !parentDoc.getElementById('th-fonts-v1')) {
+        const fontStyle = parentDoc.createElement('style');
+        fontStyle.id = 'th-fonts-v1';
+        fontStyle.textContent = fontCss;
+        parentDoc.head?.appendChild(fontStyle);
+      }
+    } catch { /* ignore */ }
+    // 先把样式注入父页面 head，再挂载 Vue 外壳，避免首帧 FOUC 与无样式尺寸测量
+    styleHandle = teleportStyle($('head', parentDoc));
     app = createApp(Shell);
     // 挂载到酒馆主页面 body，position: fixed 让悬浮球/面板始终漂浮在视口上
-    $mount = createScriptIdDiv().appendTo($('body', window.parent.document)) as JQuery<HTMLElement>;
+    $mount = createScriptIdDiv().appendTo($('body', parentDoc)) as JQuery<HTMLElement>;
     app.mount($mount[0]);
     console.info('[前端悬浮球V1] 已挂载到酒馆主页面');
-    // 把本脚本 iframe head 内 webpack 注入的样式复制到主页面 head（包括 status-bar.css 与 Shell.vue 的 scoped 样式）。
-    styleHandle = teleportStyle($('head', window.parent.document));
     tailDisplayCleanup = installTailInjectDisplay();
     /* 各 app 的分区条被压成单行横滑后，鼠标没有横向滚轮 —— 滚轮转横滚 + 拖拽
-       统一在 document 上委托一次（app 的 innerHTML 反复重建也不会掉）。 */
-    hscrollCleanup = installHScroll(window.parent.document);
+       在插件容器上委托绑定（app 的 innerHTML 反复重建也不会掉，且不阻塞酒馆主聊滚动）。 */
+    hscrollCleanup = installHScroll(parentDoc);
   } catch (e) {
     console.error('[前端悬浮球V1] 加载失败：', e);
   }

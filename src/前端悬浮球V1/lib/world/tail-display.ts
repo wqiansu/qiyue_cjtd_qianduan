@@ -519,7 +519,7 @@ function decorateMessage(el: HTMLElement): void {
 }
 
 const OWNED_UI_SEL =
-  '.th-fab-panel,.th-fab-dock,.th-tap-overlay,.th-modal-overlay,.th-modal-overlay-2,.th-hover-tip,.th-loc-hover-tip,.th-dlg-overlay,.th-toast-host,.th-image-overlay';
+  '.th-fab-panel,.th-fab-dock,.th-tap-overlay,.th-modal-overlay,.th-modal-overlay-2,.th-hover-tip,.th-loc-hover-tip,.th-dlg-overlay,.th-toast-host,.th-image-overlay,.th-snap-inline-host,.th-snap-qr-pop-host,.th-snap-qr-fallback,#th-snap-qr-btn,.th-fab-snap,.th-review-edit-modal,.th-ai-entry-preview';
 
 function isOwnedMutation(records?: MutationRecord[]): boolean {
   if (!records || !records.length) return false;
@@ -556,6 +556,26 @@ export function installTailInjectDisplay(): () => void {
   let disposed = false;
   let needsFullScan = false;
   const pendingMes = new Set<HTMLElement>();
+  let observedRoot: Node | null = null;
+  const attachObserver = (obs: MutationObserver) => {
+    const chat = typeof doc.getElementById === 'function' ? doc.getElementById('chat') : null;
+    const nextRoot = chat || doc.body || target;
+    if (!nextRoot || nextRoot === observedRoot) return;
+    if (observedRoot) obs.disconnect();
+    observedRoot = nextRoot;
+    if (chat) {
+      obs.observe(chat, { childList: true, subtree: true, characterData: true });
+      if (doc.body && doc.body !== chat) obs.observe(doc.body, { childList: true });
+    } else {
+      obs.observe(nextRoot, { childList: true });
+    }
+  };
+  const isStreamingMes = (el: HTMLElement): boolean => {
+    try {
+      const mes = typeof el.closest === 'function' ? el.closest('.mes') : null;
+      return !!(mes && mes.classList?.contains('is_streaming'));
+    } catch { return false; }
+  };
   const flush = () => {
     timer = null;
     if (disposed) return;
@@ -568,11 +588,16 @@ export function installTailInjectDisplay(): () => void {
     const batch = Array.from(pendingMes);
     pendingMes.clear();
     for (const el of batch) {
-      if (el.isConnected) decorateMessage(el);
+      if (el.isConnected && !isStreamingMes(el)) decorateMessage(el);
     }
   };
   const observer = new Observer((records?: MutationRecord[]) => {
     if (disposed || isOwnedMutation(records)) return;
+    const chatNow = typeof doc.getElementById === 'function' ? doc.getElementById('chat') : null;
+    if (chatNow && observedRoot !== chatNow) {
+      attachObserver(observer);
+      needsFullScan = true;
+    }
     if (!records || !records.length) {
       needsFullScan = true;
     } else {
@@ -581,7 +606,7 @@ export function installTailInjectDisplay(): () => void {
         const el = t ? (t.nodeType === 1 ? (t as HTMLElement) : t.parentElement) : null;
         const mes = el && typeof el.closest === 'function' ? el.closest<HTMLElement>('.mes_text') : null;
         if (mes) {
-          pendingMes.add(mes);
+          if (!isStreamingMes(mes)) pendingMes.add(mes);
         } else if (r.type === 'characterData') {
           continue;
         } else if (r.addedNodes && r.addedNodes.length) {
@@ -589,13 +614,14 @@ export function installTailInjectDisplay(): () => void {
           for (const node of Array.from(r.addedNodes)) {
             if (!node || node.nodeType !== 1) continue;
             const elem = node as HTMLElement;
+            if (typeof elem.closest === 'function' && elem.closest(OWNED_UI_SEL)) continue;
             if (typeof elem.matches === 'function' && elem.matches('.mes_text')) {
-              pendingMes.add(elem);
+              if (!isStreamingMes(elem)) pendingMes.add(elem);
               matched = true;
             } else if (typeof elem.querySelectorAll === 'function') {
               const found = elem.querySelectorAll<HTMLElement>('.mes_text');
               if (found.length) {
-                found.forEach(m => pendingMes.add(m));
+                found.forEach(m => { if (!isStreamingMes(m)) pendingMes.add(m); });
                 matched = true;
               }
             }
@@ -608,8 +634,6 @@ export function installTailInjectDisplay(): () => void {
               }
             }
           }
-        } else if (el && typeof el.closest === 'function' && el.closest('#chat')) {
-          needsFullScan = true;
         }
       }
     }
@@ -617,12 +641,13 @@ export function installTailInjectDisplay(): () => void {
     if (timer) return;
     timer = setTimeout(flush, 80);
   });
-  observer.observe(target, { childList: true, subtree: true, characterData: true });
+  attachObserver(observer);
   return () => {
     if (disposed) return;
     disposed = true;
     pendingMes.clear();
     observer.disconnect();
+    observedRoot = null;
     if (timer) clearTimeout(timer);
   };
 }

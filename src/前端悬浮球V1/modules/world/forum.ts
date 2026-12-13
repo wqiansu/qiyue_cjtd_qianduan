@@ -1846,6 +1846,7 @@ function onChange(ev: Event): void {
   }
   if (cl('thw-frm-np-anon')) { _npAnon = (t as HTMLInputElement).checked; return; }
 }
+let _frmSearchTimer: ReturnType<typeof setTimeout> | null = null;
 function onInput(ev: Event): void {
   const t = ev.target as HTMLElement; if (!t) return;
   if (t.classList.contains('thw-frm-search')) {
@@ -1853,9 +1854,13 @@ function onInput(ev: Event): void {
     const inp = t as HTMLInputElement;
     const pos = inp.selectionStart ?? inp.value.length;
     _searchQ = inp.value;
-    render();
-    const nextInp = rootEl()?.querySelector<HTMLInputElement>('.thw-frm-search');
-    if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch { /* ignore */ } }
+    if (_frmSearchTimer) clearTimeout(_frmSearchTimer);
+    _frmSearchTimer = setTimeout(() => {
+      _frmSearchTimer = null;
+      render();
+      const nextInp = rootEl()?.querySelector<HTMLInputElement>('.thw-frm-search');
+      if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch { /* ignore */ } }
+    }, 150);
     return;
   }
   if (t.classList.contains('thw-frm-slider')) {

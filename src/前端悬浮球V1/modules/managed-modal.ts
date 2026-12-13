@@ -1077,9 +1077,7 @@ function dispatchBasePath(kind: ManagedKind, ownerPrefix: string): string | null
   return field ? `${ownerPrefix}.${field}` : null;
 }
 // 解析结构化 payload（新格式 desc 是 JSON）；解析失败则按旧格式纯文本兜底重建。inject 为空时用默认模板。
-function buildDispatchPayload(kind: ManagedKind, desc: string, inject?: string): Record<string, any> {
-  const cfg = getStashKindCfg(kind);
-  const injectTemplate = inject || cfg.defaultInject;
+function buildDispatchPayload(kind: ManagedKind, desc: string, _inject?: string): Record<string, any> {
   let payload: Record<string, any> | null = null;
   try {
     const parsed = JSON.parse(desc);
@@ -1092,7 +1090,8 @@ function buildDispatchPayload(kind: ManagedKind, desc: string, inject?: string):
     else if (addKind === 'status') payload['效果'] = desc;
     else if (addKind === 'clothing') payload['外观详情'] = desc;
   }
-  payload['inject'] = injectTemplate;
+  // 严禁把未在 V2 MVU schema 定义的 inject 模板写入 stat_data
+  delete payload['inject'];
   return payload;
 }
 
@@ -1543,9 +1542,10 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
       restoreMainModalState();
     });
 
-    // 锁定/解锁开关（锁定后 AI 注入跳过此卡片）
+    // 锁定/解锁开关（锁定后 AI 注入跳过此卡片；同步更新闭包 item.locked 防止保存时被旧值覆盖）
     qs('.th-btn-edit-lock')?.addEventListener('click', function (this: HTMLElement) {
       const locked = toggleLock(kind, name);
+      item.locked = locked;
       const icon = this.querySelector('i');
       if (icon) icon.className = `fa-solid fa-${locked ? 'lock' : 'lock-open'}`;
       this.innerHTML = `<i class="fa-solid fa-${locked ? 'lock' : 'lock-open'}"></i> ${locked ? '已锁定' : '锁定'}`;

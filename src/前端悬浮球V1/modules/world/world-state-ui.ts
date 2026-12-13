@@ -175,6 +175,7 @@ async function runWorldAdvance(): Promise<boolean> {
   _wsheet = { kind: 'streaming' };
   _requestRender();
   try {
+    const startChatId = evolutionChatId();
     const cfg = getWStateConfig();
     const state = getWorldState();
     // 拼绑定世界书设定（全局共享锚点）——地点已拆到「地点」tab 独立演化
@@ -235,6 +236,7 @@ async function runWorldAdvance(): Promise<boolean> {
       promptId: 'wstate.advance',
       validateData: validateWorldAdvance,
     });
+    if (evolutionChatId() !== startChatId) return false;
     const obj: any = JSON.parse(raw);
     const next = mergeWorldUpdate(state, obj);
     next.round = state.round + 1;
@@ -277,6 +279,7 @@ async function runWorldSeed(): Promise<void> {
     _wsheet = { kind: 'streaming' };
     _requestRender();
     try {
+      const startChatId = evolutionChatId();
       const cfg = getWStateConfig();
       const wbKeys = getSharedGlobalWbKeys();
       const wbText = wbKeys.length ? await buildInjectFromKeys(wbKeys) : '';
@@ -298,10 +301,11 @@ async function runWorldSeed(): Promise<void> {
         promptId: 'wstate.seed',
         validateData: validateWorldSeed,
       });
+      if (evolutionChatId() !== startChatId) return;
       const obj: any = JSON.parse(raw);
-      // 建档＝重建：从空态合并
-      resetWorldState();
-      const next = mergeWorldUpdate(getWorldState(), obj);
+      // 建档＝重建：先在内存中从空态合并，落盘成功再替换，避免中途失败把旧档清成空态
+      const freshBase = { ...getWorldState(), round: 0, digest: '', threads: [], palaces: [], palaceEntities: [], buzz: [], season: [], rivalries: [], clubs: [], variety: [], ranking: null, subRankings: [], identities: [], incidents: [], secrets: [] };
+      const next = mergeWorldUpdate(freshBase, obj);
       next.round = 1;
       if (!saveWorldState(next)) return;
       if (cfg.injectOn) refreshWorldInject();
@@ -340,6 +344,7 @@ async function runGroupAdvance(group: 'palaces' | 'mirror'): Promise<void> {
   _wsheet = { kind: 'streaming' };
   _requestRender();
   try {
+    const startChatId = evolutionChatId();
     const cfg = getWStateConfig();
     const s = getWorldState();
     const wbKeys = [...getSharedGlobalWbKeys()];
@@ -373,6 +378,7 @@ async function runGroupAdvance(group: 'palaces' | 'mirror'): Promise<void> {
       promptId,
       validateData: value => validateGroupAdvance(group, value),
     });
+    if (evolutionChatId() !== startChatId) return;
     const obj: any = JSON.parse(raw);
     const next = mergeWorldUpdate(s, obj);
     if (!saveWorldState(next)) return;
@@ -510,7 +516,9 @@ export function wstateInnerHtml(): string {
         : t.visibility === 'trace'
           ? ' <span class="th-ws-tag">留痕</span>'
           : '';
-      const bodyText = spoilerFree && t.visibility === 'trace' && t.publicTrace ? `外溢端倪：${t.publicTrace}` : t.desc;
+      const bodyText = spoilerFree && t.visibility === 'trace'
+        ? (t.publicTrace ? `外溢端倪：${t.publicTrace}` : '（隐秘推进中·暂无公开端倪）')
+        : t.desc;
       const stIdx = Math.max(0, THREAD_STAGES.indexOf(t.stage));
       return `<div class="th-ws-thread">
     <span class="th-ws-th-stage th-ws-stage-${stIdx}">${esc(t.stage)}</span>
@@ -550,7 +558,9 @@ export function wstateInnerHtml(): string {
     .map((x, i) => ({ x, i }))
     .filter(({ x }) => !spoilerFree || x.visibility !== 'hidden')
     .map(({ x, i }) => {
-      const descText = spoilerFree && x.visibility === 'trace' && x.publicTrace ? `风声端倪：${x.publicTrace}` : x.desc;
+      const descText = spoilerFree && x.visibility === 'trace'
+        ? (x.publicTrace ? `风声端倪：${x.publicTrace}` : '（筹备中·暂无公开风声）')
+        : x.desc;
       return `<div class="th-ws-season"><span class="th-ws-season-st">${esc(x.status)}</span><div class="th-ws-season-mid"><div class="th-ws-season-n">${esc(x.name)}</div><div class="th-ws-season-d">${esc(descText)}</div></div>${itemOps('season', i, 'name,desc')}</div>`;
     })
     .join('')

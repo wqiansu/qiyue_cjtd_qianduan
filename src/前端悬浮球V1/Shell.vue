@@ -274,6 +274,7 @@ import {
   type SegmentKind,
   type PersistRole,
 } from './lib/world/inject-tap';
+import { attachHScrollHosts } from './lib/world/hscroll';
 
 // ─── 宿主 window（脚本运行在后台 iframe，必须用 parent） ───
 const hostWindow: Window = (() => {
@@ -578,7 +579,7 @@ function scheduleSnapshotRefresh() {
   if (snapDirtyTimer !== null) return;
   snapDirtyTimer = hostWindow.setTimeout(() => {
     snapDirtyTimer = null;
-    if (effectiveSnapDock.value === 'message' || effectiveSnapDock.value === 'qr' || reviewHover.value) {
+    if (effectiveSnapDock.value === 'message' || effectiveSnapDock.value === 'qr' || (reviewHover.value && !panelOpen.value)) {
       refreshSnapshot();
     }
   }, 120);
@@ -618,7 +619,7 @@ function syncSnapDockFromConfig() {
       closeQrSnap();
     }
     snapDockCtrl?.setMode(nextDock);
-    refreshSnapshot();
+    if (effectiveSnapDock.value !== 'hover' || reviewHover.value) refreshSnapshot();
   } catch (e) { void e; }
 }
 function cycleSnapDock() {
@@ -1046,8 +1047,15 @@ function onAppearanceChange() {
 // 视口大小变化
 onMounted(async () => {
   hostWindow.addEventListener('resize', syncWinSize);
+  hostWindow.visualViewport?.addEventListener('resize', syncWinSize);
   hostWindow.addEventListener('pointerdown', onQrOutsidePointerDown, true);
   hostWindow.addEventListener('keydown', onQrKeydown);
+  hostWindow.addEventListener('keydown', onTapKeydown);
+  try {
+    const openBridge = (appId?: string) => openTap(appId);
+    (window as any).__th_open_tap__ = openBridge;
+    (hostWindow as any).__th_open_tap__ = openBridge;
+  } catch (e) { void e; }
   syncBallSkin();
   snapDockCtrl = createSnapDockController(hostWindow, {
     onStateChange: st => {
@@ -1071,7 +1079,8 @@ onMounted(async () => {
   // 状态栏一次性挂载（之后通过 v-show 切换显示，DOM 不销毁）
   await mountStatusBar();
   if (statusBarLifecycle.signal.aborted) return;
-  refreshSnapshot();
+  attachHScrollHosts(hostWindow.document);
+  if (effectiveSnapDock.value !== 'hover' || reviewHover.value) refreshSnapshot();
   snapDockCtrl?.refreshMount();
   // 订阅变量审核队列变化，实时更新角标
   refreshReviewBadge();
@@ -1082,6 +1091,7 @@ onUnmounted(() => {
   statusBarLifecycle.abort();
   if (__saveTimer !== null) persistState();
   hostWindow.removeEventListener('resize', syncWinSize);
+  hostWindow.visualViewport?.removeEventListener('resize', syncWinSize);
   hostWindow.removeEventListener('pointerdown', onQrOutsidePointerDown, true);
   hostWindow.removeEventListener('keydown', onQrKeydown);
   hostWindow.removeEventListener('pointermove', onBallPointerMove);
@@ -1115,6 +1125,13 @@ onUnmounted(() => {
   try { statusBarDestroy?.(); } catch(e){ void e; }
 });
 
+watch(panelOpen, open => {
+  if (open) {
+    satOpen.value = false;
+    closeSnap();
+    if (satTimer !== null) { hostWindow.clearTimeout(satTimer); satTimer = null; }
+  }
+});
 watch([panelOpen, maximized, ballX, ballY, panelX, panelY, panelW, panelH], saveState);
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -1815,17 +1832,11 @@ function onTapClick(e: MouseEvent) {
 function onTapKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return;
   if (!tapOpen.value) return;
-  if (hostWindow.document?.querySelector('.th-dlg-overlay')) return;
+  if (hostWindow.document?.querySelector('.th-dlg-overlay:not([aria-hidden="true"])')) return;
   if (tapUi.value.pv) { tapUi.value.pv = false; return; }
   if (tapUi.value.popFor) { tapUi.value.popFor = null; return; }
   closeTap();
 }
-hostWindow.addEventListener('keydown', onTapKeydown);
-try {
-  const openBridge = (appId?: string) => openTap(appId);
-  (window as any).__th_open_tap__ = openBridge;
-  (hostWindow as any).__th_open_tap__ = openBridge;
-} catch (e) { void e; }
 </script>
 
 <style scoped lang="scss" src="./shell-scoped.scss"></style>

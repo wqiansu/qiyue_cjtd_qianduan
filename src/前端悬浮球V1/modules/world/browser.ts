@@ -1264,13 +1264,13 @@ async function genAsk(): Promise<void> {
   const obj = getPageObj(refKind, searchId, refId);
   if (!obj || !obj.page) return;
   const question = (await thPrompt({ title: '就本页提问', message: `针对《${obj.title}》提个问题，阅读助手会基于网页内容回答。`, placeholder: '如：这件事的来龙去脉是？涉及哪些人？', multiline: true }) || '').trim();
-  if (!question) return;
+  if (!question || _busy) return;
   _busy = true; render();
   try {
     const site = String((obj as BrwResult).site || (obj as BrwNews).source || '').trim() || '未提供';
     const system = getPromptText('browser.ask')
-      .replace('{{title}}', obj.title).replace('{{site}}', site).replace('{{page}}', obj.page)
-      .replace('{{question}}', question).replace('{{worldBlock}}', worldInfoBlock());
+      .replace('{{title}}', () => obj.title).replace('{{site}}', () => site).replace('{{page}}', () => obj.page || '')
+      .replace('{{question}}', () => question).replace('{{worldBlock}}', () => worldInfoBlock());
     const out = await chatGenerate({ system, jailbreak: browserJailbreak(), user: '请回答这个关于网页的问题。', shouldStream: false, promptId: 'browser.ask', appId: 'browser' });
     const r = parseLooseJson(out);
     const answer = (r?.answer || '').toString().trim();
@@ -1714,7 +1714,7 @@ registerAutoAgent({
   getInterval: () => { try { return getBrowserSettings().autoInterval || 0; } catch (e) { void e; return 0; } },
   setInterval: (n) => { updateBrowserSettings({ autoInterval: n }); },
   getLastFloor: () => { try { return getBrowserSettings().lastFloor || 0; } catch (e) { void e; return 0; } },
-  fireNow: () => { void refreshFeed(); },
+  fireNow: () => { void refreshFeed(true); },
 });
 
 try {

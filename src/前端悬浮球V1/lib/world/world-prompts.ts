@@ -166,6 +166,17 @@ export function setCatWbKeys(appId: string, catName: string, keys: string[]): vo
   if (!Object.keys(a).length) delete m[appId];
   writeCatWb(m);
 }
+export function setCatWbBulk(updates: Array<{ appId: string; catName: string; keys: string[] }>): void {
+  if (!updates.length) return;
+  const m = readCatWb();
+  for (const { appId, catName, keys } of updates) {
+    const a = (m[appId] ||= {});
+    if (keys && keys.length) a[catName] = keys;
+    else delete a[catName];
+    if (!Object.keys(a).length) delete m[appId];
+  }
+  writeCatWb(m);
+}
 export function catHasWb(appId: string, catName: string): boolean {
   return getCatWbKeys(appId, catName).length > 0;
 }

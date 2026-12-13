@@ -183,7 +183,7 @@
   --pw-dur-slow: 0ms;
   --pw-dur-stagger: 0ms;
 }
-:where([data-motion="off"]) :where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) :where(*, *::before, *::after) {
+:where([data-motion="off"]) :where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-snap, .th-snap-inline-host, .th-snap-qr-pop-host, #th-snap-qr-btn) :where(*, *::before, *::after) {
   animation-duration: 1ms !important;
   animation-delay: 0ms !important;
   animation-iteration-count: 1 !important;
@@ -200,7 +200,7 @@
     --pw-dur-slow: 0ms;
     --pw-dur-stagger: 0ms;
   }
-  :where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock) :where(*, *::before, *::after) {
+  :where(.th-status-wrapper, .th-modal-overlay-2, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-snap, .th-snap-inline-host, .th-snap-qr-pop-host, #th-snap-qr-btn) :where(*, *::before, *::after) {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;

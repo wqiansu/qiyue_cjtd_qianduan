@@ -61,7 +61,7 @@
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3H4v5"/><path d="M15 21h5v-5"/><path d="M20 8V4h-4"/><path d="M4 16v4h4"/></svg>
           </button>
         </template>
-        <button class="th-fab-snap-act" type="button" title="刷新" @click.stop="emit('refresh')">
+        <button class="th-fab-snap-act" type="button" title="刷新" @click.stop="onRefreshClick">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v5h-5"/></svg>
         </button>
         <!-- 最后一楼模式：展开/收起按钮 -->
@@ -333,7 +333,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { WorldSnapshot } from '../status-bar-init';
-import { getExtraAttrColor } from '../lib/config';
+import { pickExtraAttrSolidColor } from '../lib/config';
 import type { SnapDockMode } from '../lib/world/world-store';
 import { SNAP_DOCK_INFO } from '../lib/snap-dock';
 
@@ -400,11 +400,16 @@ function onHeadClick() {
   if (props.dockMode === 'message') emit('toggle-inline');
 }
 
+function onRefreshClick() {
+  if (Object.keys(brokenAvatars.value).length) brokenAvatars.value = {};
+  emit('refresh');
+}
+
 const dockShortLabel = computed(() => SNAP_DOCK_INFO[props.requestedDock]?.short || '悬浮球');
 
 const cardStyle = computed<Record<string, string>>(() => {
   if (props.dockMode === 'hover') return props.snapStyle;
-  if (props.dockMode === 'qr') return { bottom: `${props.qrAnchorBottom}px` };
+  if (props.dockMode === 'qr') return { bottom: `${props.qrAnchorBottom}px`, '--th-qr-bottom': `${props.qrAnchorBottom}px` };
   return {};
 });
 
@@ -437,7 +442,7 @@ function snapFieldCls(label: string): string {
 }
 function snapAttrStyle(a: { pct: number; cls: string }, i: number): Record<string, string> {
   const st: Record<string, string> = { '--p': `${a.pct}%` };
-  if (!a.cls) st['--ac'] = getExtraAttrColor(i);
+  if (!a.cls) st['--ac'] = pickExtraAttrSolidColor(i);
   return st;
 }
 const SNAP_DMG_CLS: Record<string, string> = { 完好无缺: 'dmg0', 轻微破损: 'dmg1', 中度破损: 'dmg2', 严重破坏: 'dmg3' };

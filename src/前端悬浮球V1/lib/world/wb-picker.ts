@@ -187,6 +187,7 @@ export function bindWbPicker(
   const searchEl = rootEl.querySelector('[data-wbp-search]') as HTMLInputElement | null;
   if (searchEl) {
     let composing = false;
+    let searchTimer: ReturnType<typeof setTimeout> | null = null;
     const applyFilter = () => {
       const q = (searchEl.value || '').trim().toLowerCase();
       rootEl.querySelectorAll<HTMLElement>('.th-wbp-group').forEach(grp => {
@@ -194,7 +195,16 @@ export function bindWbPicker(
         const bookHit = !q || bookName.includes(q);
         const entriesBox = grp.querySelector('.th-wbp-entries') as HTMLElement | null;
         let entryHit = false;
+        let loadingUnloaded = false;
         if (entriesBox) {
+          const loaded = entriesBox.getAttribute('data-loaded') === '1';
+          if (q.length >= 2 && !loaded && !entriesBox.getAttribute('data-loading')) {
+            const bk = entriesBox.getAttribute('data-wbp-entries') || '';
+            if (bk) {
+              loadingUnloaded = true;
+              void fillEntries(bk, entriesBox, getKeys).then(() => applyFilter());
+            }
+          }
           entriesBox.querySelectorAll<HTMLElement>('.th-wbp-row').forEach(row => {
             const nm = row.getAttribute('data-wbp-entryname') || '';
             const hit = !q || nm.includes(q);
@@ -205,28 +215,40 @@ export function bindWbPicker(
           if (q && (entryHit || bookHit) && entriesBox.hasAttribute('hidden')) {
             entriesBox.removeAttribute('hidden');
             replaceCaretIcon(grp.querySelector('.th-wbp-caret'), 'down');
-            if (!entriesBox.getAttribute('data-loaded')) {
+            if (!loaded && !loadingUnloaded) {
               const bk = entriesBox.getAttribute('data-wbp-entries') || '';
               if (bk) void fillEntries(bk, entriesBox, getKeys).then(() => applyFilter());
             }
           }
         }
-        grp.style.display = (bookHit || entryHit) ? '' : 'none';
+        grp.style.display = (bookHit || entryHit || loadingUnloaded) ? '' : 'none';
       });
+    };
+    const scheduleFilter = () => {
+      if (searchTimer) clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { searchTimer = null; applyFilter(); }, 120);
     };
     searchEl.addEventListener('compositionstart', () => { composing = true; });
     searchEl.addEventListener('compositionend', () => { composing = false; applyFilter(); });
-    searchEl.addEventListener('input', () => { if (!composing) applyFilter(); });
+    searchEl.addEventListener('input', () => { if (!composing) scheduleFilter(); });
   }
 }
 
 async function fillEntries(book: string, box: HTMLElement, getKeys: () => string[]): Promise<void> {
-  box.setAttribute('data-loaded', '1');
+  if (box.getAttribute('data-loading') === '1') return;
+  box.setAttribute('data-loading', '1');
   box.innerHTML = '<div class="th-wbp-loading">加载中…</div>';
   try {
     const entries = await loadEntriesCached(book);
+    box.setAttribute('data-loaded', '1');
     box.innerHTML = entriesRowsHtml(book, entries, getKeys());
-  } catch (e) { void e; box.innerHTML = '<div class="th-wbp-empty-sub">加载失败</div>'; }
+  } catch (e) {
+    void e;
+    box.removeAttribute('data-loaded');
+    box.innerHTML = '<div class="th-wbp-empty-sub">加载失败（点击书名可重试）</div>';
+  } finally {
+    box.removeAttribute('data-loading');
+  }
 }
 
 // CSS.escape 兜底（部分环境无 CSS.escape）

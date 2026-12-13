@@ -1,6 +1,6 @@
 import { registerRedPrompts } from './red-prompts';
 // 世界套件 —— 小红书（red）模块（red.ts）
-import { esc, escAttr, qs, safeCssUrl } from '../../lib/dom-utils';
+import { esc, escAttr, qs, safeCssUrl, safeImgUrl } from '../../lib/dom-utils';
 import { getRoot } from '../../lib/tavern-api';
 import { openModal2 } from '../../lib/status-bar-bridge';
 import { phoneShellHtml, startPhoneClock, pickImageFile } from '../../lib/world/phone-shell';
@@ -366,8 +366,9 @@ function noteGrid(list: RedNote[]): string {
   return `<div class="thw-red-grid">${list.map(n => noteCard(n, byName.get(n.author))).join('')}</div>`;
 }
 function noteCard(n: RedNote, b: ReturnType<typeof getBlogger>): string {
-  const cover = n.img
-    ? `<img src="${escAttr(n.img)}" alt="">`
+  const safeCover = safeImgUrl(n.img);
+  const cover = safeCover
+    ? `<img src="${escAttr(safeCover)}" alt="">`
     : `<span class="thw-red-cover-ph thw-ed-host">${editorialCoverHtml({
         title: n.title,
         desc: n.coverDesc || n.title,
@@ -501,7 +502,7 @@ function meHtml(): string {
       ${dealBlock}
       <div class="thw-sec-title" style="margin-top:6px">${iconHtml('fa-user-group')} 我关注的博主 ${followed.length}</div>
       ${followed.length ? `<div class="thw-red-folrow">${followed.map(b => `<div class="thw-red-folcard" data-red-blogger="${escAttr(b.name)}">
-        <span class="thw-red-folav">${b.avatar ? `<img src="${escAttr(b.avatar)}" alt="">` : esc(b.name.slice(0, 1))}</span>
+        <span class="thw-red-folav">${safeImgUrl(b.avatar) ? `<img src="${escAttr(safeImgUrl(b.avatar))}" alt="">` : esc(b.name.slice(0, 1))}</span>
         <span class="thw-red-folname">${esc(b.name)}</span>
         <span class="thw-red-folfans">${fansLabel(b.fansNum)} 粉</span>
         <button class="thw-red-folunfol" data-red-follow="${escAttr(b.name)}" type="button" title="取消关注">${iconHtml('fa-xmark')}</button>
@@ -560,7 +561,7 @@ function activityHtml(): string {
           <button class="thw-btn-primary thw-btn-mini" data-red-act-gen="${escAttr(a.id)}" type="button" ${_busy ? 'disabled' : ''}>${iconHtml('fa-wand-magic-sparkles')} 征集投稿上墙</button>
           <button class="thw-btn thw-btn-mini" data-red-act-join="${escAttr(a.id)}" type="button">${iconHtml('fa-pen')} 我也参与</button>
         </div>
-        ${joined.length ? `<div class="thw-red-act-wall">${joined.slice(0, 8).map(n => `<button class="thw-red-act-thumb" data-red-open="${escAttr(n.id)}" type="button">${n.img ? `<img src="${escAttr(n.img)}" alt="">` : iconHtml('fa-image')}<span>${esc(n.title.slice(0, 14))}</span></button>`).join('')}</div>` : ''}
+        ${joined.length ? `<div class="thw-red-act-wall">${joined.slice(0, 8).map(n => { const su = safeImgUrl(n.img); return `<button class="thw-red-act-thumb" data-red-open="${escAttr(n.id)}" type="button">${su ? `<img src="${escAttr(su)}" alt="">` : iconHtml('fa-image')}<span>${esc(n.title.slice(0, 14))}</span></button>`; }).join('')}</div>` : ''}
       </div>`;
     }).join('')
     : emptyBlock('还没有活动。点右上「发起话题挑战」，世界里的博主就会围绕话题投稿冲榜。');
@@ -651,7 +652,7 @@ function bloggerInspector(name: string): string {
   return `<div class="thw-inspector">
     <div class="thw-inspector-head"><button class="thw-iconbtn" data-red-insp-topic type="button" title="返回热榜">${iconHtml('fa-arrow-left')}</button><span class="thw-inspector-title">${iconHtml('fa-id-card')} 博主名片</span></div>
     <div class="thw-red-bcard">
-      <span class="thw-red-bcard-av">${b?.avatar ? `<img src="${escAttr(b.avatar)}" alt="">` : esc(name.slice(0, 1))}</span>
+      <span class="thw-red-bcard-av">${safeImgUrl(b?.avatar) ? `<img src="${escAttr(safeImgUrl(b?.avatar))}" alt="">` : esc(name.slice(0, 1))}</span>
       <div class="thw-red-bcard-name">${esc(name)}</div>
       ${b ? tierBadge(b.type, b.verified) : ''}
       ${b?.identity ? `<div class="thw-red-bcard-identity">${iconHtml('fa-id-card')} ${esc(b.identity)}</div>` : ''}
@@ -1210,6 +1211,10 @@ async function genEcho(id: string, mine: string): Promise<void> {
     await maybeInjectWb();
     const out = await chatGenerate({ system, jailbreak: redJailbreak(), user: '请生成对我内容的围观反应。', shouldStream: false, promptId: 'red.echo' });
     const obj = parseLooseJson(out);
+    if (!obj || typeof obj !== 'object') {
+      thToast('围观反应解析失败，请稍后重试', 'warn');
+      return;
+    }
     if (Array.isArray(obj?.comments)) appendComments(id, obj.comments.map((c: any) => ({ author: String(c.author || '路人').trim(), content: String(c.content || '').trim(), likes: Number(c.likes) || 0, replyTo: c.replyTo ? String(c.replyTo) : undefined })).filter((c: any) => c.content));
     const delta = Number(obj?.fansDelta);
     if (Number.isFinite(delta) && delta !== 0) {
@@ -1219,7 +1224,7 @@ async function genEcho(id: string, mine: string): Promise<void> {
     } else {
       thToast('评论区热闹起来了', 'success');
     }
-  } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[red] genEcho', e); }
+  } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[red] genEcho', e); thToast('生成围观反应失败', 'error'); }
   finally { _busy = false; render(); }
 }
 
@@ -1324,8 +1329,16 @@ async function genTouliu(id: string): Promise<void> {
         confirmText: '知道了', cancelText: '关闭',
       });
       render();
-    } else thToast('生成结果解析失败', 'error');
-  } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[red] genTouliu', e); thToast('投流失败，请检查 API 设置', 'error'); }
+    } else {
+      adjustWorldBalance(cost, { app: 'red', label: `薯条投流失败退款《${n.title}》`, kind: 'income' });
+      thToast('生成结果解析失败，已自动退回投流费用', 'error');
+    }
+  } catch (e) {
+    adjustWorldBalance(cost, { app: 'red', label: `薯条投流异常退款《${n.title}》`, kind: 'income' });
+    if (e instanceof Error && e.name === 'StaleWorldRequestError') return;
+    console.error('[red] genTouliu', e);
+    thToast('投流失败，已退回费用，请检查 API 设置', 'error');
+  }
   finally { _busy = false; render(); }
 }
 

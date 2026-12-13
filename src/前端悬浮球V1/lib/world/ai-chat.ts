@@ -304,9 +304,12 @@ function clearStalePersistentInjects(chatId: string): void {
   try {
     const w = window as any;
     const root = getRoot() as any;
-    const fn = (typeof w.uninjectPrompts === 'function' ? w.uninjectPrompts : root?.uninjectPrompts) as
-      | ((ids: string[]) => void)
-      | undefined;
+    const fn = (
+      typeof w.uninjectPrompts === 'function' ? w.uninjectPrompts
+        : typeof w.TavernHelper?.uninjectPrompts === 'function' ? w.TavernHelper.uninjectPrompts
+          : typeof root?.uninjectPrompts === 'function' ? root.uninjectPrompts
+            : root?.TavernHelper?.uninjectPrompts
+    ) as ((ids: string[]) => void) | undefined;
     if (typeof fn === 'function') fn(staleIds);
   } catch (e) {
     console.warn('[world-ai] 清理旧聊天持续注入失败', e instanceof Error ? e.message : String(e));
@@ -649,23 +652,23 @@ export async function chatGenerate(args: {
       addKeys(gr?.ctxWbKeys);
       addKeys(getAppWbKeys(appId));
       const wbParts: string[] = [];
-      if (mergedKeys.size) {
-        const picked = (await buildInjectFromKeys([...mergedKeys])) || '';
-        if (picked.trim()) wbParts.push(picked.trim());
-      } else if (typeof getPromptWbKeys !== 'function' && args.promptId) {
-        const fallbackWb = (await buildPromptWbContext(args.promptId)) || '';
-        if (fallbackWb.trim()) wbParts.push(fallbackWb.trim());
-      }
-      // 自动引入当前角色卡已启用的常开（constant）世界观条目（已自动过滤 MVU/格式规则，并跳过上面已手动勾选的重复条目）
-      if (
+      const needPicked = mergedKeys.size > 0;
+      const needFallback = !needPicked && typeof getPromptWbKeys !== 'function' && !!args.promptId;
+      const needConst =
         !isPureUtilityAction(actionId) &&
         gr?.autoIncludeConstantWb !== false &&
-        typeof buildCurrentCharConstantWbText === 'function'
-      ) {
-        const constMax = typeof gr?.constantWbMaxChars === 'number' ? gr.constantWbMaxChars : 4000;
-        const constWb = (await buildCurrentCharConstantWbText(constMax, mergedKeys)) || '';
-        if (constWb.trim()) wbParts.push(constWb.trim());
-      }
+        typeof buildCurrentCharConstantWbText === 'function';
+      const constMax = typeof gr?.constantWbMaxChars === 'number' ? gr.constantWbMaxChars : 4000;
+      const [pickedRes, constRes] = await Promise.all([
+        needPicked
+          ? buildInjectFromKeys([...mergedKeys])
+          : needFallback
+            ? buildPromptWbContext(args.promptId!)
+            : Promise.resolve(''),
+        needConst ? buildCurrentCharConstantWbText(constMax, mergedKeys) : Promise.resolve(''),
+      ]);
+      if (pickedRes && pickedRes.trim()) wbParts.push(pickedRes.trim());
+      if (constRes && constRes.trim()) wbParts.push(constRes.trim());
       unifiedWbText = wbParts.join('\n\n');
     } catch (e) {
       void e;

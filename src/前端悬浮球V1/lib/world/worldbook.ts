@@ -60,7 +60,7 @@ async function fetchWorldbookEntriesRaw(book: string): Promise<WbEntryLite[] | n
   } catch (e) { void e; return null; }
 }
 export async function listWorldbookEntries(book: string): Promise<WbEntryLite[]> {
-  return (await fetchWorldbookEntriesRaw(book)) || [];
+  return loadEntriesCached(book);
 }
 
 export function isWorldbookAvailable(): boolean {
@@ -86,10 +86,10 @@ export function normalizeEntryKey(key: string): string {
 
 // 条目缓存：同一 sheet 内多次展开/勾选不重复请求；仅成功结果入缓存，并监听世界书/切聊事件自动失效。
 const _entryCache: Record<string, WbEntryLite[]> = {};
+const _inflightEntries = new Map<string, Promise<WbEntryLite[]>>();
 let _cacheInvalidationBound = false;
 function ensureCacheInvalidation(): void {
   if (_cacheInvalidationBound) return;
-  _cacheInvalidationBound = true;
   try {
     const evOn = getFn<(ev: string, cb: () => void) => unknown>('eventOn');
     const w = (window as any);
@@ -100,6 +100,7 @@ function ensureCacheInvalidation(): void {
       for (const evName of [te.WORLDINFO_UPDATED, te.CHAT_CHANGED].filter(Boolean)) {
         handles.push(evOn(evName, () => clearEntryCache()));
       }
+      if (handles.length) _cacheInvalidationBound = true;
       if (typeof window !== 'undefined') {
         const cleanup = () => {
           for (const h of handles) {
@@ -108,6 +109,7 @@ function ensureCacheInvalidation(): void {
               else if (h && typeof (h as { stop?: () => void }).stop === 'function') (h as { stop: () => void }).stop();
             } catch { /* ignore */ }
           }
+          _cacheInvalidationBound = false;
           window.removeEventListener('pagehide', cleanup);
         };
         window.addEventListener('pagehide', cleanup);
@@ -118,11 +120,24 @@ function ensureCacheInvalidation(): void {
 export async function loadEntriesCached(book: string): Promise<WbEntryLite[]> {
   ensureCacheInvalidation();
   if (_entryCache[book]) return _entryCache[book];
-  const e = await fetchWorldbookEntriesRaw(book);
-  if (e) { _entryCache[book] = e; return e; }
-  return [];
+  const pending = _inflightEntries.get(book);
+  if (pending) return pending;
+  const req = (async () => {
+    const e = await fetchWorldbookEntriesRaw(book);
+    if (e) { _entryCache[book] = e; return e; }
+    return [];
+  })();
+  _inflightEntries.set(book, req);
+  try {
+    return await req;
+  } finally {
+    if (_inflightEntries.get(book) === req) _inflightEntries.delete(book);
+  }
 }
-export function clearEntryCache(): void { for (const k of Object.keys(_entryCache)) delete _entryCache[k]; }
+export function clearEntryCache(): void {
+  for (const k of Object.keys(_entryCache)) delete _entryCache[k];
+  _inflightEntries.clear();
+}
 
 // 由「条目 key 列表」拼装注入文本（按书分组；显式绑定条目即使在酒馆主世界书中设为禁用也照常读取，避免逼迫玩家开启海量 DLC/地点污染主聊；若原书改名则自动兜底当前角色卡主世界书）。
 // 跨卡隔离：若当前角色卡显式绑定了自己的世界书，而某条全局遗留绑定指向非当前卡也非全局启用的其它卡专属书（如切卡后残留的「--此间天地」），则自动跳过避免污染其它角色卡。

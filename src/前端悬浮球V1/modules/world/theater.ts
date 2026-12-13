@@ -425,20 +425,26 @@ function fill(tpl: string, vars: Record<string, string>): string {
   return tpl.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k) => vars[k] ?? '');
 }
 
-// ==================== 流式推送与 Owner Guard ====================
-function pushStreamLive(text: string): void {
-  _stream = text;
+// ==================== 流式推送与 Owner Guard（60ms 节流避免逐 token O(N²) 重排）====================
+let _streamFlushTimer: ReturnType<typeof setTimeout> | null = null;
+function flushStreamLive(): void {
+  _streamFlushTimer = null;
   const root = rootEl();
   if (!root) return;
   const box = root.querySelector('[data-thr-stream-body]') as HTMLElement | null;
   if (box) {
     const p = _playId ? getPlay(_playId) : null;
-    box.innerHTML = renderProseHtml(text, p?.carrier || 'prose') || '<p class="th-thr-p">正在落笔……</p>';
+    box.innerHTML = renderProseHtml(_stream, p?.carrier || 'prose') || '<p class="th-thr-p">正在落笔……</p>';
     const scroller = root.querySelector('.th-thr-detail-scroll') as HTMLElement | null;
     if (scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140) {
       scroller.scrollTop = scroller.scrollHeight;
     }
   }
+}
+function pushStreamLive(text: string): void {
+  _stream = text;
+  if (_streamFlushTimer !== null) return;
+  _streamFlushTimer = setTimeout(flushStreamLive, 60);
 }
 
 function makeOwner(playId: string): { token: number; chatId: string; playId: string; valid: () => boolean } {

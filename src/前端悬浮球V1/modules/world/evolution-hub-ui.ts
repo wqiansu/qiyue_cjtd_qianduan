@@ -58,7 +58,7 @@ export function buildConsolidatedReturnBrief(): string {
   const lines: string[] = [`【世界统一归来简报 · ${clk.date} ${clk.time}（${clk.phaseLabel}）】`];
 
   if (hasWorldState()) {
-    const wsSummary = (buildWorldStateSummary(getWorldState()) || '').trim();
+    const wsSummary = (buildWorldStateSummary(getWorldState(), getWStateConfig().hiddenDims) || '').trim();
     if (wsSummary) lines.push('一、世界大势\n' + wsSummary.slice(0, 360));
   }
 

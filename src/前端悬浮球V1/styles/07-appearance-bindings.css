@@ -91,7 +91,7 @@
 /* 导航选中态：原为 9~10px 的小圆角块 */
 .thw-set2-nav-on,
 .thw-set2-nav-item,
-[class*="setnav-on"],
+.thw-app [class*="setnav-on"],
 .th-center-nav-item,
 .thw-nav-item {
   border-radius: var(--ap-r-nav, 12px);
@@ -256,7 +256,7 @@
    .th-modal-2** —— 见文件头那条硬约束。                               */
 .thw-app .thw-side,
 .thw-app [class$="-side"],
-.th-fab-snap,
+.th-fab-snap:not(.is-inline),
 .th-center-nav {
   -webkit-backdrop-filter: blur(var(--ap-glass-blur, 0px));
   backdrop-filter: blur(var(--ap-glass-blur, 0px));

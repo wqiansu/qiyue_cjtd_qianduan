@@ -1,5 +1,5 @@
 // 世界套件 —— B站（视频）模块（bili.ts）
-import { esc, escAttr, qs, safeCssUrl } from '../../lib/dom-utils';
+import { esc, escAttr, qs, safeCssUrl, safeImgUrl } from '../../lib/dom-utils';
 import { getRoot } from '../../lib/tavern-api';
 import { openModal2 } from '../../lib/status-bar-bridge';
 import { phoneShellHtml, startPhoneClock, pickImageFile } from '../../lib/world/phone-shell';
@@ -519,8 +519,9 @@ function sidebarHtml(): string {
 
 // ---- 视频卡（瀑布流） ----
 function coverInner(v: BiliVideo): string {
-  const inner = v.cover
-    ? `<img src="${escAttr(v.cover)}" alt="">`
+  const safeCover = safeImgUrl(v.cover);
+  const inner = safeCover
+    ? `<img src="${escAttr(safeCover)}" alt="">`
     : `<span class="thw-bili-cover-ph thw-ed-host">${editorialCoverHtml({ title: v.title, desc: v.coverDesc || v.title, stamp: v.partition || '精选视频', sub: v.up ? `UP · ${v.up}` : undefined, seed: `${v.id}:${v.title}`, compact: true })}</span>`;
   const badges: string[] = [];
   if (v.isMine) badges.push(`<span class="thw-bili-cover-badge thw-bili-mine">我的</span>`);
@@ -599,7 +600,7 @@ function meHtml(): string {
   const banner = bannerUrl ? `background-image:url('${bannerUrl}')` : '';
   const followBlock = followed.length
     ? `<div class="thw-bili-folrow">${followed.map(u => `<div class="thw-bili-folcard" data-bili-up="${escAttr(u.name)}">
-        <span class="thw-bili-folav">${u.avatar ? `<img src="${escAttr(u.avatar)}" alt="">` : esc(u.name.slice(0, 1))}</span>
+        <span class="thw-bili-folav">${safeImgUrl(u.avatar) ? `<img src="${escAttr(safeImgUrl(u.avatar))}" alt="">` : esc(u.name.slice(0, 1))}</span>
         <span class="thw-bili-folname">${esc(u.name)}</span>
         <span class="thw-bili-folfans">${esc(u.fans || '神秘')}</span>
         <button class="thw-bili-folunfol" data-bili-follow="${escAttr(u.name)}" type="button" title="取消关注">${iconHtml('fa-xmark')}</button>
@@ -762,7 +763,7 @@ function inspectorHtml(): string {
       <div class="thw-inspector-head"><span class="thw-inspector-title">${iconHtml('fa-list')} 相关推荐</span>
         <button class="thw-iconbtn" data-bili-insp-rank type="button" title="排行榜">${iconHtml('fa-fire')}</button></div>
       ${rel.length ? rel.map(r => `<button class="thw-bili-rel" data-bili-open="${escAttr(r.id)}" type="button">
-        <span class="thw-bili-rel-cover">${r.cover ? `<img src="${escAttr(r.cover)}" alt="">` : iconHtml('fa-play')}<span class="thw-bili-rel-dur">${esc(r.duration)}</span></span>
+        <span class="thw-bili-rel-cover">${safeImgUrl(r.cover) ? `<img src="${escAttr(safeImgUrl(r.cover))}" alt="">` : iconHtml('fa-play')}<span class="thw-bili-rel-dur">${esc(r.duration)}</span></span>
         <span class="thw-bili-rel-mid"><span class="thw-bili-rel-t">${esc(r.title)}</span><span class="thw-bili-rel-up">${esc(r.up)} · ${esc(formatBiliViews(r.views))}</span></span>
       </button>`).join('') : `<div class="thw-inspector-empty">${iconHtml('fa-list')}<div>暂无相关视频</div></div>`}
     </div>`;
@@ -1193,7 +1194,7 @@ async function genEcho(id: string, mine: string): Promise<void> {
       added += comments.length;
     }
     thToast(added ? `评论区新增 ${added} 条回应` : '本次没有生成可用回应', added ? 'success' : 'warn');
-  } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[bili] genEcho', e); }
+  } catch (e) { if (e instanceof Error && e.name === 'StaleWorldRequestError') return; console.error('[bili] genEcho', e); thToast('生成围观回应失败', 'error'); }
   finally { _busy = false; render(); }
 }
 

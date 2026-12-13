@@ -293,7 +293,7 @@ export async function restoreSnapshot(id: string): Promise<void> {
   if (!snap) return;
   const mvu = getMvu();
   const msgId = getCurrentMessageId();
-  if (!mvu?.replaceMvuData) return;
+  if (!mvu?.getMvuData || !mvu?.replaceMvuData || msgId < 0) return;
   await withReviewGuard(async () => {
     const currentData = mvu.getMvuData({ type: 'message', message_id: msgId });
     // 覆盖前自动保留一份当前状态保护快照，防止误操作回滚丢失最新数据（与 addSnapshot 同序：最新在队尾）

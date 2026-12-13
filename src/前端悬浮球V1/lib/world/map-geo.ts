@@ -407,58 +407,52 @@ function buildCells(): CellSystem {
   return { cells, smoothPath, centroidOf, ptInRing, ownerKeyAt };
 }
 
-export const CELL_SYS: CellSystem = buildCells();
+let _cellSys: CellSystem | null = null;
+let _places: MapNode[] | null = null;
+let _edges: MapEdge[] | null = null;
+let _byId: Map<string, MapNode> | null = null;
 
-// ---------------------------------------------------------------- 节点摆位
-/* 坐标一律由种子表 MAP_POS 手工给定,这里只落点。
-   缺坐标的点落在本区细胞面积质心,由 audit:geo 报出来补数据,不在这儿算。 */
-const PLACES: MapNode[] = [];
-
-(function layout() {
+function ensureMapGeo(): { cellSys: CellSystem; places: MapNode[]; edges: MapEdge[]; byId: Map<string, MapNode> } {
+  if (_cellSys && _places && _edges && _byId) {
+    return { cellSys: _cellSys, places: _places, edges: _edges, byId: _byId };
+  }
+  const cellSys = buildCells();
+  const places: MapNode[] = [];
   /* 泛区排在各宫之后入表:渲染层按数组序作画,泛区点该压在宫内点之上(7.4④)。 */
   const ordered = [...MAP_SEED].sort((a, b) => (a.region === 'my' ? 1 : 0) - (b.region === 'my' ? 1 : 0));
   for (const p of ordered) {
-    const cell = CELL_SYS.cells[p.region];
+    const cell = cellSys.cells[p.region];
     const fb = cell ? cell.ctr : { x: REGIONS[p.region].cx, y: REGIONS[p.region].cy };
     const x = Math.round(typeof p.px === 'number' ? p.px : fb.x);
     const y = Math.round(typeof p.py === 'number' ? p.py : fb.y);
-    PLACES.push({
+    places.push({
       id: p.wb, full: p.full, short: p.short, rg: p.region, alt: p.alt, tier: p.tier,
       x, y, sx: x, sy: y, env: p.env, facil: p.facil, rules: p.rules, funcs: p.funcs,
       sc: p.sc, sn: p.sn, un: p.un,
       aka: p.aka || '', wb: p.wb,
     });
   }
-})();
 
-// ---------------------------------------------------------------- 路网
-/* 枢纽→各区主节点 + 六宫成环 + 区内最近邻树(7.5),全算出来,不手写。 */
-const EDGES: MapEdge[] = [];
-
-(function wire() {
+  const edges: MapEdge[] = [];
   const rank: Record<string, number> = { hub: 0, main: 1, sub: 2 };
-  function primary(k: string): MapNode | undefined {
-    const list = PLACES.filter(p => p.rg === k);
+  const primary = (k: string): MapNode | undefined => {
+    const list = places.filter(p => p.rg === k);
     list.sort((a, b) => rank[a.tier] - rank[b.tier]);
     return list[0];
-  }
+  };
   const hubP = primary('hub');
   Object.keys(REGIONS).forEach(k => {
     if (k === 'hub') return;
     const p = primary(k);
-    if (hubP && p) EDGES.push({ a: hubP.id, b: p.id, kind: 'trunk' });
+    if (hubP && p) edges.push({ a: hubP.id, b: p.id, kind: 'trunk' });
   });
-  /* 六宫成环,让外圈也有横向路。顺序 = 外环上的实际相邻次序,照方位连,
-     不能照字典序 —— 否则环线会横穿中央公共区。
-     学园不在这个环里:它是嵌在公共区内部的飞地,对外只有"接枢纽"这一条。 */
   const ring: MapRegionId[] = ['fx', 'ns', 'yy', 'zx', 'zh', 'tf'];
   for (let i = 0; i < ring.length; i++) {
     const a = primary(ring[i]), b = primary(ring[(i + 1) % ring.length]);
-    if (a && b) EDGES.push({ a: a.id, b: b.id, kind: 'trunk' });
+    if (a && b) edges.push({ a: a.id, b: b.id, kind: 'trunk' });
   }
-  // 区内:每个非主节点接到"已连通里最近的那个"= 最小生成树的贪心近似
   Object.keys(REGIONS).forEach(k => {
-    const list = PLACES.filter(p => p.rg === k);
+    const list = places.filter(p => p.rg === k);
     if (list.length < 2) return;
     list.sort((a2, b2) => rank[a2.tier] - rank[b2.tier]);
     const done: MapNode[] = [list[0]];
@@ -469,39 +463,41 @@ const EDGES: MapEdge[] = [];
         const d = (p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y);
         if (d < bd) { bd = d; best = q; }
       });
-      EDGES.push({ a: best.id, b: p.id, kind: 'local' });
+      edges.push({ a: best.id, b: p.id, kind: 'local' });
       done.push(p);
     }
   });
-})();
 
-/* ---------------------------------------------------------------- home
-   坐标在大陆外 75px 的东北海湾云海里。
-   ⚠ x 不许超过节点 bbox 的东界:bbox 驱动入场取景与 Home 归位。
-   ⚠ 必须排在 wire() 之后:进 wire 会因 tier:'hub' 抢走 primary('my')。 */
-const HOME_XY = { x: 3093, y: 539 };
-PLACES.push({
-  id: HOME_SEED.wb, full: HOME_SEED.full, short: HOME_SEED.short,
-  rg: HOME_SEED.region, alt: HOME_SEED.alt, tier: HOME_SEED.tier,
-  x: HOME_XY.x, y: HOME_XY.y, sx: HOME_XY.x, sy: HOME_XY.y, env: HOME_SEED.env,
-  facil: HOME_SEED.facil, rules: HOME_SEED.rules, funcs: HOME_SEED.funcs,
-  aka: HOME_SEED.aka || '', wb: HOME_SEED.wb,
-});
-{
-  /* 回家那条路。取枢纽档位最高的点当岸侧端点,和 wire() 的 primary 同一口径。 */
-  const rank: Record<string, number> = { hub: 0, main: 1, sub: 2 };
-  const hubP = PLACES.filter(p => p.rg === 'hub').sort((a, b) => rank[a.tier] - rank[b.tier])[0];
-  if (hubP) EDGES.push({ a: hubP.id, b: HOME_SEED.wb, kind: 'trunk' });
+  const HOME_XY = { x: 3093, y: 539 };
+  places.push({
+    id: HOME_SEED.wb, full: HOME_SEED.full, short: HOME_SEED.short,
+    rg: HOME_SEED.region, alt: HOME_SEED.alt, tier: HOME_SEED.tier,
+    x: HOME_XY.x, y: HOME_XY.y, sx: HOME_XY.x, sy: HOME_XY.y, env: HOME_SEED.env,
+    facil: HOME_SEED.facil, rules: HOME_SEED.rules, funcs: HOME_SEED.funcs,
+    aka: HOME_SEED.aka || '', wb: HOME_SEED.wb,
+  });
+  if (hubP) edges.push({ a: hubP.id, b: HOME_SEED.wb, kind: 'trunk' });
+
+  _cellSys = cellSys;
+  _places = places;
+  _edges = edges;
+  _byId = new Map<string, MapNode>(places.map(p => [p.id, p]));
+  return { cellSys, places, edges, byId: _byId };
 }
 
-/**
- * 全部节点。坐标已过 7.4 铁规校验。
- * ⚠ 返回的是内部数组本身,渲染层可以读、可以在拖拽时改 x/y,但**不要重排或增删**：
- *   EDGES 里存的是 id,顺序无关;而 7.4 的校验只在建表时跑过一次。
- */
-export function mapNodes(): MapNode[] { return PLACES; }
-export function mapEdges(): MapEdge[] { return EDGES; }
-// 索引建一次：成员在建表后固定（见上「不要重排或增删」），存的是对象引用，
-// 所以拖拽改 x/y 仍从索引里看得到。
-const BY_ID = new Map<string, MapNode>(PLACES.map(p => [p.id, p]));
-export function nodeById(id: string): MapNode | undefined { return BY_ID.get(id); }
+// 懒初始化代理：未打开地图时启动零 Voronoi/MST 计算开销，首次访问无缝建表
+export const CELL_SYS: CellSystem = new Proxy({} as CellSystem, {
+  get(_target, prop) {
+    const sys = ensureMapGeo().cellSys;
+    const val = (sys as any)[prop];
+    return typeof val === 'function' ? val.bind(sys) : val;
+  },
+  ownKeys() { return Reflect.ownKeys(ensureMapGeo().cellSys); },
+  getOwnPropertyDescriptor(_target, prop) {
+    return Object.getOwnPropertyDescriptor(ensureMapGeo().cellSys, prop);
+  },
+});
+
+export function mapNodes(): MapNode[] { return ensureMapGeo().places; }
+export function mapEdges(): MapEdge[] { return ensureMapGeo().edges; }
+export function nodeById(id: string): MapNode | undefined { return ensureMapGeo().byId.get(id); }

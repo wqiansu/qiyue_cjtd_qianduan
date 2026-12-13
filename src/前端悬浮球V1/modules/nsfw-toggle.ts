@@ -2,12 +2,12 @@
 // nsfw-toggle.ts — 前端主 Modal 顶栏「SFW / NSFW 一键切换」与受控范围编辑器
 //
 // 职责：
-//   1. 默认受控范围严格对齐《此间天地V2》当前初始已开启的 35 条 NSFW 写法与套组条目
-//      （1 条蓝灯「[DLC]NSFW_总目录」+ 34 条绿灯，不含常驻世界观底座「NSFW档案」与已关闭条目）；
+//   1. 默认受控范围严格对齐《此间天地V2》当前初始已开启的 45 条绿灯 NSFW 套组条目
+//      （不含常驻世界观底座「NSFW档案」与默认关闭条目）；
 //   2. 一键切换：若受控范围中存在已启用条目 → 一次性全关（切换至 SFW）；
 //      若受控范围已全部关闭 → 一次性全开（切换至 NSFW）；
 //   3. 范围编辑器（openModal2）：支持搜索、筛选（已纳入/NSFW相关/全部已开/全部条目）、
-//      自由勾选增删受控条目、一键恢复默认 35 条、或从当前世界书抓取已开 NSFW 条目。
+//      自由勾选增删受控条目、一键恢复默认 45 条、或从当前世界书抓取已开 NSFW 条目。
 // ============================================================================
 import { esc, escAttr, qs, qsa } from '../lib/dom-utils';
 import { iconHtml } from '../lib/icons';
@@ -18,11 +18,61 @@ import { thToast } from '../lib/world/ui-kit';
 
 export const NSFW_SCOPE_LS_KEY = '_th_nsfw_toggle_scope_v1';
 
-/** 默认受控的 35 条已启用 NSFW 写法与套组条目（1 蓝灯 + 34 绿灯，不含常驻「NSFW档案」与默认关闭条目） */
+/** 默认受控的 45 条已启用绿灯 NSFW 套组条目（不含常驻「NSFW档案」与默认关闭条目） */
 export const DEFAULT_NSFW_TOGGLE_ENTRIES: readonly string[] = [
-  // —— 1 条初始已开启的蓝灯 NSFW 总目录 ——
-  '[DLC]NSFW_总目录',
-  // —— 34 条初始已开启的绿灯 NSFW 套 ——
+  // —— 4 卷道具 ——
+  '[DLC]NSFW_道具_家具台架',
+  '[DLC]NSFW_道具_约束具',
+  '[DLC]NSFW_道具_感官配件',
+  '[DLC]NSFW_道具_插入震动',
+  // —— 14 卷体位 ——
+  '[DLC]NSFW_体位_常规卧位',
+  '[DLC]NSFW_体位_坐位骑乘',
+  '[DLC]NSFW_体位_俯跪后入',
+  '[DLC]NSFW_体位_站立悬抱',
+  '[DLC]NSFW_体位_屈折开脚',
+  '[DLC]NSFW_体位_体表贴磨',
+  '[DLC]NSFW_体位_侍奉摆位',
+  '[DLC]NSFW_体位_双女百合',
+  '[DLC]NSFW_体位_体型差',
+  '[DLC]NSFW_体位_常规绳缚',
+  '[DLC]NSFW_体位_悬吊缚具',
+  '[DLC]NSFW_体位_双穴多插',
+  '[DLC]NSFW_体位_三人夹击',
+  '[DLC]NSFW_体位_多人轮番',
+  // —— 12 卷技巧 ——
+  '[DLC]NSFW_技巧_口舌调情',
+  '[DLC]NSFW_技巧_口腔深喉',
+  '[DLC]NSFW_技巧_胸乳侍奉',
+  '[DLC]NSFW_技巧_手交协同',
+  '[DLC]NSFW_技巧_丝袜腿夹',
+  '[DLC]NSFW_技巧_赤足足交',
+  '[DLC]NSFW_技巧_敏感带',
+  '[DLC]NSFW_技巧_拍打刺激',
+  '[DLC]NSFW_技巧_指奸按压',
+  '[DLC]NSFW_技巧_腔道控节',
+  '[DLC]NSFW_技巧_生理诱导',
+  '[DLC]NSFW_技巧_高潮细节',
+  // —— 15 卷玩法 ——
+  '[DLC]NSFW_玩法_体质开发',
+  '[DLC]NSFW_玩法_女性自慰',
+  '[DLC]NSFW_玩法_身份反差',
+  '[DLC]NSFW_玩法_心理攻防',
+  '[DLC]NSFW_玩法_室内暗侵',
+  '[DLC]NSFW_玩法_户外露出',
+  '[DLC]NSFW_玩法_日常插曲',
+  '[DLC]NSFW_玩法_契约游戏',
+  '[DLC]NSFW_玩法_桌游雅戏',
+  '[DLC]NSFW_玩法_优雅支配',
+  '[DLC]NSFW_玩法_轻度规训',
+  '[DLC]NSFW_玩法_高压调教',
+  '[DLC]NSFW_玩法_灵术滤镜',
+  '[DLC]NSFW_玩法_替身幻阵',
+  '[DLC]NSFW_玩法_事后余韵',
+];
+
+// 旧版拆卷/精简前的 34 条绿灯快照：自动平滑升至新版 45 条
+const LEGACY_V2_34_DEFAULT_SET = new Set<string>([
   '[DLC]NSFW_道具_家具与台架',
   '[DLC]NSFW_道具_感官与配件',
   '[DLC]NSFW_道具_插入与震动',
@@ -57,9 +107,15 @@ export const DEFAULT_NSFW_TOGGLE_ENTRIES: readonly string[] = [
   '[DLC]NSFW_玩法_心理攻防与反差',
   '[DLC]NSFW_玩法_优雅BDSM与桌游引擎',
   '[DLC]NSFW_玩法_灵术奇幻与感官滤镜',
-];
+]);
 
-// 旧版默认 34 条快照（6 蓝灯 + 28 绿灯）：用于识别「从未手动定制、仅自动落盘过旧默认范围」的存档并平滑升至新 35 条
+// 旧版含「[DLC]NSFW_总目录」的 35 条默认快照：总目录已移除后自动平滑迁至新版 45 条
+const LEGACY_V2_35_DEFAULT_SET = new Set<string>([
+  '[DLC]NSFW_总目录',
+  ...LEGACY_V2_34_DEFAULT_SET,
+]);
+
+// 旧版默认 34 条快照（6 蓝灯 + 28 绿灯）：用于识别「从未手动定制、仅自动落盘过旧默认范围」的存档并平滑升至新版 45 条
 const LEGACY_V1_34_DEFAULT_SET = new Set<string>([
   '[DLC]NSFW_总控与叙事节奏',
   '肉体描写规则补充',
@@ -99,12 +155,45 @@ const LEGACY_V1_34_DEFAULT_SET = new Set<string>([
 
 const NSFW_NAME_RE = /nsfw|肉体描写|情趣|色情|性技巧|体位|侍奉|调教|呻吟|骚肉|百合|自慰|露出|羞辱/i;
 
-// 旧版蓝灯 NSFW 条目改名/合并迁移表：兼容已保存过自定义范围的旧存档
-const LEGACY_NSFW_RENAMES: Record<string, string> = {
-  '[DLC]NSFW_丝袜骚肉特写': '[DLC]NSFW_服装与丝袜特写',
-  '[DLC]NSFW_服装特写': '[DLC]NSFW_服装与丝袜特写',
-  '[DLC]NSFW_齁哦呻吟': '[DLC]NSFW_呻吟拟声与淫语对白',
-  '[DLC]NSFW_口部侍奉拟声与符号规范': '[DLC]NSFW_亲吻与口部侍奉专项',
+// 旧版 NSFW 条目改名/拆分迁移表：兼容已保存过自定义范围的旧存档
+const LEGACY_NSFW_RENAMES: Record<string, readonly string[]> = {
+  '[DLC]NSFW_丝袜骚肉特写': ['[DLC]NSFW_服装与丝袜特写'],
+  '[DLC]NSFW_服装特写': ['[DLC]NSFW_服装与丝袜特写'],
+  '[DLC]NSFW_齁哦呻吟': ['[DLC]NSFW_呻吟拟声与淫语对白'],
+  '[DLC]NSFW_口部侍奉拟声与符号规范': ['[DLC]NSFW_亲吻与口部侍奉专项'],
+  '[DLC]NSFW_道具_家具与台架': ['[DLC]NSFW_道具_家具台架'],
+  '[DLC]NSFW_道具_感官与配件': ['[DLC]NSFW_道具_感官配件'],
+  '[DLC]NSFW_道具_插入与震动': ['[DLC]NSFW_道具_插入震动'],
+  '[DLC]NSFW_体位_常规卧坐与骑乘': ['[DLC]NSFW_体位_常规卧位', '[DLC]NSFW_体位_坐位骑乘'],
+  '[DLC]NSFW_体位_俯跪与后入姿态': ['[DLC]NSFW_体位_俯跪后入'],
+  '[DLC]NSFW_体位_站立与悬抱姿态': ['[DLC]NSFW_体位_站立悬抱'],
+  '[DLC]NSFW_体位_屈折与极限开脚': ['[DLC]NSFW_体位_屈折开脚'],
+  '[DLC]NSFW_体位_非插入与体表摩擦': ['[DLC]NSFW_体位_体表贴磨', '[DLC]NSFW_体位_侍奉摆位'],
+  '[DLC]NSFW_双女百合体位与情境': ['[DLC]NSFW_体位_双女百合'],
+  '[DLC]NSFW_体位_体型差特化': ['[DLC]NSFW_体位_体型差'],
+  '[DLC]NSFW_体位_绳缚束缚体式': ['[DLC]NSFW_体位_常规绳缚', '[DLC]NSFW_体位_悬吊缚具'],
+  '[DLC]NSFW_体位_双穴同贯与多插': ['[DLC]NSFW_体位_双穴多插'],
+  '[DLC]NSFW_体位_多人同场与轮番': ['[DLC]NSFW_体位_三人夹击', '[DLC]NSFW_体位_多人轮番'],
+  '[DLC]NSFW_技巧_口舌舔吻与外阴调情': ['[DLC]NSFW_技巧_口舌调情'],
+  '[DLC]NSFW_技巧_口腔含吮与深喉吞吐': ['[DLC]NSFW_技巧_口腔深喉'],
+  '[DLC]NSFW_技巧_胸乳侍奉微观技巧': ['[DLC]NSFW_技巧_胸乳侍奉'],
+  '[DLC]NSFW_技巧_手交握捋与协同': ['[DLC]NSFW_技巧_手交协同'],
+  '[DLC]NSFW_技巧_足腿夹磨与织物摩擦': ['[DLC]NSFW_技巧_丝袜腿夹', '[DLC]NSFW_技巧_赤足足交'],
+  '[DLC]NSFW_技巧_敏感带微操与拍打刺激': ['[DLC]NSFW_技巧_敏感带', '[DLC]NSFW_技巧_拍打刺激'],
+  '[DLC]NSFW_技巧_指奸抠探与深层敏感按压': ['[DLC]NSFW_技巧_指奸按压'],
+  '[DLC]NSFW_技巧_腔道紧缩与生理诱导': ['[DLC]NSFW_技巧_腔道控节', '[DLC]NSFW_技巧_生理诱导'],
+  '[DLC]NSFW_技巧_高潮光谱与生理细节': ['[DLC]NSFW_技巧_高潮细节'],
+  '[DLC]NSFW_玩法_体质体液与自慰开发': ['[DLC]NSFW_玩法_体质开发', '[DLC]NSFW_玩法_女性自慰'],
+  '[DLC]NSFW_玩法_身份反差与伦理': ['[DLC]NSFW_玩法_身份反差'],
+  '[DLC]NSFW_玩法_心理攻防与反差': ['[DLC]NSFW_玩法_心理攻防'],
+  '[DLC]NSFW_玩法_场景遮掩与露出': ['[DLC]NSFW_玩法_室内暗侵', '[DLC]NSFW_玩法_户外露出'],
+  '[DLC]NSFW_玩法_真实插曲与微环境': ['[DLC]NSFW_玩法_日常插曲'],
+  '[DLC]NSFW_玩法_契约游戏与互动': ['[DLC]NSFW_玩法_契约游戏'],
+  '[DLC]NSFW_玩法_优雅BDSM与桌游引擎': ['[DLC]NSFW_玩法_优雅支配', '[DLC]NSFW_玩法_桌游雅戏'],
+  '[DLC]NSFW_玩法_规训羞辱与服从任务': ['[DLC]NSFW_玩法_轻度规训'],
+  '[DLC]NSFW_玩法_强控惩戒与认知调教': ['[DLC]NSFW_玩法_高压调教'],
+  '[DLC]NSFW_玩法_灵术奇幻与感官滤镜': ['[DLC]NSFW_玩法_灵术滤镜', '[DLC]NSFW_玩法_替身幻阵'],
+  '[DLC]NSFW_玩法_余韵温存与次日清算': ['[DLC]NSFW_玩法_事后余韵'],
 };
 
 type ScopeStore = Record<string, string[]>;
@@ -151,11 +240,15 @@ export function resolveActiveBoundWorldbook(): string | null {
   return fallback || null;
 }
 
-/** 读取指定世界书的受控条目名列表；未自定义时默认返回 35 条初始已开 NSFW 条目 */
+/** 读取指定世界书的受控条目名列表；未自定义时默认返回 45 条初始已开 NSFW 条目 */
 export function getNsfwToggleScope(book?: string, liveEntries?: WorldbookEntry[]): string[] {
   const targetBook = book || resolveActiveBoundWorldbook() || getCurrentCardPrimaryWorldbook();
   const store = readScopeStore();
   if (Array.isArray(store[targetBook])) {
+    // 若调用方显式传入了 liveEntries 但为空（瞬时读取失败），避免无校验地改写本地已存 scope
+    if (Array.isArray(liveEntries) && liveEntries.length === 0) {
+      return Array.from(new Set(store[targetBook].map(s => String(s || '').trim()).filter(Boolean)));
+    }
     const nameSet = Array.isArray(liveEntries) && liveEntries.length
       ? new Set(liveEntries.map(e => String(e?.name || '').trim()).filter(Boolean))
       : null;
@@ -163,19 +256,29 @@ export function getNsfwToggleScope(book?: string, liveEntries?: WorldbookEntry[]
     for (const rawName of store[targetBook]) {
       const n = String(rawName || '').trim();
       if (!n) continue;
-      const renamed = LEGACY_NSFW_RENAMES[n];
-      if (renamed && (!nameSet || (!nameSet.has(n) && nameSet.has(renamed)))) {
-        migrated.push(renamed);
+      if (n === '[DLC]NSFW_总目录' && (!nameSet || !nameSet.has(n))) continue;
+      const expanded = LEGACY_NSFW_RENAMES[n];
+      if (expanded && (!nameSet || (!nameSet.has(n) && expanded.some(t => nameSet.has(t))))) {
+        for (const t of expanded) {
+          if (!nameSet || nameSet.has(t)) migrated.push(t);
+        }
       } else {
         migrated.push(n);
       }
     }
     const deduped = Array.from(new Set(migrated));
-    // 若本地存档与旧版默认 34 条完全一致且当前世界书已含新版 6 条扩展绿灯，则自动平滑迁至新版默认 35 条（不影响任何自定义范围）
+    // 若本地存档与任一旧版默认（v0/v1 34条、v2 35条、v2 34条）一致且当前世界书已含新版细分绿灯，则平滑迁至新版默认 45 条
+    const rawNames = Array.from(new Set(store[targetBook].map(s => String(s || '').trim()).filter(Boolean)));
+    const matchesSet = (arr: string[], target: Set<string>) =>
+      arr.length === target.size && arr.every(n => target.has(n));
+    const matchesLegacy =
+      matchesSet(rawNames, LEGACY_V1_34_DEFAULT_SET) ||
+      matchesSet(deduped, LEGACY_V1_34_DEFAULT_SET) ||
+      matchesSet(rawNames, LEGACY_V2_35_DEFAULT_SET) ||
+      matchesSet(rawNames, LEGACY_V2_34_DEFAULT_SET);
     if (
-      deduped.length === LEGACY_V1_34_DEFAULT_SET.size &&
-      deduped.every(n => LEGACY_V1_34_DEFAULT_SET.has(n)) &&
-      (!nameSet || nameSet.has('[DLC]NSFW_玩法_灵术奇幻与感官滤镜'))
+      matchesLegacy &&
+      (!nameSet || nameSet.has('[DLC]NSFW_玩法_灵术滤镜'))
     ) {
       const upgraded = nameSet
         ? DEFAULT_NSFW_TOGGLE_ENTRIES.filter(n => nameSet.has(n))
@@ -185,13 +288,19 @@ export function getNsfwToggleScope(book?: string, liveEntries?: WorldbookEntry[]
         return upgraded;
       }
     }
+    const changed =
+      deduped.length !== store[targetBook].length ||
+      deduped.some((v, idx) => v !== store[targetBook][idx]);
+    if (changed) {
+      setNsfwToggleScope(targetBook, deduped);
+    }
     return deduped;
   }
   if (Array.isArray(liveEntries) && liveEntries.length) {
     const nameSet = new Set(liveEntries.map(e => String(e?.name || '').trim()).filter(Boolean));
     const matchedDefaults = DEFAULT_NSFW_TOGGLE_ENTRIES.filter(n => nameSet.has(n));
     if (matchedDefaults.length) return matchedDefaults;
-    // 兼容其他角色卡：若不含此间天地默认 35 条，则默认识别该卡当前已启用的 NSFW 相关条目
+    // 兼容其他角色卡：若不含此间天地默认 45 条，则默认识别该卡当前已启用的 NSFW 相关条目
     return liveEntries
       .filter(e => e?.enabled !== false && NSFW_NAME_RE.test(String(e?.name || '')))
       .map(e => String(e.name).trim())
@@ -441,7 +550,7 @@ export function openNsfwScopeEditor(): void {
         </div>
       </div>
       <div class="th-nsfw-ed-batch">
-        <button type="button" class="th-nsfw-ed-mini" data-nsfw-act="reset-default">${iconHtml('fa-rotate-left')} 恢复默认 (35条)</button>
+        <button type="button" class="th-nsfw-ed-mini" data-nsfw-act="reset-default">${iconHtml('fa-rotate-left')} 恢复默认 (45条)</button>
         <button type="button" class="th-nsfw-ed-mini" data-nsfw-act="capture-live">${iconHtml('fa-wand-magic-sparkles')} 抓取当前已开 NSFW</button>
         <button type="button" class="th-nsfw-ed-mini" data-nsfw-act="select-visible">${iconHtml('fa-check')} 全选当前列表</button>
         <button type="button" class="th-nsfw-ed-mini" data-nsfw-act="clear-visible">${iconHtml('fa-xmark')} 取消当前列表</button>

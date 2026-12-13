@@ -52,6 +52,8 @@
   height: auto;
   max-height: none;
   border-radius: 18px;
+  font-family: var(--font-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif);
+  text-shadow: none;
   box-shadow: 0 8px 24px rgba(255, 178, 210, 0.18), 0 2px 8px rgba(214, 170, 205, 0.1), inset 0 1px 0 rgba(255,255,255,0.96);
 }
 .th-fab-snap.is-inline .th-fab-snap-head {
@@ -143,7 +145,7 @@
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 99996;
+  z-index: 100060;
 }
 .th-fab-snap.is-qr-pop {
   position: fixed;
@@ -154,9 +156,9 @@
   transform: translateX(-50%);
   width: min(1080px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
-  max-height: min(74vh, 720px);
+  max-height: min(74vh, 720px, calc(100vh - var(--th-qr-bottom, 78px) - 18px));
   transform-origin: center bottom;
-  z-index: 99997;
+  z-index: 100061;
 }
 .th-fab-snap.is-qr-pop .th-fab-snap-body { user-select: text; }
 .th-fab-snap.is-qr-pop.th-fab-pop-enter-from,
