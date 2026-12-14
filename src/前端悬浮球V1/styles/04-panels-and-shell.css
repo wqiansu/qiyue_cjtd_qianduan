@@ -7033,3 +7033,92 @@ body.th-modal2-open .th-loc-hover-tip {
   grid-column: 2;
   grid-row: 5;
 }
+
+/* ==================== 一级 / 二级弹窗统一缩放、最大化与右下角拖拽调尺寸 ==================== */
+.th-modal,
+.th-modal-2 {
+  position: relative;
+}
+.th-modal-header {
+  gap: 8px;
+}
+.th-modal-title,
+.th-modal-title-2 {
+  margin-right: auto;
+}
+.th-modal-win-ctrls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(242, 212, 230, 0.95);
+  flex: none;
+}
+.th-modal-win-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #7c5878;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.th-modal-win-btn:hover {
+  background: rgba(255, 224, 238, 0.9);
+  color: #c84b7c;
+}
+.th-modal-win-btn.active {
+  background: linear-gradient(135deg, #ff90b8, #c894ff);
+  color: #ffffff;
+}
+.th-modal-zoom-val {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+}
+.th-modal.th-modal-max,
+.th-modal-2.th-modal-max {
+  width: 96vw;
+  max-width: 96vw;
+  height: 94vh;
+  max-height: 94vh;
+}
+.th-modal.th-modal-resizing,
+.th-modal-2.th-modal-resizing {
+  user-select: none;
+}
+.th-modal-rz-se {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  z-index: 12;
+  touch-action: none;
+}
+.th-modal-rz-se::after {
+  content: '';
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid rgba(214, 128, 168, 0.65);
+  border-bottom: 2px solid rgba(214, 128, 168, 0.65);
+  border-bottom-right-radius: 3px;
+}
+.th-modal-2.th-phone-host .th-modal-win-ctrls,
+.th-modal-2.th-phone-host .th-modal-rz-se {
+  display: none;
+}

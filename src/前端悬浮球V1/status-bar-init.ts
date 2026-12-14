@@ -11,6 +11,7 @@ import { openCalendarSyncModal } from './modules/calendar-sync-modal';
 import { initLocalGallery, getLocalPrimaryAvatarUrl, getLocalGalleryCount, resolveLocalFullImageUrl } from './lib/local-gallery';
 import { openLocalGalleryModal } from './modules/local-gallery-modal';
 import { openWbTriggerConsole } from './modules/wb-trigger-console';
+import { initModalResizeControls, applyZoomToModals } from './lib/modal-resize';
 // 状态栏 DOM 由外壳 Shell.vue 挂载到酒馆主页面 body 上，
 // 因此本模块所有 DOM 查询、事件注册都必须作用于 parent.document。
 // ================================================================
@@ -346,13 +347,8 @@ export function getWorldSnapshot(): WorldSnapshot {
 export function openMapFromQuickDock(): void { try { openWorldMapModal('roster'); } catch (e) { void e; } }
 export function openWbConsoleFromQuickDock(): void { try { void openWbTriggerConsole(); } catch (e) { void e; } }
 export function openLocalGalleryFromQuickDock(): void { try { openLocalGalleryModal(); } catch (e) { void e; } }
-export function openReviewFromQuickDock(): void {
-  try {
-    qs('.th-menu-popover')?.setAttribute('style', 'display:none');
-    qs('.th-btn-menu')?.classList.remove('active');
-    qs('.th-btn-review')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  } catch (e) { void e; }
-}
+export function openReviewFromQuickDock(): void { try { qs('.th-menu-popover')?.setAttribute('style', 'display:none'); qs('.th-btn-menu')?.classList.remove('active'); qs('.th-btn-review')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); } catch (e) { void e; } }
+export function openUserBagFromSnapshot(kind: 'item' | 'skill'): void { try { const d = readData() || currentData; if (!d) return; if (kind === 'item') openUserBag(d); else openUserSkill(d); } catch (e) { void e; } }
 // 从速览卡点角色名 → 打开该 NPC 详情（复用状态栏现成弹窗）。
 export function openNpcFromSnapshot(name: string): void {
   try { openNPCDetail(name); } catch (e) { void e; }
@@ -746,6 +742,7 @@ export function openModal(t:string,b:string){
     setH('.th-modal-title',t); setH('.th-modal-body',b);
   }
   syncModalOpenClass();
+  applyZoomToModals();
 }
 export function closeModal(){ const o=qs('.th-modal-overlay'); if(o){ o.style.display='none'; const bd=o.querySelector<HTMLElement>('.th-modal-body'); if(bd) bd.innerHTML=''; } syncModalOpenClass(); }
 
@@ -890,6 +887,7 @@ export function openModal2(t:string,b:string,opts?:{maxWidth?:string;revive?:()=
   }
   overlay.style.display='flex';
   syncModalOpenClass();
+  applyZoomToModals();
   // 世界外壳可拖动：每次 phone 模式重渲染后重挂拖拽 + 复用持久偏移（切 app 不跳位）。
   if(opts?.phone){ try{ applyPhoneDrag(); }catch(e){ void e; } }
   // 世界(phone)打开时：中和主面板的绘制/拦截，避免面板玻璃从透明遮罩后透出（「动态玻璃」）、
@@ -1942,6 +1940,7 @@ export async function setupStatusBar(signal?: AbortSignal): Promise<{ destroy: (
   } catch(e) { teardown(); throw e; }
 
   try { __nsfwOff = bindNsfwToggleControl(); } catch(e) { void e; }
+  try { initModalResizeControls(); } catch(e) { void e; }
   // 异步初始化本地角色图库（零卡顿 WebP 缩略图队列），缩略图就绪时自动防抖重绘
   const onLocalGalleryUpd = () => { avatarVersion++; clearRenderCache(); scheduleRender(); };
   window.addEventListener('th-local-gallery-updated', onLocalGalleryUpd, __sigOpt());

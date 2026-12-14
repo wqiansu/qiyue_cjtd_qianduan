@@ -207,6 +207,12 @@ function buildConsoleHtml(
   }
 
   const countOn = (arr: WorldbookEntry[]) => arr.filter(e => e.enabled).length;
+  const sortEnabledFirst = (arr: WorldbookEntry[]) => {
+    const on: WorldbookEntry[] = [];
+    const off: WorldbookEntry[] = [];
+    for (const e of arr) (e.enabled ? on : off).push(e);
+    return [...on, ...off];
+  };
   const q = _ui.query.trim().toLowerCase();
   const matchSearch = (e: WorldbookEntry) => {
     if (_ui.onlyEnabled && !e.enabled) return false;
@@ -236,10 +242,10 @@ function buildConsoleHtml(
       }),
     ].join('');
 
-    const visibleLocs = locEntries.filter(e => {
+    const visibleLocs = sortEnabledFirst(locEntries.filter(e => {
       if (_ui.regionId !== 'all' && placeRgMap.get(String(e.name || '')) !== _ui.regionId) return false;
       return matchSearch(e);
-    });
+    }));
 
     bodySection = `
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:9px 11px;border-radius:12px;background:rgba(255,244,250,.92);border:1px solid rgba(248,212,232,.9);">
@@ -262,7 +268,7 @@ function buildConsoleHtml(
       const active = _ui.festMonth === m;
       return `<button type="button" class="th-wbc-fm" data-m="${m}" style="padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:700;cursor:pointer;border:1px solid ${active ? '#ff94bb' : 'rgba(236,214,236,.9)'};background:${active ? 'rgba(255,232,242,.95)' : '#fff'};color:${active ? '#c84b7c' : '#6e5270'};">${m === 0 ? '全年' : `${m}月`}</button>`;
     }).join('');
-    const visibleFests = festEntries.filter(e => {
+    const visibleFests = sortEnabledFirst(festEntries.filter(e => {
       const nm = String(e.name || '');
       if (_ui.festMonth > 0) {
         const mm = String(_ui.festMonth).padStart(2, '0');
@@ -270,7 +276,7 @@ function buildConsoleHtml(
         if (!hitM) return false;
       }
       return matchSearch(e);
-    });
+    }));
     bodySection = `
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:9px 11px;border-radius:12px;background:rgba(255,244,250,.92);border:1px solid rgba(248,212,232,.9);">
         <span style="font-size:12px;font-weight:800;color:#c24b7c;">当前日期：${esc(mvu.date || '未读取')}</span>
@@ -285,13 +291,13 @@ function buildConsoleHtml(
     `;
   } else if (_ui.tab === 'events') {
     const evEntries = byTab.events;
-    const visibleEvents = evEntries.filter(e => {
+    const visibleEvents = sortEnabledFirst(evEntries.filter(e => {
       if (_ui.onlyPresentEvents && mvu.presentNpcs.length) {
         const nm = String(e.name || '');
         if (!mvu.presentNpcs.some(npc => nm.includes(npc))) return false;
       }
       return matchSearch(e);
-    });
+    }));
     bodySection = `
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:9px 11px;border-radius:12px;background:rgba(255,244,250,.92);border:1px solid rgba(248,212,232,.9);">
         <span style="font-size:12px;color:#6f5270;">角色/地点专属事件簿默认关闭，想演哪条剧情手动勾选即可：</span>
@@ -314,10 +320,10 @@ function buildConsoleHtml(
       const active = _ui.dlcGroup === g;
       return `<button type="button" class="th-wbc-dg" data-dg="${escAttr(g)}" style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:700;cursor:pointer;border:1px solid ${active ? '#ff94bb' : 'rgba(236,214,236,.9)'};background:${active ? 'rgba(255,232,242,.95)' : '#fff'};color:${active ? '#c84b7c' : '#6e5270'};">${g === 'all' ? '全部' : esc(g)} (${countOn(list)}/${list.length})</button>`;
     }).join('');
-    const visibleDlc = dlcEntries.filter(e => {
+    const visibleDlc = sortEnabledFirst(dlcEntries.filter(e => {
       if (_ui.dlcGroup !== 'all' && dlcSubGroup(String(e.name || '')) !== _ui.dlcGroup) return false;
       return matchSearch(e);
-    });
+    }));
     const isNsfwOn = (nsfw?.enabledCount || 0) > 0;
     bodySection = `
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:9px 11px;border-radius:12px;background:rgba(255,244,250,.92);border:1px solid rgba(248,212,232,.9);">
@@ -333,7 +339,7 @@ function buildConsoleHtml(
       </div>
     `;
   } else {
-    const visibleChars = byTab.chars.filter(matchSearch);
+    const visibleChars = sortEnabledFirst(byTab.chars.filter(matchSearch));
     bodySection = `
       <div style="padding:8px 11px;border-radius:12px;background:rgba(238,248,255,.9);border:1px solid rgba(190,222,248,.9);font-size:12px;color:#3b618a;">
         <b>角色档案保护说明：</b>33 位仙主的角色档案默认保持绿灯全开，不执行任何自动关闭策略；这里仅供查阅与必要时的单条手动微调。

@@ -239,7 +239,7 @@
 </template>
 
 <script setup lang="ts">
-import { setupStatusBar, getWorldSnapshot, openNpcFromSnapshot, openGalleryFromSnapshot, snapUserBagHover, snapHoverTipHide, snapViewImage, snapClothingHover, openMapFromQuickDock, openWbConsoleFromQuickDock, openLocalGalleryFromQuickDock, openReviewFromQuickDock, type WorldSnapshot } from './status-bar-init';
+import { setupStatusBar, getWorldSnapshot, openNpcFromSnapshot, openGalleryFromSnapshot, snapUserBagHover, snapHoverTipHide, snapViewImage, snapClothingHover, openMapFromQuickDock, openWbConsoleFromQuickDock, openLocalGalleryFromQuickDock, openReviewFromQuickDock, openUserBagFromSnapshot, type WorldSnapshot } from './status-bar-init';
 import WorldSnapshotCard, { type SnapResizeDir } from './components/WorldSnapshotCard.vue';
 import InlineQuickDock from './components/InlineQuickDock.vue';
 import { inspectNsfwStatus, toggleNsfwMode } from './modules/nsfw-toggle';
@@ -591,8 +591,7 @@ function onQuickOpenMap() { openMapFromQuickDock(); }
 function onQuickOpenWbConsole() { openWbConsoleFromQuickDock(); }
 function onQuickOpenLocalGallery() { openLocalGalleryFromQuickDock(); }
 function onQuickOpenReview() {
-  panelOpen.value = true;
-  nextTick(() => openReviewFromQuickDock());
+  openReviewFromQuickDock();
 }
 async function onQuickToggleNsfw() {
   await toggleNsfwMode();
@@ -766,23 +765,12 @@ function onSnapBagEnter(e: MouseEvent, kind: 'item' | 'skill') {
 function onSnapBagLeave() {
   try { snapHoverTipHide(); } catch (e) { void e; }
 }
-// 点击速览卡背包/技能胶囊 → 展开面板并直达对应弹窗
+// 点击速览卡背包/技能胶囊 → 直接打开独立背包/技能弹窗（不连带弹出主面板）
 function onSnapBagJump(kind: 'item' | 'skill') {
   onSnapBagLeave();
   closeSnap();
   closeQrSnap();
-  if (!panelOpen.value) panelOpen.value = true;
-  hostWindow.setTimeout(() => {
-    try {
-      const doc = hostWindow.document;
-      const sel = kind === 'item' ? '.th-mini-btn.th-mini-bag, .th-mini-btn[data-type="bag"], .th-btn-user-bag' : '.th-mini-btn.th-mini-skill, .th-mini-btn[data-type="skill"], .th-btn-user-skill';
-      const btn = doc.querySelector<HTMLElement>(sel);
-      if (btn) { btn.click(); return; }
-      const btns = Array.from(doc.querySelectorAll<HTMLElement>('.th-mini-actions button'));
-      const hit = btns.find(b => (b.textContent || '').includes(kind === 'item' ? '背包' : '技能'));
-      hit?.click();
-    } catch { /* ignore */ }
-  }, 80);
+  try { openUserBagFromSnapshot(kind); } catch (e) { void e; }
 }
 // 衣物小卡悬停 → 复用状态栏衣物浮窗（外观详情/衣物状态/评价 现读，不进快照）。npcName 空串=主角
 function onSnapClothEnter(e: MouseEvent, npcName: string, clothingName: string) {

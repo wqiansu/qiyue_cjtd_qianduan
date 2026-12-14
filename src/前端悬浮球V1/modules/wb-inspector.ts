@@ -72,7 +72,8 @@ function renderWorldbookInspectorBody(entries:InspectorEntry[], filter:string): 
   const q=filter.trim().toLowerCase();
   const hit=q?entries.filter(item=>`${item.worldbookName} ${item.entry.name} ${item.entry.content}`.toLowerCase().includes(q)):entries;
   if(!entries.length) return `<div class="th-wb-body"><div class="th-empty"><i class="fa-solid fa-book-open"></i> 当前角色卡没有可读取的世界书条目</div></div>`;
-  const filtered=hit.filter(wbPassQuick);
+  const filteredRaw=hit.filter(wbPassQuick);
+  const filtered=[...filteredRaw.filter(i=>!!i.entry.enabled), ...filteredRaw.filter(i=>!i.entry.enabled)];
   /* 统计条按设计稿 .scan-cards / .scan-rate（L1626-1641）：先是四个数字格，
      再是一条识别率进度条。数字全部由 entries 现算，不写死。 */
   const total=entries.length;

@@ -222,5 +222,10 @@ assert.match(read('Shell.vue'), /v-if="fabBallVisible"/, 'Shell.vue must gate fl
 assert.match(read('lib/local-gallery.ts'), /export async function buildCharacterFolderStructure\(/, 'local-gallery.ts must export 1-click folder builder');
 assert.match(read('lib/local-gallery.ts'), /compressBlobToWebp\(/, 'local-gallery.ts must compress local images into WebP thumbnails');
 assert.match(read('modules/wb-trigger-console.ts'), /export async function openWbTriggerConsole\(/, 'wb-trigger-console.ts must export openWbTriggerConsole');
+assert.match(read('modules/wb-trigger-console.ts'), /sortEnabledFirst\(/, 'wb-trigger-console.ts must sort enabled entries to top');
+assert.match(read('components/InlineQuickDock.vue'), /<div class="th-iqd-right">[\s\S]*th-iqd-nsfw/, 'InlineQuickDock.vue must isolate NSFW toggle on the right');
+assert.match(read('components/WorldSnapshotCard.vue'), /th-snap-zoom-grp/, 'WorldSnapshotCard.vue must expose zoom controls');
+assert.match(read('lib/modal-resize.ts'), /export function initModalResizeControls\(/, 'modal-resize.ts must wire zoom/maximize/drag-resize on all modals');
+assert.doesNotMatch(read('Shell.vue'), /function onSnapBagJump[\s\S]{0,240}panelOpen\.value = true/, 'Shell.vue onSnapBagJump must not force-open main panel');
 
-console.log('PASS full-audit-fixes: all Batch 1-4 + roster + quick-dock + local-gallery + wb-console guards verified');
+console.log('PASS full-audit-fixes: all Batch 1-4 + roster + quick-dock + local-gallery + wb-console + modal-zoom guards verified');

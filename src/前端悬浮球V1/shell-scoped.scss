@@ -183,8 +183,20 @@
   box-shadow: none !important;
 }
 .th-fab-panel.collapsed :deep(.th-topbar),
-.th-fab-panel.collapsed :deep(.th-review-panel),
+.th-fab-panel.collapsed :deep(.th-review-panel:not(.shown)),
 .th-fab-panel.collapsed :deep(.th-main-wrap) { display: none !important; }
+.th-fab-panel.collapsed :deep(.th-review-panel.shown) {
+  display: flex !important;
+  position: fixed !important;
+  top: 18px !important;
+  right: 18px !important;
+  bottom: 18px !important;
+  width: min(440px, calc(100vw - 36px)) !important;
+  max-height: calc(100vh - 36px) !important;
+  border-radius: 18px !important;
+  pointer-events: auto !important;
+  z-index: 100020 !important;
+}
 /* 父级 pointer-events:none 需子级重开，折叠态里被打开的 overlay「内容」才能交互。
    注意：只重开实际交互目标（世界机身 / 弹窗卡片），遮罩背景保持穿透（世界 phone 遮罩本就 none，点空白穿透到背后聊天）。 */
 .th-fab-panel.collapsed :deep(.th-modal-overlay-2 .th-modal-2),

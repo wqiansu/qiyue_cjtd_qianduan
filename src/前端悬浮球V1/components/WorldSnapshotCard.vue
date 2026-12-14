@@ -39,6 +39,11 @@
         </span>
       </div>
       <div class="th-fab-snap-acts" @click.stop>
+        <div class="th-snap-zoom-grp" title="缩放世界速览（点击中间复位 100%）">
+          <button class="th-fab-snap-act th-snap-zoom-btn" type="button" title="缩小速览" @click.stop="stepZoom(-10)">−</button>
+          <button class="th-fab-snap-act th-snap-zoom-val" type="button" title="复位 100%" @click.stop="resetZoom">{{ snapZoom }}%</button>
+          <button class="th-fab-snap-act th-snap-zoom-btn" type="button" title="放大速览" @click.stop="stepZoom(10)">+</button>
+        </div>
         <button
           class="th-fab-snap-act th-fab-snap-act-dock"
           type="button"
@@ -81,7 +86,7 @@
       </div>
     </div>
 
-    <div v-show="dockMode !== 'message' || inlineOpen" ref="snapBodyEl" class="th-fab-snap-body th-snap-tabbed-body">
+    <div v-show="dockMode !== 'message' || inlineOpen" ref="snapBodyEl" class="th-fab-snap-body th-snap-tabbed-body" :style="snapBodyZoomStyle">
       <div v-if="!snapshot.hasData" class="th-fab-snap-empty">暂时读不到世界/角色数据。开始对话或让状态栏更新后再看。</div>
       <template v-else>
         <!-- 分页切换栏：点击即切主角 / 各在场 NPC / 离场名册，彻底告别长页面上下狂滑 -->
@@ -425,6 +430,26 @@ const brokenAvatars = ref<Record<string, true>>({});
 const activeTab = ref<string>('user');
 const selectedAbsentName = ref<string>('');
 const absentQuery = ref<string>('');
+const LS_SNAP_ZOOM = '_th_snap_zoom_v1';
+const snapZoom = ref<number>((() => {
+  try {
+    const n = Number(localStorage.getItem(LS_SNAP_ZOOM));
+    if (Number.isFinite(n) && n >= 70 && n <= 135) return Math.round(n);
+  } catch { /* ignore */ }
+  return 100;
+})());
+const snapBodyZoomStyle = computed<Record<string, string>>(() =>
+  snapZoom.value === 100 ? {} : { zoom: String(snapZoom.value / 100) },
+);
+function stepZoom(delta: number) {
+  const next = Math.max(70, Math.min(135, snapZoom.value + delta));
+  snapZoom.value = next;
+  try { localStorage.setItem(LS_SNAP_ZOOM, String(next)); } catch { /* ignore */ }
+}
+function resetZoom() {
+  snapZoom.value = 100;
+  try { localStorage.setItem(LS_SNAP_ZOOM, '100'); } catch { /* ignore */ }
+}
 
 defineExpose({ cardEl });
 

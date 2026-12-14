@@ -51,7 +51,7 @@ const meituan = read('modules/world/meituan.ts');
 const fanGuardCount = (meituan.match(/closest\(['"]#th-fan-root['"]\)/g) || []).length;
 assert.ok(fanGuardCount >= 3, `meituan.ts must guard click/change/input against #th-fan-root bubbling (found ${fanGuardCount})`);
 
-// 5. P0-3: Shell.vue onSnapBagJump must use panelOpen.value, hostWindow.document, and .th-mini-bag / .th-mini-skill
+// 5. P0-3: Shell.vue onSnapBagJump must directly invoke openUserBagFromSnapshot without opening main panel
 const shellVue = read('Shell.vue');
 const jumpStart = shellVue.indexOf('function onSnapBagJump(');
 const jumpEnd = shellVue.indexOf('function onSnapClothEnter(', jumpStart);
@@ -59,10 +59,8 @@ assert.ok(jumpStart > 0 && jumpEnd > jumpStart, 'onSnapBagJump missing');
 const jumpBody = shellVue.slice(jumpStart, jumpEnd);
 assert.doesNotMatch(jumpBody, /\bopen\.value\b/, 'Shell.vue onSnapBagJump must not reference window.open.value');
 assert.doesNotMatch(jumpBody, /\bhostDoc\b/, 'Shell.vue onSnapBagJump must not reference undeclared hostDoc');
-assert.match(jumpBody, /\bpanelOpen\.value\b/, 'Shell.vue onSnapBagJump must use panelOpen.value');
-assert.match(jumpBody, /hostWindow\.document/, 'Shell.vue onSnapBagJump must use hostWindow.document');
-assert.match(jumpBody, /\.th-mini-btn\.th-mini-bag/, 'Shell.vue onSnapBagJump must match .th-mini-btn.th-mini-bag');
-assert.match(jumpBody, /\.th-mini-btn\.th-mini-skill/, 'Shell.vue onSnapBagJump must match .th-mini-btn.th-mini-skill');
+assert.doesNotMatch(jumpBody, /panelOpen\.value\s*=\s*true/, 'Shell.vue onSnapBagJump must not force-open main panel');
+assert.match(jumpBody, /openUserBagFromSnapshot\(kind\)/, 'Shell.vue onSnapBagJump must call openUserBagFromSnapshot(kind)');
 
 // 6. P0-4: managed-store.ts saveLinksGraph reconciles from persisted before saving
 const managedStore = read('lib/managed-store.ts');
