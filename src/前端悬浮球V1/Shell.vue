@@ -115,6 +115,10 @@
     <InlineQuickDock
       :nsfw-mode="quickNsfwMode"
       :nsfw-count-text="quickNsfwCount"
+      :wb-green-count="wbGreenCount"
+      :wb-load-level="wbLoadLevel"
+      :wb-load-title="wbLoadTitle"
+      :region-notice="regionNotice"
       :tap-open="tapOpen"
       :tap-badge="tapBadge"
       :review-pending="reviewPending"
@@ -128,6 +132,8 @@
       @open-local-gallery="onQuickOpenLocalGallery"
       @open-review="onQuickOpenReview"
       @toggle-fab-ball="toggleFabBallVisible"
+      @undo-region-switch="onUndoRegionSwitch"
+      @dismiss-region-notice="onDismissRegionNotice"
     />
   </Teleport>
 
@@ -243,6 +249,8 @@ import { setupStatusBar, getWorldSnapshot, openNpcFromSnapshot, openGalleryFromS
 import WorldSnapshotCard, { type SnapResizeDir } from './components/WorldSnapshotCard.vue';
 import InlineQuickDock from './components/InlineQuickDock.vue';
 import { inspectNsfwStatus, toggleNsfwMode } from './modules/nsfw-toggle';
+import { inspectWorldbookLoadSummary } from './modules/wb-trigger-console';
+import { getActiveRegionSwitchNotice, undoLastRegionAutoSwitch, dismissRegionSwitchNotice, type RegionAutoSwitchNotice } from './lib/world/location-wb-sync';
 import statusBarRawHtml from './status-bar.html?raw';
 // 悬浮球形象：已抠背景的 Q 版少女胸像（256×256，浅蓝发 / 蓝瞳 / JK 水手服）。
 // 三套皮肤是**三张预先调好色的图**，不用 CSS filter —— 实测把 saturate/brightness
@@ -561,6 +569,10 @@ const fabBallVisible = ref(false);
 const quickDockHostEl = ref<HTMLElement | null>(null);
 const quickNsfwMode = ref<'nsfw' | 'sfw' | 'loading' | 'unavailable'>('loading');
 const quickNsfwCount = ref('');
+const wbGreenCount = ref<number | null>(null);
+const wbLoadLevel = ref<'ok' | 'warn' | 'hot'>('ok');
+const wbLoadTitle = ref('');
+const regionNotice = ref<RegionAutoSwitchNotice | null>(null);
 // 三套皮肤 = 三张图（见文件头 import 处说明），id 与 world-store 里存的保持一致
 const ballArtSrc = computed(() =>
   ballSkin.value === 'ink' ? BALL_ART_INK : ballSkin.value === 'glass' ? BALL_ART_GLASS : BALL_ART
@@ -574,18 +586,41 @@ function syncBallSkin() {
 }
 async function syncQuickNsfwStatus() {
   try {
-    const st = await inspectNsfwStatus();
+    const [st, load] = await Promise.all([inspectNsfwStatus(), inspectWorldbookLoadSummary()]);
     if (!st.book || st.mode === 'empty') {
       quickNsfwMode.value = 'unavailable';
       quickNsfwCount.value = '';
-      return;
+    } else {
+      quickNsfwMode.value = st.mode === 'nsfw' ? 'nsfw' : 'sfw';
+      quickNsfwCount.value = st.matchedTotal > 0 ? `${st.enabledCount}/${st.matchedTotal}` : '';
     }
-    quickNsfwMode.value = st.mode === 'nsfw' ? 'nsfw' : 'sfw';
-    quickNsfwCount.value = st.matchedTotal > 0 ? `${st.enabledCount}/${st.matchedTotal}` : '';
+    if (load) {
+      wbGreenCount.value = load.greenOn;
+      wbLoadLevel.value = load.level;
+      const k = load.totalChars >= 1000 ? `${(load.totalChars / 1000).toFixed(1)}k` : String(load.totalChars);
+      wbLoadTitle.value = `世界书触发控制台 · 常驻蓝灯 ${load.blueOn} 条 / 已开绿灯 ${load.greenOn} 条（池约 ${k} 字）`;
+    } else {
+      wbGreenCount.value = null;
+      wbLoadLevel.value = 'ok';
+      wbLoadTitle.value = '';
+    }
   } catch {
     quickNsfwMode.value = 'unavailable';
     quickNsfwCount.value = '';
+    wbGreenCount.value = null;
   }
+}
+function syncRegionNotice() {
+  regionNotice.value = getActiveRegionSwitchNotice();
+}
+async function onUndoRegionSwitch() {
+  const ok = await undoLastRegionAutoSwitch();
+  syncRegionNotice();
+  if (ok) thToast('已取消本次跨区切换，恢复原有地点世界书状态', 'info');
+}
+function onDismissRegionNotice() {
+  dismissRegionSwitchNotice();
+  syncRegionNotice();
 }
 function onQuickOpenMap() { openMapFromQuickDock(); }
 function onQuickOpenWbConsole() { openWbConsoleFromQuickDock(); }
@@ -1155,6 +1190,7 @@ onMounted(async () => {
   window.addEventListener('th-appearance-change', onAppearanceChange);
   window.addEventListener('th-snapshot-dirty', scheduleSnapshotRefresh);
   window.addEventListener('th-wb-console-changed', syncQuickNsfwStatus);
+  window.addEventListener('th-region-auto-switch', syncRegionNotice);
   window.addEventListener('th:panel-fold', onPanelFold as EventListener);
   clampAll();
   await nextTick();
@@ -1168,6 +1204,7 @@ onMounted(async () => {
   // 订阅变量审核队列变化，实时更新角标；同步尾部快捷栏 SFW/NSFW 状态
   refreshReviewBadge();
   void syncQuickNsfwStatus();
+  syncRegionNotice();
   ensureTapReady();
   try { reviewUnsub = subscribeReview(() => refreshReviewBadge()); } catch (e) { void e; }
 });
@@ -1200,6 +1237,7 @@ onUnmounted(() => {
   window.removeEventListener('th-appearance-change', onAppearanceChange);
   window.removeEventListener('th-snapshot-dirty', scheduleSnapshotRefresh);
   window.removeEventListener('th-wb-console-changed', syncQuickNsfwStatus);
+  window.removeEventListener('th-region-auto-switch', syncRegionNotice);
   window.removeEventListener('th:panel-fold', onPanelFold as EventListener);
   try { snapDockCtrl?.dispose(); } catch (e) { void e; }
   snapDockCtrl = null;

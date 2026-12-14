@@ -40,25 +40,20 @@ const read = rel => fs.readFileSync(path.join(v1, rel), 'utf8');
   assert.ok(sa.includes('ensureCijianV2Defaults({ force: true, resetWb: true, wbOnly: true })'), 'Reset worldbook button must pass wbOnly: true');
 }
 
-// 4. P1-2 & 2026-12-13 V2 sync: nsfw-toggle.ts persists auto-detected scope + matches latest 45 split/short green default entries
+// 4. P1-2 & V2 sync: nsfw-toggle.ts persists auto-detected scope + 30 core green NSFW entries (all 15 NSFW_玩法_* default OFF)
 {
   const nt = read('modules/nsfw-toggle.ts');
   assert.match(nt, /if \(!Array\.isArray\(curStore\[before\.book\]\) && before\.scope\.length > 0\)\s*\{\s*setNsfwToggleScope\(before\.book, before\.scope\);\s*\}/, 'toggleNsfwMode must persist auto-detected scope before disabling');
   const defBlock = nt.match(/export const DEFAULT_NSFW_TOGGLE_ENTRIES: readonly string\[\] = \[([\s\S]*?)\];/);
   assert.ok(defBlock, 'DEFAULT_NSFW_TOGGLE_ENTRIES must exist');
   const entries = [...defBlock[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
-  assert.equal(entries.length, 45, 'DEFAULT_NSFW_TOGGLE_ENTRIES must align with 45 enabled V2 green NSFW entries');
+  assert.equal(entries.length, 30, 'DEFAULT_NSFW_TOGGLE_ENTRIES must align with 30 core V2 green NSFW entries (玩法 default OFF)');
   for (const mustHave of [
-    '[DLC]NSFW_技巧_高潮细节',
-    '[DLC]NSFW_玩法_事后余韵',
-    '[DLC]NSFW_玩法_日常插曲',
-    '[DLC]NSFW_玩法_心理攻防',
-    '[DLC]NSFW_玩法_优雅支配',
-    '[DLC]NSFW_玩法_桌游雅戏',
-    '[DLC]NSFW_玩法_灵术滤镜',
-    '[DLC]NSFW_玩法_替身幻阵',
-    '[DLC]NSFW_玩法_女性自慰',
+    '[DLC]NSFW_道具_家具台架',
     '[DLC]NSFW_体位_双女百合',
+    '[DLC]NSFW_体位_常规卧位',
+    '[DLC]NSFW_技巧_口舌调情',
+    '[DLC]NSFW_技巧_高潮细节',
   ]) {
     assert.ok(entries.includes(mustHave), `DEFAULT_NSFW_TOGGLE_ENTRIES missing ${mustHave}`);
   }
@@ -70,12 +65,16 @@ const read = rel => fs.readFileSync(path.join(v1, rel), 'utf8');
     '[DLC]NSFW_服装与丝袜特写',
     '[DLC]NSFW_呻吟拟声与淫语对白',
     '[DLC]NSFW_亲吻与口部侍奉专项',
+    '[DLC]NSFW_玩法_事后余韵',
+    '[DLC]NSFW_玩法_高压调教',
+    '[DLC]NSFW_玩法_灵术滤镜',
   ]) {
-    assert.ok(!entries.includes(mustExclude), `DEFAULT_NSFW_TOGGLE_ENTRIES must exclude removed/default-OFF/base entry ${mustExclude}`);
+    assert.ok(!entries.includes(mustExclude), `DEFAULT_NSFW_TOGGLE_ENTRIES must exclude removed/default-OFF/玩法 entry ${mustExclude}`);
   }
   assert.ok(nt.includes('LEGACY_V1_34_DEFAULT_SET'), 'nsfw-toggle must migrate unmodified legacy 34-entry default scope');
   assert.ok(nt.includes('LEGACY_V2_35_DEFAULT_SET'), 'nsfw-toggle must migrate legacy 35-entry scope containing deleted 总目录');
   assert.ok(nt.includes('LEGACY_V2_34_DEFAULT_SET'), 'nsfw-toggle must migrate pre-split 34-entry green scope');
+  assert.ok(nt.includes('LEGACY_V2_45_DEFAULT_SET'), 'nsfw-toggle must migrate legacy 45-entry scope with 玩法 ON');
 }
 
 // 5. P1-3: cijian-v2-seed.ts v7 migration + wbOnly + worldbook foreign guard

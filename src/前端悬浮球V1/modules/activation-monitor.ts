@@ -7,13 +7,17 @@ import { openModal2 } from '../lib/status-bar-bridge';
 import { centerNav, registerCenterPage } from '../lib/settings-center';
 import { getRoot } from '../lib/tavern-api';
 
-type ActivatedEntry = { world?: string; comment?: string; key?: string[]; keys?: string[]; uid?: number | string };
-type ActivationRecord = { ts: number; entries: ActivatedEntry[] };
+export type ActivatedEntry = { world?: string; comment?: string; key?: string[]; keys?: string[]; uid?: number | string };
+export type ActivationRecord = { ts: number; entries: ActivatedEntry[] };
 
 const MAX_RECORDS = 20;
 let _records: ActivationRecord[] = [];
 let _listening = false;
 let _off: (() => void) | null = null;
+
+export function getLatestActivationRecord(): ActivationRecord | null {
+  return _records[0] ? { ts: _records[0].ts, entries: [..._records[0].entries] } : null;
+}
 
 function getFn(name: string): any {
   try {

@@ -1,20 +1,40 @@
 <template>
-  <div class="th-iqd-bar" data-swipe-ignore="true">
-    <div class="th-iqd-group">
-      <button class="th-iqd-btn th-iqd-primary" type="button" title="打开主状态栏面板" @click.stop="emit('open-panel')">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z"/><path d="M5 21h14"/></svg>
-        <span>主面板</span>
-      </button>
+  <div class="th-iqd-wrap" data-swipe-ignore="true">
+    <!-- A3：跨大区默认自动切换地点绿灯后的轻提醒条（点击「不切换」即原样恢复） -->
+    <div v-if="regionNotice" class="th-iqd-notice">
+      <span class="th-iqd-notice-txt">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+        已进入「<b>{{ regionNotice.regionName }}</b>」，已自动切为本区地点绿灯（{{ regionNotice.enabledCount }} 条）
+      </span>
+      <div class="th-iqd-notice-acts">
+        <button class="th-iqd-notice-undo" type="button" title="撤销本次自动切换，恢复之前的地点开关状态" @click.stop="emit('undo-region-switch')">不切换 · 恢复原状</button>
+        <button class="th-iqd-notice-close" type="button" title="知道了（保留本次切换）" @click.stop="emit('dismiss-region-notice')">×</button>
+      </div>
+    </div>
 
-      <button class="th-iqd-btn" type="button" title="地点名册 / 云海舆图" @click.stop="emit('open-map')">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-        <span>地图</span>
-      </button>
+    <div class="th-iqd-bar">
+      <div class="th-iqd-group">
+        <button class="th-iqd-btn th-iqd-primary" type="button" title="打开主状态栏面板" @click.stop="emit('open-panel')">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z"/><path d="M5 21h14"/></svg>
+          <span>主面板</span>
+        </button>
 
-      <button class="th-iqd-btn" type="button" title="世界书触发控制台（地点 / 节日 / 事件簿 / NSFW 防爆 Token 管理）" @click.stop="emit('open-wb-console')">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
-        <span>世界书</span>
-      </button>
+        <button class="th-iqd-btn" type="button" title="地点名册 / 云海舆图" @click.stop="emit('open-map')">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+          <span>地图</span>
+        </button>
+
+        <button
+          class="th-iqd-btn th-iqd-wb"
+          :class="wbLoadLevel === 'hot' ? 'is-hot' : wbLoadLevel === 'warn' ? 'is-warn' : ''"
+          type="button"
+          :title="wbLoadTitle || '世界书触发控制台（地点 / 节日 / 事件簿 / NSFW 防爆 Token 管理）'"
+          @click.stop="emit('open-wb-console')"
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+          <span>世界书</span>
+          <em v-if="wbGreenCount !== null" class="th-iqd-pill th-iqd-wb-pill" :class="wbLoadLevel === 'hot' ? 'is-hot' : wbLoadLevel === 'warn' ? 'is-warn' : ''">绿 {{ wbGreenCount }}</em>
+        </button>
 
       <button class="th-iqd-btn" type="button" title="打开世界终端 App" @click.stop="emit('open-world')">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
@@ -63,13 +83,20 @@
         <span>{{ fabBallVisible ? '球:开' : '球:隐' }}</span>
       </button>
     </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import type { RegionAutoSwitchNotice } from '../lib/world/location-wb-sync';
+
 defineProps<{
   nsfwMode: 'nsfw' | 'sfw' | 'loading' | 'unavailable';
   nsfwCountText: string;
+  wbGreenCount: number | null;
+  wbLoadLevel: 'ok' | 'warn' | 'hot';
+  wbLoadTitle: string;
+  regionNotice: RegionAutoSwitchNotice | null;
   tapOpen: boolean;
   tapBadge: number;
   reviewPending: number;
@@ -86,6 +113,8 @@ const emit = defineEmits<{
   (e: 'open-local-gallery'): void;
   (e: 'open-review'): void;
   (e: 'toggle-fab-ball'): void;
+  (e: 'undo-region-switch'): void;
+  (e: 'dismiss-region-notice'): void;
 }>();
 </script>
 
@@ -99,6 +128,92 @@ const emit = defineEmits<{
   line-height: 1.4;
   position: relative;
   z-index: 3;
+}
+.th-iqd-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.th-iqd-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 11px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(255, 248, 236, 0.98), rgba(255, 240, 246, 0.95));
+  border: 1px solid rgba(246, 202, 148, 0.95);
+  box-shadow: 0 3px 10px rgba(230, 174, 134, 0.16);
+  font-family: var(--font-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif);
+  font-size: 12px;
+  color: #7c4d2b;
+}
+.th-iqd-notice-txt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+.th-iqd-notice-txt svg { color: #e28434; flex: none; }
+.th-iqd-notice-txt b { color: #c44a7a; font-weight: 800; }
+.th-iqd-notice-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+.th-iqd-notice-undo {
+  display: inline-flex !important;
+  align-items: center;
+  width: auto !important;
+  height: 24px;
+  padding: 0 10px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(235, 162, 108, 0.95);
+  background: #fff;
+  color: #b5571e;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.th-iqd-notice-undo:hover {
+  background: #fff1e4;
+  border-color: #e48440;
+}
+.th-iqd-notice-close {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 22px !important;
+  height: 22px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.72);
+  color: #9e7458;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.th-iqd-notice-close:hover { background: rgba(255, 224, 210, 0.9); color: #7a4224; }
+.th-iqd-wb.is-warn {
+  border-color: rgba(242, 184, 102, 0.95);
+  background: rgba(255, 250, 238, 0.98);
+}
+.th-iqd-wb.is-hot {
+  border-color: rgba(246, 134, 152, 0.95);
+  background: rgba(255, 240, 244, 0.98);
+}
+.th-iqd-wb-pill.is-warn {
+  background: rgba(255, 232, 194, 0.95);
+  color: #b86814;
+}
+.th-iqd-wb-pill.is-hot {
+  background: rgba(255, 214, 224, 0.96);
+  color: #c9335c;
 }
 .th-iqd-bar {
   display: flex;

@@ -25,8 +25,31 @@ import {
 } from './nsfw-toggle';
 import { openCalendarSyncModal } from './calendar-sync-modal';
 import { syncCalendarWorldbookForDate } from '../lib/world/calendar-wb-sync';
-import { openActivationMonitor } from './activation-monitor';
+import { openActivationMonitor, getLatestActivationRecord } from './activation-monitor';
+import { getLocationWbSyncConfig, saveLocationWbSyncConfig } from '../lib/world/location-wb-sync';
 import { thPrompt, thConfirm } from '../lib/world/ui-kit';
+
+export interface WorldbookLoadSummary {
+  book: string;
+  blueOn: number;
+  greenOn: number;
+  totalChars: number;
+  level: 'ok' | 'warn' | 'hot';
+}
+
+export async function inspectWorldbookLoadSummary(): Promise<WorldbookLoadSummary | null> {
+  const book = resolveActiveBoundWorldbook();
+  if (!book) return null;
+  try {
+    const entries = await safeGetWorldbook(book);
+    if (!Array.isArray(entries)) return null;
+    const stats = estimateEnabledChars(entries);
+    const level: 'ok' | 'warn' | 'hot' = stats.greenOn > 150 ? 'hot' : stats.greenOn > 80 ? 'warn' : 'ok';
+    return { book, blueOn: stats.blueOn, greenOn: stats.greenOn, totalChars: stats.blueChars + stats.greenChars, level };
+  } catch {
+    return null;
+  }
+}
 
 type ConsoleTab = 'locations' | 'festivals' | 'events' | 'dlc' | 'chars';
 
@@ -247,6 +270,7 @@ function buildConsoleHtml(
       return matchSearch(e);
     }));
 
+    const locSyncCfg = getLocationWbSyncConfig();
     bodySection = `
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:9px 11px;border-radius:12px;background:rgba(255,244,250,.92);border:1px solid rgba(248,212,232,.9);">
         <span style="font-size:12px;font-weight:800;color:#c24b7c;">防爆快捷模式：</span>
@@ -254,7 +278,11 @@ function buildConsoleHtml(
         <button type="button" class="th-btn-sm th-wbc-loc-act" data-act="region" style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:700;cursor:pointer;" title="当前 MVU 区域：${escAttr(mvu.region || '未读取')}">仅开当前大区</button>
         <button type="button" class="th-btn-sm th-wbc-loc-act" data-act="place" style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:700;cursor:pointer;" title="当前 MVU 具体位置：${escAttr(mvu.place || '未读取')}">仅开当前地点</button>
         <button type="button" class="th-btn-sm th-wbc-loc-act" data-act="all" style="padding:4px 10px;border-radius:999px;font-size:11.5px;cursor:pointer;">全开绿灯</button>
-        ${_ui.regionId !== 'all' ? '<button type="button" class="th-btn-sm th-wbc-rg-bulk" data-val="1" style="padding:4px 10px;border-radius:999px;font-size:11.5px;cursor:pointer;margin-left:auto;">本区全开</button><button type="button" class="th-btn-sm th-wbc-rg-bulk" data-val="0" style="padding:4px 10px;border-radius:999px;font-size:11.5px;cursor:pointer;">本区全关</button>' : ''}
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;color:#8c547a;cursor:pointer;margin-left:auto;" title="跨大区移动时默认自动切换为新大区地点绿灯，并在快捷栏提示可一键「不切换」恢复">
+          <input type="checkbox" class="th-wbc-loc-autosync" ${locSyncCfg.enabled ? 'checked' : ''} />
+          <span>跨大区自动切绿灯（可点不切换）</span>
+        </label>
+        ${_ui.regionId !== 'all' ? '<button type="button" class="th-btn-sm th-wbc-rg-bulk" data-val="1" style="padding:4px 10px;border-radius:999px;font-size:11.5px;cursor:pointer;">本区全开</button><button type="button" class="th-btn-sm th-wbc-rg-bulk" data-val="0" style="padding:4px 10px;border-radius:999px;font-size:11.5px;cursor:pointer;">本区全关</button>' : ''}
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;">${regPills}</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:6px;max-height:330px;overflow-y:auto;padding-right:2px;">
@@ -363,6 +391,39 @@ function buildConsoleHtml(
     </div>
   `;
 
+  const entryByName = new Map<string, WorldbookEntry>();
+  for (const e of entries) entryByName.set(String(e.name || ''), e);
+  const latestAct = getLatestActivationRecord();
+  const lastHits = (latestAct?.entries || [])
+    .map(hit => {
+      const nm = String(hit.comment || '').trim();
+      const matched = entryByName.get(nm);
+      return { name: nm, matched, chars: matched ? String(matched.content || '').length : 0 };
+    })
+    .filter(x => x.name);
+  const lastHitChars = lastHits.reduce((a, b) => a + b.chars, 0);
+  const lastActBar = lastHits.length
+    ? `
+      <div style="display:flex;flex-direction:column;gap:6px;padding:8px 11px;border-radius:12px;background:rgba(255,250,242,.95);border:1px solid rgba(246,210,164,.9);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;">
+          <b style="color:#b86b24;">上一轮真实触发：${lastHits.length} 条（约 ${fmtK(lastHitChars)} 字）· 点「闭麦」立关误触条目</b>
+          <span style="font-size:11px;color:#9b7c5e;">${new Date(latestAct!.ts).toLocaleTimeString()}</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:5px;max-height:92px;overflow-y:auto;">
+          ${lastHits.map(h => {
+            const canMute = !!h.matched && h.matched.enabled;
+            const muted = !!h.matched && !h.matched.enabled;
+            return `<span style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:11px;background:${muted ? 'rgba(240,236,244,.85)' : '#fff'};border:1px solid ${muted ? 'rgba(216,206,226,.9)' : 'rgba(244,200,152,.95)'};color:${muted ? '#9b8ca2' : '#5e4038'};">
+              <span style="${muted ? 'text-decoration:line-through;' : ''}">${esc(h.name)}</span>
+              ${h.chars ? `<em style="font-style:normal;opacity:.7;font-size:10px;">${fmtK(h.chars)}</em>` : ''}
+              ${canMute ? `<button type="button" class="th-wbc-mute" data-wbc-mute="${escAttr(h.name)}" title="立即关闭此世界书条目" style="border:none;background:rgba(255,222,232,.95);color:#c43b68;border-radius:999px;padding:0 6px;font-size:10px;font-weight:800;cursor:pointer;">闭麦</button>` : (muted ? '<span style="font-size:10px;color:#8c7b96;">已关</span>' : '')}
+            </span>`;
+          }).join('')}
+        </div>
+      </div>
+    `
+    : '';
+
   return `
     <div class="th-wbc-wrap" style="display:flex;flex-direction:column;gap:11px;color:#4a3346;">
       <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 13px;border-radius:14px;background:linear-gradient(135deg,rgba(255,240,248,.94),rgba(242,244,255,.88));border:1px solid rgba(255,208,230,.92);">
@@ -376,6 +437,7 @@ function buildConsoleHtml(
         </div>
       </div>
 
+      ${lastActBar}
       ${presetBar}
 
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
@@ -446,9 +508,22 @@ export async function openWbTriggerConsole(replace = false): Promise<void> {
     rerender();
   });
 
-  // 快捷入口
+  // 快捷入口 & 上一轮真实触发一键闭麦
   body.querySelector('.th-wbc-open-monitor')?.addEventListener('click', () => openActivationMonitor());
   body.querySelectorAll('.th-wbc-open-calsync').forEach(b => b.addEventListener('click', () => { void openCalendarSyncModal(); }));
+  body.querySelectorAll('.th-wbc-mute').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const name = btn.getAttribute('data-wbc-mute') || '';
+      if (!name) return;
+      void batchMutateWorldbook(book, wb => wb.map(e => (String(e.name || '') === name ? { ...e, enabled: false } : e)))
+        .then(() => { toastr?.success?.(`已闭麦「${name}」`); rerender(); });
+    });
+  });
+  body.querySelector('.th-wbc-loc-autosync')?.addEventListener('change', e => {
+    const on = (e.target as HTMLInputElement).checked;
+    saveLocationWbSyncConfig({ enabled: on });
+    toastr?.info?.(on ? '已开启跨大区自动切地点绿灯（移动时提示可一键撤回）' : '已关闭跨大区自动切换');
+  });
 
   // 单条启用勾选
   body.querySelectorAll('.th-wbc-toggle').forEach(chk => {

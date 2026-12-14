@@ -18,7 +18,7 @@ import { thToast } from '../lib/world/ui-kit';
 
 export const NSFW_SCOPE_LS_KEY = '_th_nsfw_toggle_scope_v1';
 
-/** 默认受控的 45 条已启用绿灯 NSFW 套组条目（不含常驻「NSFW档案」与默认关闭条目） */
+/** 默认受控的 30 条核心绿灯 NSFW 套组条目（道具 4 + 体位 14 + 技巧 12；15 条 NSFW_玩法_* 默认关闭，按需在控制台手动勾选） */
 export const DEFAULT_NSFW_TOGGLE_ENTRIES: readonly string[] = [
   // —— 4 卷道具 ——
   '[DLC]NSFW_道具_家具台架',
@@ -53,7 +53,11 @@ export const DEFAULT_NSFW_TOGGLE_ENTRIES: readonly string[] = [
   '[DLC]NSFW_技巧_腔道控节',
   '[DLC]NSFW_技巧_生理诱导',
   '[DLC]NSFW_技巧_高潮细节',
-  // —— 15 卷玩法 ——
+];
+
+// 旧版含 15 条玩法的 45 条默认快照：自动平滑迁至新版 30 条（玩法默认关闭防爆 Token）
+const LEGACY_V2_45_DEFAULT_SET = new Set<string>([
+  ...DEFAULT_NSFW_TOGGLE_ENTRIES,
   '[DLC]NSFW_玩法_体质开发',
   '[DLC]NSFW_玩法_女性自慰',
   '[DLC]NSFW_玩法_身份反差',
@@ -69,7 +73,7 @@ export const DEFAULT_NSFW_TOGGLE_ENTRIES: readonly string[] = [
   '[DLC]NSFW_玩法_灵术滤镜',
   '[DLC]NSFW_玩法_替身幻阵',
   '[DLC]NSFW_玩法_事后余韵',
-];
+]);
 
 // 旧版拆卷/精简前的 34 条绿灯快照：自动平滑升至新版 45 条
 const LEGACY_V2_34_DEFAULT_SET = new Set<string>([
@@ -275,10 +279,12 @@ export function getNsfwToggleScope(book?: string, liveEntries?: WorldbookEntry[]
       matchesSet(rawNames, LEGACY_V1_34_DEFAULT_SET) ||
       matchesSet(deduped, LEGACY_V1_34_DEFAULT_SET) ||
       matchesSet(rawNames, LEGACY_V2_35_DEFAULT_SET) ||
-      matchesSet(rawNames, LEGACY_V2_34_DEFAULT_SET);
+      matchesSet(rawNames, LEGACY_V2_34_DEFAULT_SET) ||
+      matchesSet(rawNames, LEGACY_V2_45_DEFAULT_SET) ||
+      matchesSet(deduped, LEGACY_V2_45_DEFAULT_SET);
     if (
       matchesLegacy &&
-      (!nameSet || nameSet.has('[DLC]NSFW_玩法_灵术滤镜'))
+      (!nameSet || nameSet.has('[DLC]NSFW_体位_常规卧位'))
     ) {
       const upgraded = nameSet
         ? DEFAULT_NSFW_TOGGLE_ENTRIES.filter(n => nameSet.has(n))
