@@ -184,7 +184,11 @@ async function batchMutateWorldbook(
   try { window.dispatchEvent(new CustomEvent('th-wb-console-changed')); } catch { /* ignore */ }
 }
 
-function renderEntryRow(e: WorldbookEntry, showKeywords = true): string {
+function renderEntryRow(
+  e: WorldbookEntry,
+  showKeywords = true,
+  contextTag?: { label: string; color: string; bg: string } | null,
+): string {
   const nm = String(e.name || '');
   const isBlue = isConstantEntry(e);
   const kws = getKeywords(e);
@@ -192,14 +196,20 @@ function renderEntryRow(e: WorldbookEntry, showKeywords = true): string {
   const kwPreview = showKeywords && !isBlue && kws.length
     ? `<span style="font-size:11px;color:#8e7292;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(kws.join('、'))}">词：${esc(kws.slice(0, 5).join(' · '))}${kws.length > 5 ? ` +${kws.length - 5}` : ''}</span>`
     : '';
+  const ctxPill = contextTag
+    ? `<span style="flex:none;padding:0 6px;border-radius:999px;font-size:10px;font-weight:800;background:${contextTag.bg};color:${contextTag.color};border:1px solid ${contextTag.color}33;">${esc(contextTag.label)}</span>`
+    : '';
   return `
-    <div class="th-wbc-row" data-wbc-name="${escAttr(nm)}" style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:10px;background:${e.enabled ? 'rgba(255,248,252,.98)' : 'rgba(250,248,252,.72)'};border:1px solid ${e.enabled ? 'rgba(248,196,222,.92)' : 'rgba(232,222,238,.8)'};">
+    <div class="th-wbc-row" data-wbc-name="${escAttr(nm)}" style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:10px;background:${e.enabled ? 'rgba(255,248,252,.98)' : (contextTag ? 'rgba(255,253,247,.95)' : 'rgba(250,248,252,.72)')};border:1px solid ${e.enabled ? 'rgba(248,196,222,.92)' : (contextTag ? 'rgba(244,216,184,.9)' : 'rgba(232,222,238,.8)')};">
       <input type="checkbox" class="th-wbc-toggle" data-wbc-name="${escAttr(nm)}" ${e.enabled ? 'checked' : ''} style="flex:none;width:15px;height:15px;cursor:pointer;accent-color:#ea6898;" />
       <button type="button" class="th-wbc-lamp" data-wbc-name="${escAttr(nm)}" title="点击切换蓝灯（常驻）/ 绿灯（关键词触发）" style="flex:none;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:800;cursor:pointer;border:1px solid ${isBlue ? 'rgba(130,178,246,.9)' : 'rgba(134,218,184,.9)'};background:${isBlue ? 'rgba(232,243,255,.96)' : 'rgba(230,250,240,.96)'};color:${isBlue ? '#2d6cc4' : '#1e865f'};">
         ${isBlue ? '蓝灯' : '绿灯'}
       </button>
       <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;">
-        <span style="font-size:12.5px;font-weight:700;color:${e.enabled ? '#4b3248' : '#8d7890'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(nm)}">${esc(nm)}</span>
+        <div style="display:flex;align-items:center;gap:5px;min-width:0;">
+          <span style="font-size:12.5px;font-weight:700;color:${e.enabled ? '#4b3248' : (contextTag ? '#5f4258' : '#8d7890')};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(nm)}">${esc(nm)}</span>
+          ${ctxPill}
+        </div>
         ${kwPreview}
       </div>
       <span style="flex:none;font-size:11px;color:#98809b;font-variant-numeric:tabular-nums;">${fmtK(len)}字</span>
@@ -230,11 +240,68 @@ function buildConsoleHtml(
   }
 
   const countOn = (arr: WorldbookEntry[]) => arr.filter(e => e.enabled).length;
+  // 提取当前已启用的地点编号/地名、已启用的月度历法月份、以及当前在场 NPC，用于把对应事件簿自动排到最前面
+  const enabledPlaceIds = new Set<string>();
+  const enabledPlaceNames = new Set<string>();
+  const enabledCalMonths = new Set<string>();
+  for (const e of entries) {
+    if (!e.enabled) continue;
+    const nm = String(e.name || '');
+    const lm = nm.match(/^\[地点\](\d{1,3})(.+)$/);
+    if (lm) {
+      enabledPlaceIds.add(lm[1].padStart(3, '0'));
+      enabledPlaceNames.add(lm[2].trim());
+    }
+    const cm = nm.match(/^\[历法\](\d{2})月_/);
+    if (cm) enabledCalMonths.add(cm[1]);
+  }
+  const presentNpcSet = new Set(mvu.presentNpcs);
+
+  type EventLinkMeta = { priority: number; label: string; color: string; bg: string };
+  const getEventLinkMeta = (e: WorldbookEntry): EventLinkMeta | null => {
+    const nm = String(e.name || '');
+    const fm = nm.match(/^\[事件\]节日_(\d{2})\d{2}_/);
+    if (fm && enabledCalMonths.has(fm[1])) {
+      return { priority: 1, label: '已开月历关联', color: '#2b6ec2', bg: 'rgba(232,243,255,.96)' };
+    }
+    const pm = nm.match(/^\[事件\]地点(\d{1,3})_([^_]+)/);
+    if (pm) {
+      const pid = pm[1].padStart(3, '0');
+      const pname = pm[2].trim();
+      const isCurPlace = !!mvu.place && (pname === mvu.place || mvu.place.includes(pname) || pname.includes(mvu.place));
+      if (isCurPlace) {
+        return { priority: 0, label: '当前地点关联', color: '#b85c14', bg: 'rgba(255,240,218,.98)' };
+      }
+      if (enabledPlaceIds.has(pid) || enabledPlaceNames.has(pname)) {
+        return { priority: 1, label: '已开地点关联', color: '#1e865f', bg: 'rgba(230,250,240,.96)' };
+      }
+    }
+    const rm = nm.match(/^\[事件\]角色\d+_([^_]+)/);
+    if (rm && presentNpcSet.has(rm[1].trim())) {
+      return { priority: 1, label: '在场角色关联', color: '#c84b7c', bg: 'rgba(255,232,242,.96)' };
+    }
+    return null;
+  };
+
   const sortEnabledFirst = (arr: WorldbookEntry[]) => {
     const on: WorldbookEntry[] = [];
     const off: WorldbookEntry[] = [];
     for (const e of arr) (e.enabled ? on : off).push(e);
     return [...on, ...off];
+  };
+  const sortWithContextLinks = (arr: WorldbookEntry[]) => {
+    const tierOn: WorldbookEntry[] = [];
+    const tierLinkedCur: WorldbookEntry[] = [];
+    const tierLinked: WorldbookEntry[] = [];
+    const tierRest: WorldbookEntry[] = [];
+    for (const e of arr) {
+      if (e.enabled) { tierOn.push(e); continue; }
+      const meta = getEventLinkMeta(e);
+      if (meta && meta.priority === 0) tierLinkedCur.push(e);
+      else if (meta) tierLinked.push(e);
+      else tierRest.push(e);
+    }
+    return [...tierOn, ...tierLinkedCur, ...tierLinked, ...tierRest];
   };
   const q = _ui.query.trim().toLowerCase();
   const matchSearch = (e: WorldbookEntry) => {
@@ -296,7 +363,7 @@ function buildConsoleHtml(
       const active = _ui.festMonth === m;
       return `<button type="button" class="th-wbc-fm" data-m="${m}" style="padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:700;cursor:pointer;border:1px solid ${active ? '#ff94bb' : 'rgba(236,214,236,.9)'};background:${active ? 'rgba(255,232,242,.95)' : '#fff'};color:${active ? '#c84b7c' : '#6e5270'};">${m === 0 ? '全年' : `${m}月`}</button>`;
     }).join('');
-    const visibleFests = sortEnabledFirst(festEntries.filter(e => {
+    const visibleFests = sortWithContextLinks(festEntries.filter(e => {
       const nm = String(e.name || '');
       if (_ui.festMonth > 0) {
         const mm = String(_ui.festMonth).padStart(2, '0');
@@ -314,29 +381,27 @@ function buildConsoleHtml(
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;">${mPills}</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:6px;max-height:330px;overflow-y:auto;padding-right:2px;">
-        ${visibleFests.length ? visibleFests.map(e => renderEntryRow(e, true)).join('') : '<div style="font-size:12px;color:#937996;padding:12px 4px;">当前筛选下暂无历法或节日条目。</div>'}
+        ${visibleFests.length ? visibleFests.map(e => renderEntryRow(e, true, getEventLinkMeta(e))).join('') : '<div style="font-size:12px;color:#937996;padding:12px 4px;">当前筛选下暂无历法或节日条目。</div>'}
       </div>
     `;
   } else if (_ui.tab === 'events') {
     const evEntries = byTab.events;
-    const visibleEvents = sortEnabledFirst(evEntries.filter(e => {
-      if (_ui.onlyPresentEvents && mvu.presentNpcs.length) {
-        const nm = String(e.name || '');
-        if (!mvu.presentNpcs.some(npc => nm.includes(npc))) return false;
-      }
+    const visibleEvents = sortWithContextLinks(evEntries.filter(e => {
+      if (_ui.onlyPresentEvents && !getEventLinkMeta(e)) return false;
       return matchSearch(e);
     }));
+    const linkedCount = evEntries.filter(e => !!getEventLinkMeta(e)).length;
     bodySection = `
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:9px 11px;border-radius:12px;background:rgba(255,244,250,.92);border:1px solid rgba(248,212,232,.9);">
-        <span style="font-size:12px;color:#6f5270;">角色/地点专属事件簿默认关闭，想演哪条剧情手动勾选即可：</span>
+        <span style="font-size:12px;color:#6f5270;">已开地点 / 在场角色对应的事件簿已自动置顶，按需手动勾选：</span>
         <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;cursor:pointer;color:#b84979;">
           <input type="checkbox" class="th-wbc-ev-present" ${_ui.onlyPresentEvents ? 'checked' : ''} />
-          <span>仅看在场角色相关 (${mvu.presentNpcs.length}人在场)</span>
+          <span>仅看已开地点 / 在场角色关联 (${linkedCount}条)</span>
         </label>
         <button type="button" class="th-btn-sm th-wbc-ev-clear" style="padding:4px 11px;border-radius:999px;font-size:11.5px;cursor:pointer;margin-left:auto;">一键全关所有专属事件簿</button>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:6px;max-height:350px;overflow-y:auto;padding-right:2px;">
-        ${visibleEvents.length ? visibleEvents.map(e => renderEntryRow(e, true)).join('') : '<div style="font-size:12px;color:#937996;padding:12px 4px;">没有匹配的专属事件簿条目。</div>'}
+        ${visibleEvents.length ? visibleEvents.map(e => renderEntryRow(e, true, getEventLinkMeta(e))).join('') : '<div style="font-size:12px;color:#937996;padding:12px 4px;">没有匹配的专属事件簿条目。</div>'}
       </div>
     `;
   } else if (_ui.tab === 'dlc') {

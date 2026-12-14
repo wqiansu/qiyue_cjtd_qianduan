@@ -231,6 +231,7 @@ assert.match(read('modules/wb-trigger-console.ts'), /export async function inspe
 assert.match(read('modules/wb-trigger-console.ts'), /th-wbc-mute/, 'A2: wb-trigger-console must expose 1-click mute for last-turn activated entries');
 assert.match(read('lib/world/location-wb-sync.ts'), /export async function syncLocationWorldbookForPlace\(/, 'A3: location-wb-sync must export syncLocationWorldbookForPlace');
 assert.match(read('lib/world/location-wb-sync.ts'), /export async function undoLastRegionAutoSwitch\(/, 'A3: location-wb-sync must export undoLastRegionAutoSwitch');
+assert.match(read('modules/wb-trigger-console.ts'), /sortWithContextLinks\(/, 'wb-trigger-console must float event books linked to enabled locations/calendars/present NPCs to top');
 assert.match(read('modules/review-center-modal.ts'), /export function openReviewCenterModal\(/, 'review-center-modal must export standalone openReviewCenterModal');
 
 console.log('PASS full-audit-fixes: all Batch 1-4 + roster + quick-dock + local-gallery + wb-console + modal-zoom + A1-A3 + review-center guards verified');
