@@ -224,8 +224,12 @@ assert.match(read('lib/local-gallery.ts'), /compressBlobToWebp\(/, 'local-galler
 assert.match(read('modules/wb-trigger-console.ts'), /export async function openWbTriggerConsole\(/, 'wb-trigger-console.ts must export openWbTriggerConsole');
 assert.match(read('modules/wb-trigger-console.ts'), /sortEnabledFirst\(/, 'wb-trigger-console.ts must sort enabled entries to top');
 assert.match(read('components/InlineQuickDock.vue'), /<div class="th-iqd-right">[\s\S]*th-iqd-nsfw/, 'InlineQuickDock.vue must isolate NSFW toggle on the right');
-assert.match(read('components/WorldSnapshotCard.vue'), /th-snap-zoom-grp/, 'WorldSnapshotCard.vue must expose zoom controls');
-assert.match(read('lib/modal-resize.ts'), /export function initModalResizeControls\(/, 'modal-resize.ts must wire zoom/maximize/drag-resize on all modals');
+assert.match(read('components/WorldSnapshotCard.vue'), /startLocalResize\(/, 'WorldSnapshotCard.vue must expose drag-to-resize controls across dock modes');
+assert.match(read('components/WorldSnapshotCard.vue'), /th-fab-snap-edge/, 'WorldSnapshotCard.vue must render edge drag-resize handles');
+assert.match(read('components/WorldSnapshotCard.vue'), /class="th-sd-dossier"/, 'WorldSnapshotCard.vue must use the 2-column editorial dossier layout');
+assert.match(read('lib/modal-resize.ts'), /export function initModalResizeControls\(/, 'modal-resize.ts must wire maximize/reset/8-dir drag-resize on all modals');
+assert.match(read('lib/modal-resize.ts'), /ALL_DIRS:\s*(?:readonly\s+)?ResizeDir\[\]\s*=\s*\['n',\s*'s',\s*'e',\s*'w',\s*'nw',\s*'ne',\s*'sw',\s*'se'\]/, 'modal-resize.ts must support all 8 resize directions');
+assert.match(read('lib/modal-resize.ts'), /function pinToFixedBox\(/, 'modal-resize.ts must support header drag-to-move via pinToFixedBox');
 assert.doesNotMatch(read('Shell.vue'), /function onSnapBagJump[\s\S]{0,240}panelOpen\.value = true/, 'Shell.vue onSnapBagJump must not force-open main panel');
 assert.match(read('modules/wb-trigger-console.ts'), /export async function inspectWorldbookLoadSummary\(/, 'A1: wb-trigger-console must export inspectWorldbookLoadSummary');
 assert.match(read('modules/wb-trigger-console.ts'), /th-wbc-mute/, 'A2: wb-trigger-console must expose 1-click mute for last-turn activated entries');
