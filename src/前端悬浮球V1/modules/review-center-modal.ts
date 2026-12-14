@@ -27,6 +27,29 @@ const _rcState = {
 };
 
 let _liveUnsub: (() => void) | null = null;
+let _rerenderTimer: number | null = null;
+let _isRendering = false;
+
+function scheduleReviewCenterRerender(): void {
+  if (_rerenderTimer !== null) return;
+  _rerenderTimer = window.setTimeout(() => {
+    _rerenderTimer = null;
+    const ov2 = qs2<HTMLElement>('.th-modal-overlay-2');
+    if (!ov2 || ov2.style.display === 'none' || !qs2('.th-rc-wrap')) {
+      if (_liveUnsub) { try { _liveUnsub(); } catch { /* ignore */ } _liveUnsub = null; }
+      return;
+    }
+    openReviewCenterModal(true);
+  }, 16);
+}
+
+function ensureLiveSubscription(): void {
+  if (_liveUnsub) return;
+  _liveUnsub = subscribeReview(() => {
+    if (_isRendering) return;
+    scheduleReviewCenterRerender();
+  });
+}
 
 function resolveOwnerGroup(item: ReviewItem, userKey: string): string {
   const segs = Array.isArray(item.pathSegs) && item.pathSegs.length
@@ -241,25 +264,23 @@ function buildReviewCenterHtml(): string {
 }
 
 export function openReviewCenterModal(replace = false): void {
-  if (_liveUnsub) { try { _liveUnsub(); } catch { /* ignore */ } _liveUnsub = null; }
-  openModal2('<i class="fa-solid fa-bell"></i> 变量审核与快照中心', buildReviewCenterHtml(), {
-    maxWidth: '860px',
-    replace,
-    revive: () => openReviewCenterModal(true),
-  });
+  if (_rerenderTimer !== null) { window.clearTimeout(_rerenderTimer); _rerenderTimer = null; }
+  _isRendering = true;
+  try {
+    openModal2('<i class="fa-solid fa-bell"></i> 变量审核与快照中心', buildReviewCenterHtml(), {
+      maxWidth: '860px',
+      replace,
+      revive: () => openReviewCenterModal(true),
+    });
+  } finally {
+    _isRendering = false;
+  }
+
+  ensureLiveSubscription();
 
   const body = qs2('.th-modal-body-2');
   if (!body) return;
   const rerender = () => openReviewCenterModal(true);
-
-  _liveUnsub = subscribeReview(() => {
-    const ov2 = qs2<HTMLElement>('.th-modal-overlay-2');
-    if (!ov2 || ov2.style.display === 'none' || !qs2('.th-rc-wrap')) {
-      if (_liveUnsub) { try { _liveUnsub(); } catch { /* ignore */ } _liveUnsub = null; }
-      return;
-    }
-    rerender();
-  });
 
   body.querySelectorAll('.th-rc-tab').forEach(btn => {
     btn.addEventListener('click', () => {

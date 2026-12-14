@@ -136,7 +136,10 @@ export function subscribeReview(fn: () => void): () => void {
 }
 
 function notify(): void {
-  listeners.forEach(fn => { try { fn(); } catch (e) { void e; } });
+  // 必须先拷贝快照再遍历：若监听器内部取消并重新订阅，直接 Set.forEach 会把新回调继续纳入本轮迭代导致同步死循环卡死页面
+  for (const fn of Array.from(listeners)) {
+    try { fn(); } catch (e) { void e; }
+  }
 }
 
 // ============ 防递归 ============

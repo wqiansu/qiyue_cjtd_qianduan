@@ -233,5 +233,7 @@ assert.match(read('lib/world/location-wb-sync.ts'), /export async function syncL
 assert.match(read('lib/world/location-wb-sync.ts'), /export async function undoLastRegionAutoSwitch\(/, 'A3: location-wb-sync must export undoLastRegionAutoSwitch');
 assert.match(read('modules/wb-trigger-console.ts'), /sortWithContextLinks\(/, 'wb-trigger-console must float event books linked to enabled locations/calendars/present NPCs to top');
 assert.match(read('modules/review-center-modal.ts'), /export function openReviewCenterModal\(/, 'review-center-modal must export standalone openReviewCenterModal');
+assert.match(read('lib/variable-review.ts'), /for \(const fn of Array\.from\(listeners\)\)/, 'variable-review notify() must snapshot listeners before iterating to prevent Set re-entry infinite loop');
+assert.match(read('modules/review-center-modal.ts'), /function ensureLiveSubscription\(/, 'review-center-modal must keep a single coalesced subscription instead of resubscribing on every render');
 
 console.log('PASS full-audit-fixes: all Batch 1-4 + roster + quick-dock + local-gallery + wb-console + modal-zoom + A1-A3 + review-center guards verified');
