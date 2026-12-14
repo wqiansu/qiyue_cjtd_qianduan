@@ -342,7 +342,10 @@ export function buildFullWorldSnapshot(params: {
     const moneyRaw = _.get(info, '货币.金钱', 0);
     return {
       name: n.name,
-      present: info['是否在场'] === true,
+      present: (() => {
+        const raw = Array.isArray(info['是否在场']) ? info['是否在场'][0] : info['是否在场'];
+        return raw === true || raw === 'true' || raw === 1 || raw === '是';
+      })(),
       avatar: imgs['npc:' + n.name] || '',
       initial: (n.name || '?').charAt(0),
       color: getAvatarColor(n.name, idx),

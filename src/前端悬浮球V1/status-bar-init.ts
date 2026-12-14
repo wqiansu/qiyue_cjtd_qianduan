@@ -8,6 +8,9 @@ export { snapExtraAttrColor, type SnapStatus, type SnapClothing, type SnapAttr, 
 import { bindReviewDrawer } from './status-bar-review-ui';
 import { syncCalendarWorldbookForDate, resetCalendarSyncCache } from './lib/world/calendar-wb-sync';
 import { openCalendarSyncModal } from './modules/calendar-sync-modal';
+import { initLocalGallery, getLocalPrimaryAvatarUrl, getLocalGalleryCount, resolveLocalFullImageUrl } from './lib/local-gallery';
+import { openLocalGalleryModal } from './modules/local-gallery-modal';
+import { openWbTriggerConsole } from './modules/wb-trigger-console';
 // 状态栏 DOM 由外壳 Shell.vue 挂载到酒馆主页面 body 上，
 // 因此本模块所有 DOM 查询、事件注册都必须作用于 parent.document。
 // ================================================================
@@ -140,11 +143,18 @@ const ROLE_AVATAR_THUMB_LEGACY_BASE = 'https://raw.githubusercontent.com/wqiansu
 const ROLE_AVATAR_NAMES = ['伊蕾娜','叶惊霜','唐紫苏','婉音','师瑄瑄','幻琉璃','幽兰','明月歌','星露','晏舒秋','曹艾青','月曦','柳书意','梦清月','沐清雨','泠幽','清惜','玉含霜','白舞','秦筝','竹清清','红雨叶','绯樱','羽柔子','苏墨墨','虞初见','醉扶摇','钟瑾','陆雪琪','雪千璃','顾漫漫','顾雪酥','颜雪薇'];
 function roleAvatarThumbUrl(name: string): string { return ROLE_AVATAR_THUMB_BASE + encodeURIComponent(name) + '.jpg'; }
 export function getAvatarImages(): Record<string,string> {
-  let missing = false;
-  for (const n of ROLE_AVATAR_NAMES) { if (!avatarImages['npc:' + n]) { missing = true; break; } }
-  if (!missing) return avatarImages;
   const out: Record<string,string> = { ...avatarImages };
-  for (const n of ROLE_AVATAR_NAMES) { const k = 'npc:' + n; if (!out[k]) out[k] = roleAvatarThumbUrl(n); }
+  if (!out['user']) { const lu = getLocalPrimaryAvatarUrl('user'); if (lu) out['user'] = lu; }
+  const extraNames = currentData?.['NPC'] && typeof currentData['NPC'] === 'object' ? Object.keys(currentData['NPC']) : [];
+  for (const n of new Set([...ROLE_AVATAR_NAMES, ...extraNames])) {
+    if (!n || n.startsWith('$') || n.startsWith('_')) continue;
+    const k = 'npc:' + n;
+    if (!out[k]) {
+      const localUrl = getLocalPrimaryAvatarUrl(k);
+      if (localUrl) out[k] = localUrl;
+      else if (ROLE_AVATAR_NAMES.includes(n)) out[k] = roleAvatarThumbUrl(n);
+    }
+  }
   return out;
 }
 // 点开看大图：默认头像缩略图 URL → 原图 URL（自定义上传 data URL 原样返回；原图失败时在 showImage 回退缩略图）。
@@ -326,8 +336,22 @@ export function getWorldSnapshot(): WorldSnapshot {
     uname: getUN(data),
     npcs: sortNPCs(getNPCs(data)),
     getAvatarColor,
-    getNPCGallery,
+    getNPCGallery: (name: string) => {
+      const manual = getNPCGallery(name);
+      const localCnt = getLocalGalleryCount(name === 'user' ? 'user' : 'npc:' + name);
+      return localCnt > 0 ? [...manual, ...new Array(localCnt).fill('')] : manual;
+    },
   });
+}
+export function openMapFromQuickDock(): void { try { openWorldMapModal('roster'); } catch (e) { void e; } }
+export function openWbConsoleFromQuickDock(): void { try { void openWbTriggerConsole(); } catch (e) { void e; } }
+export function openLocalGalleryFromQuickDock(): void { try { openLocalGalleryModal(); } catch (e) { void e; } }
+export function openReviewFromQuickDock(): void {
+  try {
+    qs('.th-menu-popover')?.setAttribute('style', 'display:none');
+    qs('.th-btn-menu')?.classList.remove('active');
+    qs('.th-btn-review')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  } catch (e) { void e; }
 }
 // 从速览卡点角色名 → 打开该 NPC 详情（复用状态栏现成弹窗）。
 export function openNpcFromSnapshot(name: string): void {
@@ -1202,15 +1226,18 @@ function syncTopbarBottom(): void {
 // HTML 转义（ESC_MAP/esc/escAttr）已抽至 ./lib/dom-utils.ts
 export function getAvatarColor(name:string,idx:number):string { if(!avatarColorMap[name]) avatarColorMap[name]=AVATAR_COLORS[idx%AVATAR_COLORS.length]; return avatarColorMap[name]; }
 export function deleteAvatar(t:string){ delete avatarImages[t]; saveImages(); if(t==='user')renderUserAvatar(); else if(currentData)renderNPCGrid(currentData); }
-export function showImage(u:string){
+export function showImage(rawUrl:string){
   const o=qs('.th-image-overlay');
   const i=qs<HTMLImageElement>('.th-image-full');
   if(!o||!i) return;
-  i.onerror = u && u.startsWith(ROLE_AVATAR_BASE)
-    ? () => { i.onerror = null; i.setAttribute('src', u.replace(ROLE_AVATAR_BASE, ROLE_AVATAR_THUMB_BASE).replace(/\.png$/, '.jpg')); }
-    : null;
-  i.setAttribute('src',u);
-  o.style.display='flex';
+  const showUrl = (u: string) => {
+    i.onerror = u && u.startsWith(ROLE_AVATAR_BASE)
+      ? () => { i.onerror = null; i.setAttribute('src', u.replace(ROLE_AVATAR_BASE, ROLE_AVATAR_THUMB_BASE).replace(/\.png$/, '.jpg')); }
+      : null;
+    i.setAttribute('src', u);
+    o.style.display='flex';
+  };
+  void resolveLocalFullImageUrl(rawUrl).then(full => showUrl(full || rawUrl)).catch(() => showUrl(rawUrl));
 }
 function hideImage(){ const o=qs('.th-image-overlay'); if(o)o.style.display='none'; }
 export function getDotCls(effectOrState:string):string{
@@ -1286,6 +1313,8 @@ function bindEvents() {
   qs('.th-btn-activation-monitor')?.removeAttribute('disabled');
   qs('.th-btn-activation-monitor')?.addEventListener('click',()=>{ try { openActivationMonitor(); } catch(e){ console.error('[此间天地] openActivationMonitor error:',e); toastr?.error?.('激活监控打开失败'); } });
   qs('.th-btn-calendar-sync')?.addEventListener('click',()=>{ try { void openCalendarSyncModal(); } catch(e){ console.error('[此间天地] openCalendarSyncModal error:',e); toastr?.error?.('历法调度面板打开失败'); } });
+  qs('.th-btn-wb-console')?.addEventListener('click',()=>{ try { void openWbTriggerConsole(); } catch(e){ console.error('[此间天地] openWbTriggerConsole error:',e); toastr?.error?.('世界书控制台打开失败'); } });
+  qs('.th-btn-local-gallery')?.addEventListener('click',()=>{ try { openLocalGalleryModal(); } catch(e){ console.error('[此间天地] openLocalGalleryModal error:',e); toastr?.error?.('本地图库打开失败'); } });
   qs('.th-world-pill-date')?.addEventListener('click',(e:MouseEvent)=>{ if(isEditMode) return; e.stopPropagation(); try { void openCalendarSyncModal(); } catch(err){ console.error('[此间天地] openCalendarSyncModal error:',err); } });
   // NPC在场筛选按钮（含持久化）
   qsa('.th-npc-filter-btn[data-filter]').forEach(btn=>btn.addEventListener('click',function(this:HTMLElement){
@@ -1913,6 +1942,10 @@ export async function setupStatusBar(signal?: AbortSignal): Promise<{ destroy: (
   } catch(e) { teardown(); throw e; }
 
   try { __nsfwOff = bindNsfwToggleControl(); } catch(e) { void e; }
+  // 异步初始化本地角色图库（零卡顿 WebP 缩略图队列），缩略图就绪时自动防抖重绘
+  const onLocalGalleryUpd = () => { avatarVersion++; clearRenderCache(); scheduleRender(); };
+  window.addEventListener('th-local-gallery-updated', onLocalGalleryUpd, __sigOpt());
+  void initLocalGallery(currentData?.['NPC'] ? Object.keys(currentData['NPC']) : []);
 
   // 把数据/函数暴露到 parent window，让 Shell.vue 能访问
   getRoot().__thStatusBarData = {

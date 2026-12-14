@@ -214,4 +214,13 @@ assert.match(read('lib/world/calendar-wb-sync.ts'), /safeUpdateWorldbookWith\(/,
 assert.match(read('status-bar-init.ts'), /syncCalendarWorldbookForDate\(/, 'status-bar-init.ts must auto-sync calendar worldbook on date render');
 assert.match(read('status-bar-init.ts'), /openCalendarSyncModal\(/, 'status-bar-init.ts must wire calendar sync control modal');
 
-console.log('PASS full-audit-fixes: all Batch 1-4 + roster + tabbed snapshot + calendar auto-sync guards verified');
+// ==================== Inline Quick Dock, Absent Roster Fix, Local Gallery, WB Trigger Console ====================
+assert.match(read('components/world-snapshot-card.scss'), /\.th-snap-roster-wrap\s*\{\s*flex:\s*none;/, 'world-snapshot-card.scss .th-snap-roster-wrap must set flex:none to prevent flex collapse');
+assert.match(read('components/InlineQuickDock.vue'), /th-iqd-bar/, 'InlineQuickDock.vue must define last-message quick action bar');
+assert.match(read('Shell.vue'), /<Teleport v-if="quickDockHostEl" :to="quickDockHostEl">/, 'Shell.vue must Teleport InlineQuickDock above WorldSnapshotCard');
+assert.match(read('Shell.vue'), /v-if="fabBallVisible"/, 'Shell.vue must gate floating ball rendering on fabBallVisible');
+assert.match(read('lib/local-gallery.ts'), /export async function buildCharacterFolderStructure\(/, 'local-gallery.ts must export 1-click folder builder');
+assert.match(read('lib/local-gallery.ts'), /compressBlobToWebp\(/, 'local-gallery.ts must compress local images into WebP thumbnails');
+assert.match(read('modules/wb-trigger-console.ts'), /export async function openWbTriggerConsole\(/, 'wb-trigger-console.ts must export openWbTriggerConsole');
+
+console.log('PASS full-audit-fixes: all Batch 1-4 + roster + quick-dock + local-gallery + wb-console guards verified');

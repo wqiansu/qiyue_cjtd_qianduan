@@ -104,6 +104,7 @@ export type WorldConfig = {
   theme: string;           // 外壳主题（平板机身 + 背景 + 桌面壁纸），默认 'candy'
   customWallpaper: string; // 可选：自定义桌面壁纸（URL 或压缩 data:image/*），空=默认壁纸
   ballSkin: string;        // 桌面悬浮球皮肤（crystal/ink/glass），默认 'crystal'
+  fabBallVisible: boolean; // 是否显示桌面悬浮球（默认 false=隐藏，统一走正文最后一楼快捷栏）
   snapDock: SnapDockMode;  // 世界速览卡显示位置（hover=悬浮球悬停 / qr=QR栏 / message=正文最后一楼）
   snapInlineOpen: boolean; // 正文最后一楼固定显示时的展开/收起记忆（默认 true=展开）
   autoStop: boolean;       // 全局急停：为 true 时所有 app 的「每 N 楼自动…」一律不触发（总闸）
@@ -123,7 +124,8 @@ export const DEFAULT_WORLD_CONFIG: WorldConfig = {
   theme: 'candy',
   customWallpaper: '',
   ballSkin: 'crystal',
-  snapDock: 'hover',
+  fabBallVisible: false,
+  snapDock: 'message',
   snapInlineOpen: true,
   autoStop: false,
   worldLiveContextOn: true,
@@ -361,6 +363,7 @@ export function getWorldConfig(): WorldConfig {
     })(),
     customWallpaper: typeof parsed.customWallpaper === 'string' ? parsed.customWallpaper.trim() : '',
     ballSkin: parsed.ballSkin || DEFAULT_WORLD_CONFIG.ballSkin,
+    fabBallVisible: typeof parsed.fabBallVisible === 'boolean' ? parsed.fabBallVisible : DEFAULT_WORLD_CONFIG.fabBallVisible,
     snapDock: parsed.snapDock === 'qr' || parsed.snapDock === 'message' || parsed.snapDock === 'hover' ? parsed.snapDock : DEFAULT_WORLD_CONFIG.snapDock,
     snapInlineOpen: typeof parsed.snapInlineOpen === 'boolean' ? parsed.snapInlineOpen : DEFAULT_WORLD_CONFIG.snapInlineOpen,
     autoStop: parsed.autoStop ?? DEFAULT_WORLD_CONFIG.autoStop,
@@ -378,6 +381,7 @@ export function saveWorldConfig(patch: Partial<WorldConfig>): WorldConfig {
     theme: patch.theme ?? cur.theme,
     customWallpaper: patch.customWallpaper !== undefined ? String(patch.customWallpaper || '').trim() : cur.customWallpaper,
     ballSkin: patch.ballSkin ?? cur.ballSkin,
+    fabBallVisible: typeof patch.fabBallVisible === 'boolean' ? patch.fabBallVisible : cur.fabBallVisible,
     snapDock: patch.snapDock === 'qr' || patch.snapDock === 'message' || patch.snapDock === 'hover' ? patch.snapDock : cur.snapDock,
     snapInlineOpen: typeof patch.snapInlineOpen === 'boolean' ? patch.snapInlineOpen : cur.snapInlineOpen,
     autoStop: patch.autoStop ?? cur.autoStop,

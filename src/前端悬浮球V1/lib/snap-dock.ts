@@ -50,6 +50,7 @@ export type SnapDockState = {
   requested: SnapDockMode;
   effective: SnapDockMode;
   inlineHost: HTMLElement | null;
+  quickDockHost: HTMLElement | null;
   qrPopHost: HTMLElement | null;
   qrAnchorBottom: number;
 };
@@ -67,6 +68,7 @@ export type SnapDockController = {
 const QR_FALLBACK_ID = 'th-snap-qr-fallback';
 const QR_BTN_ID = 'th-snap-qr-btn';
 const INLINE_HOST_ATTR = 'data-th-snap-inline-host';
+const QUICK_DOCK_HOST_ATTR = 'data-th-quick-dock-host';
 const QR_POP_HOST_ATTR = 'data-th-snap-qr-pop-host';
 
 function createSparkSvg(doc: Document): SVGSVGElement {
@@ -92,6 +94,7 @@ export function createSnapDockController(
   opts: {
     onStateChange: (state: SnapDockState) => void;
     onQrToggle: () => void;
+    enableQuickDock?: boolean;
   },
 ): SnapDockController {
   const doc = hostWindow.document;
@@ -100,9 +103,11 @@ export function createSnapDockController(
   let disposed = false;
   let requested: SnapDockMode = 'hover';
   let qrAnchorBottom = 78;
+  const quickDockEnabled = !!opts.enableQuickDock;
 
-  // —— Inline（最后一楼）宿主 ——
+  // —— Inline（最后一楼）宿主 & 尾部快捷图标栏宿主 ——
   let inlineHost: HTMLElement | null = null;
+  let quickDockHost: HTMLElement | null = null;
   let chatObserver: MutationObserver | null = null;
   let observedChat: Element | null = null;
   let inlineRaf = 0;
@@ -135,8 +140,8 @@ export function createSnapDockController(
     if (evOn) {
       const onChatEvt = () => {
         if (disposed) return;
-        if (requested === 'message') scheduleInline();
-        else if (requested === 'qr') scheduleQr();
+        if (requested === 'message' || quickDockEnabled) scheduleInline();
+        if (requested === 'qr') scheduleQr();
       };
       for (const name of watchEvents) {
         const handle = evOn(name, onChatEvt);
@@ -158,6 +163,7 @@ export function createSnapDockController(
       requested,
       effective,
       inlineHost: effective === 'message' ? inlineHost : null,
+      quickDockHost: quickDockEnabled && quickDockHost && quickDockHost.isConnected ? quickDockHost : null,
       qrPopHost: effective === 'qr' ? qrPopHost : null,
       qrAnchorBottom,
     };
@@ -167,13 +173,13 @@ export function createSnapDockController(
   function emitState(force = false) {
     if (disposed) return;
     const st = snapshotState();
-    const sig = `${st.requested}|${st.effective}|${st.inlineHost ? 1 : 0}|${st.qrPopHost ? 1 : 0}|${st.qrAnchorBottom}`;
+    const sig = `${st.requested}|${st.effective}|${st.inlineHost ? 1 : 0}|${st.quickDockHost ? 1 : 0}|${st.qrPopHost ? 1 : 0}|${st.qrAnchorBottom}`;
     if (!force && sig === lastSig) return;
     lastSig = sig;
     opts.onStateChange(st);
   }
 
-  // ==================== Message（最后一楼固定显示） ====================
+  // ==================== Message（最后一楼固定显示 & 快捷图标栏） ====================
   function ensureInlineHost(): HTMLElement {
     if (!inlineHost) {
       // 清理热重载可能残留的旧宿主
@@ -184,6 +190,17 @@ export function createSnapDockController(
       inlineHost.setAttribute('data-swipe-ignore', 'true');
     }
     return inlineHost;
+  }
+
+  function ensureQuickDockHost(): HTMLElement {
+    if (!quickDockHost) {
+      doc.querySelectorAll(`[${QUICK_DOCK_HOST_ATTR}]`).forEach(el => el.remove());
+      quickDockHost = doc.createElement('div');
+      quickDockHost.className = 'th-inline-quick-dock-host';
+      quickDockHost.setAttribute(QUICK_DOCK_HOST_ATTR, '1');
+      quickDockHost.setAttribute('data-swipe-ignore', 'true');
+    }
+    return quickDockHost;
   }
 
   function isVisibleEl(el: Element | null): el is HTMLElement {
@@ -224,8 +241,11 @@ export function createSnapDockController(
   }
 
   function mountInline() {
-    if (disposed || requested !== 'message') return;
-    const host = ensureInlineHost();
+    if (disposed) return;
+    const needInline = requested === 'message';
+    if (!needInline && !quickDockEnabled) return;
+    const qHost = quickDockEnabled ? ensureQuickDockHost() : null;
+    const host = needInline ? ensureInlineHost() : null;
     const chat = doc.getElementById('chat');
     if (chat && observedChat !== chat) {
       chatObserver?.disconnect();
@@ -240,17 +260,32 @@ export function createSnapDockController(
     }
     const target = findLastMessageBlock();
     if (target) {
-      if (host.parentElement !== target || target.lastElementChild !== host) {
-        target.append(host);
+      if (qHost && host) {
+        // 快捷图标栏固定在世界速览上方：先放 qHost，紧接放 host
+        if (qHost.parentElement !== target || host.parentElement !== target || qHost.nextElementSibling !== host || target.lastElementChild !== host) {
+          target.append(qHost, host);
+        }
+      } else if (qHost) {
+        if (qHost.parentElement !== target || target.lastElementChild !== qHost) {
+          target.append(qHost);
+        }
+      } else if (host) {
+        if (host.parentElement !== target || target.lastElementChild !== host) {
+          target.append(host);
+        }
       }
-    } else if (host.isConnected) {
-      host.remove();
+    } else {
+      if (qHost && qHost.isConnected) qHost.remove();
+      if (host && host.isConnected) host.remove();
+    }
+    if (!needInline && inlineHost && inlineHost.isConnected) {
+      inlineHost.remove();
     }
     emitState();
   }
 
   function scheduleInline() {
-    if (disposed || requested !== 'message' || inlineRaf) return;
+    if (disposed || (requested !== 'message' && !quickDockEnabled) || inlineRaf) return;
     inlineRaf = hostWindow.requestAnimationFrame(() => {
       inlineRaf = 0;
       mountInline();
@@ -258,7 +293,8 @@ export function createSnapDockController(
   }
 
   function startInline() {
-    ensureInlineHost();
+    if (requested === 'message') ensureInlineHost();
+    if (quickDockEnabled) ensureQuickDockHost();
     if (!chatObserver && HostMutationObserver) {
       chatObserver = new HostMutationObserver(scheduleInline);
     }
@@ -266,12 +302,14 @@ export function createSnapDockController(
   }
 
   function stopInline() {
-    if (inlineRaf) {
-      hostWindow.cancelAnimationFrame(inlineRaf);
-      inlineRaf = 0;
+    if (!quickDockEnabled) {
+      if (inlineRaf) {
+        hostWindow.cancelAnimationFrame(inlineRaf);
+        inlineRaf = 0;
+      }
+      chatObserver?.disconnect();
+      observedChat = null;
     }
-    chatObserver?.disconnect();
-    observedChat = null;
     if (inlineHost && inlineHost.isConnected) inlineHost.remove();
   }
 
@@ -437,9 +475,11 @@ export function createSnapDockController(
       startInline();
     } else if (next === 'qr') {
       stopInline();
+      if (quickDockEnabled) startInline();
       startQr();
     } else {
       stopInline();
+      if (quickDockEnabled) startInline();
       stopQr();
     }
     emitState(true);
@@ -473,17 +513,21 @@ export function createSnapDockController(
 
   function refreshMount() {
     if (disposed) return;
-    if (requested === 'message') mountInline();
-    else if (requested === 'qr') mountQr();
-    else emitState();
+    if (requested === 'message' || quickDockEnabled) mountInline();
+    if (requested === 'qr') mountQr();
+    else if (!quickDockEnabled && requested !== 'message') emitState();
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
+    if (inlineRaf) { hostWindow.cancelAnimationFrame(inlineRaf); inlineRaf = 0; }
+    chatObserver?.disconnect();
+    observedChat = null;
     stopInline();
     stopQr();
     if (inlineHost) { inlineHost.remove(); inlineHost = null; }
+    if (quickDockHost) { quickDockHost.remove(); quickDockHost = null; }
     if (qrBtn) { qrBtn.remove(); qrBtn = null; }
     qrBadgeEl = null;
     for (const off of eventOffs) {

@@ -134,22 +134,35 @@
           </button>
         </div>
 
-        <!-- 离场名册选人条（仅切换到「离场名册」页时出现） -->
-        <div v-if="resolvedTab === 'absent' && snapshot.absent.length" class="th-snap-roster-bar">
-          <button
-            v-for="n in snapshot.absent"
-            :key="'abs-' + n.name"
-            class="th-snap-roster-chip"
-            :class="{ active: selectedAbsentName === n.name }"
-            type="button"
-            @click.stop="selectedAbsentName = n.name"
-          >
-            <span class="th-snap-tab-ava" :style="{ '--ava-c': n.color }">
-              <img v-if="n.avatar && !brokenAvatars[n.avatar]" :src="n.avatar" alt="" @error="markBrokenAvatar(n.avatar)" />
-              <span v-else>{{ n.initial }}</span>
-            </span>
-            <span>{{ n.name }}</span>
-          </button>
+        <!-- 离场名册选人条（仅切换到「离场名册」页时出现，内置快速搜索） -->
+        <div v-if="resolvedTab === 'absent' && snapshot.absent.length" class="th-snap-roster-wrap">
+          <div class="th-snap-roster-tools">
+            <input
+              v-model.trim="absentQuery"
+              class="th-snap-roster-search"
+              type="search"
+              placeholder="筛选离场角色（姓名 / 身份）..."
+              @click.stop
+            />
+            <span class="th-snap-roster-stat">{{ filteredAbsent.length }} / {{ snapshot.absent.length }} 位</span>
+          </div>
+          <div class="th-snap-roster-bar">
+            <button
+              v-for="n in filteredAbsent"
+              :key="'abs-' + n.name"
+              class="th-snap-roster-chip"
+              :class="{ active: selectedAbsentName === n.name }"
+              type="button"
+              @click.stop="selectAbsent(n.name)"
+            >
+              <span class="th-snap-tab-ava" :style="{ '--ava-c': n.color }">
+                <img v-if="n.avatar && !brokenAvatars[n.avatar]" :src="n.avatar" alt="" @error="markBrokenAvatar(n.avatar)" />
+                <span v-else>{{ n.initial }}</span>
+              </span>
+              <span class="th-snap-roster-cname">{{ n.name }}</span>
+            </button>
+            <span v-if="!filteredAbsent.length" class="th-snap-roster-empty">没有匹配的离场角色</span>
+          </div>
         </div>
 
         <!-- 当前选中角色的全量变量页面卡 -->
@@ -411,8 +424,23 @@ const snapBodyEl = ref<HTMLElement | null>(null);
 const brokenAvatars = ref<Record<string, true>>({});
 const activeTab = ref<string>('user');
 const selectedAbsentName = ref<string>('');
+const absentQuery = ref<string>('');
 
 defineExpose({ cardEl });
+
+const filteredAbsent = computed(() => {
+  const list = props.snapshot.absent;
+  const q = absentQuery.value.trim().toLowerCase();
+  if (!q) return list;
+  return list.filter(n => {
+    if (n.name.toLowerCase().includes(q)) return true;
+    return n.headline.some(h => h.value.toLowerCase().includes(q));
+  });
+});
+
+function selectAbsent(name: string) {
+  selectedAbsentName.value = name;
+}
 
 function markBrokenAvatar(url: string) {
   if (url && !brokenAvatars.value[url]) brokenAvatars.value = { ...brokenAvatars.value, [url]: true };

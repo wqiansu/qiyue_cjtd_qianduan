@@ -246,3 +246,22 @@
 .th-fab-ball-leave-active { transition: opacity .18s, transform .18s; }
 .th-fab-ball-enter-from,
 .th-fab-ball-leave-to { opacity: 0; transform: scale(0.7); }
+
+/* 0 楼空聊天且隐藏悬浮球时的迷你兜底入口 */
+.th-iqd-rescue {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 99998;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  background: linear-gradient(135deg, #ff8db6, #c894ff);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(226, 128, 178, 0.36);
+}
+.th-iqd-rescue:hover { filter: brightness(1.04); transform: translateY(-1px); }

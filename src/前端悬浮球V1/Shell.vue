@@ -1,7 +1,8 @@
 <template>
-  <!-- 悬浮球：折叠态（球 + 悬停下滑的「世界」卫星入口） -->
+  <!-- 悬浮球：默认隐藏（可在外观设置或最后一楼快捷栏一键开启/关闭） -->
   <Transition name="th-fab-ball">
     <div
+      v-if="fabBallVisible"
       v-show="!panelOpen"
       class="th-fab-dock"
       :class="{ dragging: ballDragging }"
@@ -97,6 +98,38 @@
       </button>
     </div>
   </Transition>
+
+  <!-- 0 楼空聊天且隐藏悬浮球时的迷你兜底入口（有消息楼层后自动退场，绝不丢入口） -->
+  <button
+    v-if="!fabBallVisible && !quickDockHostEl && !panelOpen"
+    class="th-iqd-rescue"
+    type="button"
+    title="打开此间天地主面板"
+    @click.stop="panelOpen = true"
+  >
+    此间天地
+  </button>
+
+  <!-- 正文最后一楼尾部快捷图标栏（固定在世界速览上方，点击按需打开各面板） -->
+  <Teleport v-if="quickDockHostEl" :to="quickDockHostEl">
+    <InlineQuickDock
+      :nsfw-mode="quickNsfwMode"
+      :nsfw-count-text="quickNsfwCount"
+      :tap-open="tapOpen"
+      :tap-badge="tapBadge"
+      :review-pending="reviewPending"
+      :fab-ball-visible="fabBallVisible"
+      @open-panel="panelOpen = true"
+      @open-map="onQuickOpenMap"
+      @open-wb-console="onQuickOpenWbConsole"
+      @toggle-nsfw="onQuickToggleNsfw"
+      @open-world="openWorldFromBall"
+      @toggle-tap="toggleTap"
+      @open-local-gallery="onQuickOpenLocalGallery"
+      @open-review="onQuickOpenReview"
+      @toggle-fab-ball="toggleFabBallVisible"
+    />
+  </Teleport>
 
   <!-- 正文最后一楼固定显示（Teleport 到酒馆 #chat 最后一条消息 .mes_block 底部） -->
   <Teleport v-if="effectiveSnapDock === 'message' && inlineHostEl" :to="inlineHostEl">
@@ -206,8 +239,10 @@
 </template>
 
 <script setup lang="ts">
-import { setupStatusBar, getWorldSnapshot, openNpcFromSnapshot, openGalleryFromSnapshot, snapUserBagHover, snapHoverTipHide, snapViewImage, snapClothingHover, type WorldSnapshot } from './status-bar-init';
+import { setupStatusBar, getWorldSnapshot, openNpcFromSnapshot, openGalleryFromSnapshot, snapUserBagHover, snapHoverTipHide, snapViewImage, snapClothingHover, openMapFromQuickDock, openWbConsoleFromQuickDock, openLocalGalleryFromQuickDock, openReviewFromQuickDock, type WorldSnapshot } from './status-bar-init';
 import WorldSnapshotCard, { type SnapResizeDir } from './components/WorldSnapshotCard.vue';
+import InlineQuickDock from './components/InlineQuickDock.vue';
+import { inspectNsfwStatus, toggleNsfwMode } from './modules/nsfw-toggle';
 import statusBarRawHtml from './status-bar.html?raw';
 // 悬浮球形象：已抠背景的 Q 版少女胸像（256×256，浅蓝发 / 蓝瞳 / JK 水手服）。
 // 三套皮肤是**三张预先调好色的图**，不用 CSS filter —— 实测把 saturate/brightness
@@ -522,12 +557,55 @@ function onBallClick() {
 
 // ─── 悬浮球皮肤（跟随世界套件「主题外观」设置，事件实时换肤）───
 const ballSkin = ref('crystal');
+const fabBallVisible = ref(false);
+const quickDockHostEl = ref<HTMLElement | null>(null);
+const quickNsfwMode = ref<'nsfw' | 'sfw' | 'loading' | 'unavailable'>('loading');
+const quickNsfwCount = ref('');
 // 三套皮肤 = 三张图（见文件头 import 处说明），id 与 world-store 里存的保持一致
 const ballArtSrc = computed(() =>
   ballSkin.value === 'ink' ? BALL_ART_INK : ballSkin.value === 'glass' ? BALL_ART_GLASS : BALL_ART
 );
 function syncBallSkin() {
-  try { ballSkin.value = getWorldConfig().ballSkin || 'crystal'; } catch (e) { void e; }
+  try {
+    const cfg = getWorldConfig();
+    ballSkin.value = cfg.ballSkin || 'crystal';
+    fabBallVisible.value = cfg.fabBallVisible === true;
+  } catch (e) { void e; }
+}
+async function syncQuickNsfwStatus() {
+  try {
+    const st = await inspectNsfwStatus();
+    if (!st.book || st.mode === 'empty') {
+      quickNsfwMode.value = 'unavailable';
+      quickNsfwCount.value = '';
+      return;
+    }
+    quickNsfwMode.value = st.mode === 'nsfw' ? 'nsfw' : 'sfw';
+    quickNsfwCount.value = st.matchedTotal > 0 ? `${st.enabledCount}/${st.matchedTotal}` : '';
+  } catch {
+    quickNsfwMode.value = 'unavailable';
+    quickNsfwCount.value = '';
+  }
+}
+function onQuickOpenMap() { openMapFromQuickDock(); }
+function onQuickOpenWbConsole() { openWbConsoleFromQuickDock(); }
+function onQuickOpenLocalGallery() { openLocalGalleryFromQuickDock(); }
+function onQuickOpenReview() {
+  panelOpen.value = true;
+  nextTick(() => openReviewFromQuickDock());
+}
+async function onQuickToggleNsfw() {
+  await toggleNsfwMode();
+  await syncQuickNsfwStatus();
+}
+function toggleFabBallVisible() {
+  const next = !fabBallVisible.value;
+  fabBallVisible.value = next;
+  try {
+    saveWorldConfig({ fabBallVisible: next });
+    window.dispatchEvent(new CustomEvent('th-appearance-change'));
+    thToast(next ? '已显示桌面悬浮球' : '已隐藏桌面悬浮球（可随时在正文尾栏重新开启）', 'info');
+  } catch (e) { void e; }
 }
 
 // ─── 悬停下滑的「世界」卫星入口 ───
@@ -1072,9 +1150,11 @@ onMounted(async () => {
   } catch (e) { void e; }
   syncBallSkin();
   snapDockCtrl = createSnapDockController(hostWindow, {
+    enableQuickDock: true,
     onStateChange: st => {
       effectiveSnapDock.value = st.effective;
       inlineHostEl.value = st.inlineHost;
+      quickDockHostEl.value = st.quickDockHost;
       qrPopHostEl.value = st.qrPopHost;
       qrAnchorBottom.value = st.qrAnchorBottom;
       if (st.effective !== 'qr' && qrSnapOpen.value) closeQrSnap();
@@ -1086,6 +1166,7 @@ onMounted(async () => {
   syncSnapDockFromConfig();
   window.addEventListener('th-appearance-change', onAppearanceChange);
   window.addEventListener('th-snapshot-dirty', scheduleSnapshotRefresh);
+  window.addEventListener('th-wb-console-changed', syncQuickNsfwStatus);
   window.addEventListener('th:panel-fold', onPanelFold as EventListener);
   clampAll();
   await nextTick();
@@ -1096,8 +1177,10 @@ onMounted(async () => {
   attachHScrollHosts(hostWindow.document);
   if (effectiveSnapDock.value !== 'hover' || reviewHover.value) refreshSnapshot();
   snapDockCtrl?.refreshMount();
-  // 订阅变量审核队列变化，实时更新角标
+  // 订阅变量审核队列变化，实时更新角标；同步尾部快捷栏 SFW/NSFW 状态
   refreshReviewBadge();
+  void syncQuickNsfwStatus();
+  ensureTapReady();
   try { reviewUnsub = subscribeReview(() => refreshReviewBadge()); } catch (e) { void e; }
 });
 
@@ -1128,6 +1211,7 @@ onUnmounted(() => {
   hostWindow.removeEventListener('keydown', onTapKeydown);
   window.removeEventListener('th-appearance-change', onAppearanceChange);
   window.removeEventListener('th-snapshot-dirty', scheduleSnapshotRefresh);
+  window.removeEventListener('th-wb-console-changed', syncQuickNsfwStatus);
   window.removeEventListener('th:panel-fold', onPanelFold as EventListener);
   try { snapDockCtrl?.dispose(); } catch (e) { void e; }
   snapDockCtrl = null;

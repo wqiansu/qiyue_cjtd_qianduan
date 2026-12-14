@@ -454,6 +454,7 @@ export async function toggleNsfwMode(forceTarget?: boolean, explicitBook?: strin
     try { clearEntryCache(); } catch { /* ignore */ }
     const after = await inspectNsfwStatus(before.book);
     paintTopbarPill(after);
+    try { window.dispatchEvent(new CustomEvent('th-wb-console-changed')); } catch { /* ignore */ }
     if (targetEnabled) {
       thToast(`已切至 NSFW 模式：开启 ${touched} 条受控世界书（本次变更 ${changed} 条）`, 'success');
     } else {

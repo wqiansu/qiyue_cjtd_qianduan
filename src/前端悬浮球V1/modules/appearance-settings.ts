@@ -610,8 +610,9 @@ function slider(key: string, val: number, min: number, max: number, unit = ''): 
 
 function renderBody(s: AppearanceSettings): string {
   const r = RADIUS[s.radius] || RADIUS.normal;
-  const wCfg = (() => { try { return getWorldConfig(); } catch { return { ballSkin: 'crystal', theme: 'candy', customWallpaper: '', snapDock: 'hover' as SnapDockMode }; } })();
+  const wCfg = (() => { try { return getWorldConfig(); } catch { return { ballSkin: 'crystal', theme: 'candy', customWallpaper: '', snapDock: 'message' as SnapDockMode, fabBallVisible: false }; } })();
   const ballSkin = wCfg.ballSkin || 'crystal';
+  const fabBallVisible = wCfg.fabBallVisible === true;
   const snapDock = normalizeSnapDock(wCfg.snapDock);
   const worldTheme = wCfg.theme || 'candy';
   const customWall = wCfg.customWallpaper || '';
@@ -645,7 +646,14 @@ function renderBody(s: AppearanceSettings): string {
           </div>
         </div>
         <div class="th-ap-line" style="margin-top:6px">
-          <span class="th-ap-lab">速览卡位置<small>悬浮球本体始终保留</small></span>
+          <span class="th-ap-lab">桌面悬浮球<small>默认隐藏，走正文尾栏</small></span>
+          <div class="th-ap-segbar">
+            <button class="th-ap-seg${!fabBallVisible ? ' on' : ''}" data-ap-fabball="0" type="button">隐藏（推荐）</button>
+            <button class="th-ap-seg${fabBallVisible ? ' on' : ''}" data-ap-fabball="1" type="button">显示悬浮球</button>
+          </div>
+        </div>
+        <div class="th-ap-line" style="margin-top:6px">
+          <span class="th-ap-lab">速览卡位置<small>可与正文尾栏搭配</small></span>
           <div class="th-ap-segbar">
             <button class="th-ap-seg${snapDock === 'hover' ? ' on' : ''}" data-ap-snapdock="hover" type="button" title="${esc(SNAP_DOCK_INFO.hover.desc)}">悬浮球 Hover</button>
             <button class="th-ap-seg${snapDock === 'qr' ? ' on' : ''}" data-ap-snapdock="qr" type="button" title="${esc(SNAP_DOCK_INFO.qr.desc)}">QR 栏</button>
@@ -895,6 +903,18 @@ function bindAppearance(): void {
       } catch (e) { void e; }
       const bar = ballBtn.parentElement;
       if (bar) bar.querySelectorAll('[data-ap-ballskin]').forEach(b => b.classList.toggle('on', b === ballBtn));
+      return;
+    }
+    const fabBtn = t.closest('[data-ap-fabball]') as HTMLElement | null;
+    if (fabBtn) {
+      const show = fabBtn.getAttribute('data-ap-fabball') === '1';
+      try {
+        saveWorldConfig({ fabBallVisible: show });
+        window.dispatchEvent(new CustomEvent('th-appearance-change'));
+        (window as any).toastr?.info?.(show ? '已显示桌面悬浮球' : '已隐藏桌面悬浮球');
+      } catch (e) { void e; }
+      const bar = fabBtn.parentElement;
+      if (bar) bar.querySelectorAll('[data-ap-fabball]').forEach(b => b.classList.toggle('on', b === fabBtn));
       return;
     }
     const dockBtn = t.closest('[data-ap-snapdock]') as HTMLElement | null;

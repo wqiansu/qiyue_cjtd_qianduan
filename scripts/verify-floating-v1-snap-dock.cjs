@@ -43,7 +43,8 @@ function transpile(rel) {
 
   assert.ok(sbi.includes("window.dispatchEvent(new CustomEvent('th-snapshot-dirty'))"), 'status-bar-init render must dispatch th-snapshot-dirty');
 
-  assert.ok(ws.includes("snapDock: 'hover'"), 'DEFAULT_WORLD_CONFIG.snapDock must default to hover');
+  assert.ok(ws.includes("snapDock: 'message'"), 'DEFAULT_WORLD_CONFIG.snapDock must default to message');
+  assert.ok(ws.includes('fabBallVisible: false'), 'DEFAULT_WORLD_CONFIG.fabBallVisible must default to false (hidden)');
   assert.ok(ws.includes('snapInlineOpen: true'), 'DEFAULT_WORLD_CONFIG.snapInlineOpen must default to true (expanded)');
 }
 

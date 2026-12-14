@@ -4657,8 +4657,10 @@ body.th-modal2-open .th-loc-hover-tip {
 }
 
 /* 表头动作钮：钉住 / 复原 / 刷新 / 关闭 */
-:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-act {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-act:not(.th-fab-snap-act-dock) {
   width: 25px;
+}
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-act {
   height: 25px;
   border-radius: 8px;
   border: 1px solid var(--pw-line, #f2ebf0);
@@ -5460,7 +5462,7 @@ body.th-modal2-open .th-loc-hover-tip {
 :is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-ubody {
   align-items: stretch;
 }
-:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap-body {
+:is(.th-fab-dock, .th-snap-inline-host, .th-snap-qr-pop-host) .th-fab-snap:not(.is-inline) .th-fab-snap-body {
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 12px, #000 calc(100% - 40px), transparent 100%);
   mask-image: linear-gradient(180deg, transparent 0, #000 12px, #000 calc(100% - 40px), transparent 100%);
 }

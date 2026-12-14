@@ -519,7 +519,7 @@ function decorateMessage(el: HTMLElement): void {
 }
 
 const OWNED_UI_SEL =
-  '.th-fab-panel,.th-fab-dock,.th-tap-overlay,.th-modal-overlay,.th-modal-overlay-2,.th-hover-tip,.th-loc-hover-tip,.th-dlg-overlay,.th-toast-host,.th-image-overlay,.th-snap-inline-host,.th-snap-qr-pop-host,.th-snap-qr-fallback,#th-snap-qr-btn,.th-fab-snap,.th-review-edit-modal,.th-ai-entry-preview';
+  '.th-fab-panel,.th-fab-dock,.th-tap-overlay,.th-modal-overlay,.th-modal-overlay-2,.th-hover-tip,.th-loc-hover-tip,.th-dlg-overlay,.th-toast-host,.th-image-overlay,.th-snap-inline-host,.th-inline-quick-dock-host,.th-snap-qr-pop-host,.th-snap-qr-fallback,#th-snap-qr-btn,.th-fab-snap,.th-review-edit-modal,.th-ai-entry-preview';
 
 function isOwnedMutation(records?: MutationRecord[]): boolean {
   if (!records || !records.length) return false;

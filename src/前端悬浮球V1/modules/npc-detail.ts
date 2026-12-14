@@ -17,6 +17,8 @@ import {
   enteredWithin,
   leftWithin,
 } from '../lib/dom-utils';
+import { getLocalGalleryPage } from '../lib/local-gallery';
+import { openLocalGalleryModal } from './local-gallery-modal';
 import {
   ATTR_KEYS,
   ATTR_MAX,
@@ -44,7 +46,6 @@ import {
   openModal,
   openModal2,
   closeModal,
-  closeModal2,
   bindBlockHoverAndClick,
   getNPCGallery,
   deleteNPCGalleryImage,
@@ -767,38 +768,87 @@ export function openAttrModal(name:string,attrs:Record<string,any>, editPath?:st
 }
 
 // ================================================================
-//  画廊弹窗
+//  画廊弹窗（支持手动上传图 + 本地图库分页懒加载缩略图）
 // ================================================================
-export function openGalleryModal(npcName:string, displayName?:string) {
+const LOCAL_GALLERY_PAGE_SIZE = 24;
+let _galleryLiveOff: (() => void) | null = null;
+
+export function openGalleryModal(npcName:string, displayName?:string, localLimit = LOCAL_GALLERY_PAGE_SIZE, replace = false) {
+  if (_galleryLiveOff) { try { _galleryLiveOff(); } catch { /* ignore */ } _galleryLiveOff = null; }
   const shown=displayName||npcName;
+  const targetKey = npcName === 'user' ? 'user' : ('npc:' + npcName);
   const images=getNPCGallery(npcName);
-  let h=`<div class="th-gallery-grid">`;
-  if(!images.length) h+=`<div class="th-empty" style="grid-column:1/-1"><i class="fa-solid fa-images"></i> 画卷尚未上色，点 + 上色</div>`;
+  const localPage = getLocalGalleryPage(targetKey, 0, localLimit);
+  const hasAny = images.length > 0 || localPage.total > 0;
+
+  let h = '';
+  if (localPage.total > 0) {
+    h += `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;padding:7px 10px;border-radius:10px;background:rgba(255,244,250,.92);border:1px solid rgba(248,214,234,.9);font-size:12px;color:#745472;">`
+      + `<span>本地文件夹已自动收入 <b>${localPage.total}</b> 张图（缩略图懒加载，点图看高清原图）</span>`
+      + `<button type="button" class="th-btn-sm th-gal-open-local-cfg" style="padding:3px 10px;border-radius:999px;font-size:11.5px;cursor:pointer;">目录设置</button>`
+      + `</div>`;
+  }
+
+  h += `<div class="th-gallery-grid">`;
+  if (!hasAny) h += `<div class="th-empty" style="grid-column:1/-1"><i class="fa-solid fa-images"></i> 画卷尚未上色，点 + 上色或配置本地图库</div>`;
   images.forEach((url,idx)=>{
     const safe=safeImgUrl(url);
     if(!safe) return;
-    h+=`<div class="th-gallery-item" data-gidx="${idx}"><img src="${escAttr(safe)}" alt="画廊图片${idx+1}" data-gfull="${escAttr(safe)}"><button class="th-gallery-delete" data-gdel="${idx}" data-gnpc="${escAttr(npcName)}" data-gdisplay="${escAttr(shown)}"><i class="fa-solid fa-xmark"></i></button></div>`;
+    h+=`<div class="th-gallery-item" data-gidx="${idx}"><img src="${escAttr(safe)}" alt="画廊图片${idx+1}" loading="lazy" data-gfull="${escAttr(safe)}"><button class="th-gallery-delete" data-gdel="${idx}" data-gnpc="${escAttr(npcName)}" data-gdisplay="${escAttr(shown)}"><i class="fa-solid fa-xmark"></i></button></div>`;
+  });
+  localPage.items.forEach((it, idx) => {
+    const safeThumb = safeImgUrl(it.thumbUrl);
+    const safeFull = safeImgUrl(it.fullRef);
+    if (safeThumb) {
+      h += `<div class="th-gallery-item th-gallery-local" title="${escAttr(it.fileName)}"><img src="${escAttr(safeThumb)}" alt="${escAttr(it.fileName)}" loading="lazy" data-gfull="${escAttr(safeFull || safeThumb)}"><span style="position:absolute;left:5px;bottom:5px;max-width:calc(100% - 10px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 6px;border-radius:6px;background:rgba(38,24,38,.58);color:#fff;font-size:10px;pointer-events:none;">${esc(it.fileName.replace(/\.[^.]+$/, ''))}</span></div>`;
+    } else {
+      h += `<div class="th-gallery-item th-gallery-local is-loading" data-local-wait="${idx}" title="${escAttr(it.fileName)}" style="display:flex;align-items:center;justify-content:center;background:rgba(255,240,248,.85);color:#b07c9c;font-size:11px;padding:8px;text-align:center;">压缩缩略图中…<br>${esc(it.fileName.slice(0, 14))}</div>`;
+    }
   });
   h+=`<div class="th-gallery-add" data-gadd="${escAttr(npcName)}" data-gdisplay="${escAttr(shown)}"><i class="fa-solid fa-plus"></i></div>`;
   h+=`</div>`;
-  // openModal2 叠加,关闭后回 NPC 详情
-  openModal2(`<i class="fa-solid fa-images"></i> `+esc(shown)+' · 画廊',h);
-  // 绑定事件
+  if (localPage.total > localPage.items.length) {
+    const remain = localPage.total - localPage.items.length;
+    h += `<div style="display:flex;justify-content:center;margin-top:12px;"><button type="button" class="th-btn-primary th-gal-load-more" style="padding:6px 18px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;">加载更多本地图片（剩余 ${remain} 张）</button></div>`;
+  }
+
+  openModal2(`<i class="fa-solid fa-images"></i> `+esc(shown)+' · 画廊', h, {
+    replace,
+    revive: () => openGalleryModal(npcName, displayName, localLimit, true),
+  });
+
+  if (localPage.items.some(i => i.loading)) {
+    const onUpd = () => {
+      const ov2 = qs('.th-modal-overlay-2');
+      if (!ov2 || ov2.style.display === 'none' || !qs('.th-gallery-grid')) {
+        window.removeEventListener('th-local-gallery-updated', onUpd);
+        _galleryLiveOff = null;
+        return;
+      }
+      openGalleryModal(npcName, displayName, localLimit, true);
+    };
+    window.addEventListener('th-local-gallery-updated', onUpd);
+    _galleryLiveOff = () => window.removeEventListener('th-local-gallery-updated', onUpd);
+  }
+
   setTimeout(()=>{
-    // 图片点击→大图查看
     qsa('.th-gallery-item img').forEach(img=>img.addEventListener('click',function(this:HTMLElement){
       const full=this.getAttribute('data-gfull')||'';
       if(full) showImage(full);
     }));
-    // 删除按钮
     qsa('.th-gallery-delete').forEach(btn=>btn.addEventListener('click',function(this:HTMLElement,e:Event){
       e.stopPropagation();
       const idx=parseInt(this.getAttribute('data-gdel')||'');
       const nm=this.getAttribute('data-gnpc')||'';
       const gd=this.getAttribute('data-gdisplay')||'';
-      if(!isNaN(idx)){ deleteNPCGalleryImage(nm,idx); closeModal2(); openGalleryModal(nm,gd||undefined); }
+      if(!isNaN(idx)){ deleteNPCGalleryImage(nm,idx); openGalleryModal(nm,gd||undefined,localLimit,true); }
     }));
-    // 添加按钮→触发文件选择
+    qs('.th-gal-load-more')?.addEventListener('click', () => {
+      openGalleryModal(npcName, displayName, localLimit + LOCAL_GALLERY_PAGE_SIZE, true);
+    });
+    qs('.th-gal-open-local-cfg')?.addEventListener('click', () => {
+      openLocalGalleryModal();
+    });
     qsa('.th-gallery-add').forEach(btn=>btn.addEventListener('click',function(this:HTMLElement,e:Event){
       e.stopPropagation();
       const nm=this.getAttribute('data-gadd')||'';
