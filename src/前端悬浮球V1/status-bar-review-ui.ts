@@ -66,9 +66,11 @@ export function bindReviewDrawer(deps: ReviewDrawerDeps): void {
     qs('.th-review-panel-close')?.addEventListener('click', () => setOpen(false));
     __doc.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.key === 'Escape' && panel.classList.contains('open')) {
-        // 优先级：review-edit modal > review panel
-        if (__doc.querySelector('.th-review-edit-modal')) return;
+        if (__doc.querySelector('.th-review-edit-modal, .th-tap-overlay, .th-dlg-overlay:not([aria-hidden="true"])')) return;
+        const ov2 = __doc.querySelector<HTMLElement>('.th-modal-overlay-2');
+        if (ov2 && ov2.style.display !== 'none') return;
         setOpen(false);
+        e.preventDefault();
         e.stopPropagation();
       }
     }, __sigOpt());
@@ -140,8 +142,10 @@ export function bindReviewDrawer(deps: ReviewDrawerDeps): void {
         const action = btn.getAttribute('data-snap-action') || '';
         if (action === 'restore') {
           if (!await thConfirm({ title: '覆盖恢复快照', message: '将用该历史快照覆盖当前楼层变量（覆盖前会自动备份当前状态为保护快照），确定继续？', confirmText: '覆盖恢复', danger: true })) return;
-          try { await restoreSnapshot(id); } catch(e) { void e; }
+          try { await restoreSnapshot(id); toastr?.success?.('已恢复到所选楼层快照'); }
+          catch(err) { toastr?.error?.(`恢复快照失败：${err instanceof Error ? err.message : String(err)}`); }
         } else if (action === 'delete') {
+          if (!await thConfirm({ title: '删除楼层快照', message: '确定永久删除这份楼层快照？删除后将无法恢复到该楼层状态。', confirmText: '确认删除', danger: true })) return;
           deleteSnapshot(id);
         }
         renderSnapshotList();

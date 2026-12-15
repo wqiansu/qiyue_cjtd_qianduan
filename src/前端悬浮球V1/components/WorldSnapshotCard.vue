@@ -189,15 +189,19 @@
           :style="isUserPage ? undefined : snapNpcStyle(activeActor)"
         >
           <!-- 左纵栏：立绘展柜 + 快捷动作 + 情绪与五维情感仪 -->
-          <aside class="th-sd-side">
+          <aside class="th-sd-side" :class="{ 'has-panel': !!(activeActor.moodTags.length || activeActor.counts.length || activeActor.metrics.length) }">
             <div
               class="th-sd-portrait"
-              :class="{ ph: !activeActor.avatar, zoom: !!activeActor.avatar }"
+              :class="{ ph: !hasValidAvatar, 'is-compact': !hasValidAvatar, zoom: hasValidAvatar }"
               :style="{ '--ava-c': activeActor.color }"
-              :title="activeActor.avatar ? '点击查看高清原图' : (isUserPage ? '' : '点击打开角色详情')"
-              @click.stop="activeActor.avatar ? emit('avatar-view', activeActor.avatar) : (!isUserPage && emit('npc-click', activeActor.name))"
+              :title="hasValidAvatar ? '点击查看高清原图' : (isUserPage ? '点击打开本地图库设置头像' : '点击打开角色详情')"
+              role="button"
+              tabindex="0"
+              @click.stop="onPortraitClick()"
+              @keydown.enter.prevent.stop="onPortraitClick()"
+              @keydown.space.prevent.stop="onPortraitClick()"
             >
-              <img v-if="activeActor.avatar && !brokenAvatars[activeActor.avatar]" :src="activeActor.avatar" alt="" @error="markBrokenAvatar(activeActor.avatar)" />
+              <img v-if="hasValidAvatar" :src="activeActor.avatar" alt="" @error="markBrokenAvatar(activeActor.avatar)" />
               <span v-else class="th-sd-portrait-init">{{ activeActor.initial || '?' }}</span>
 
               <span class="th-sd-presence" :class="isUserPage ? 'is-user' : (activeActor.present ? 'is-present' : 'is-absent')">
@@ -205,15 +209,14 @@
               </span>
 
               <button
-                v-if="!isUserPage"
+                v-if="!isUserPage && hasValidAvatar && activeActor.galleryCount > 0"
                 class="th-sd-gal-btn"
                 type="button"
-                :class="{ empty: !activeActor.galleryCount }"
-                :title="activeActor.galleryCount ? '打开画廊（共 ' + activeActor.galleryCount + ' 张）' : '打开画廊'"
+                :title="'打开画廊（共 ' + activeActor.galleryCount + ' 张）'"
                 @click.stop="emit('gallery-click', activeActor.name)"
               >
-                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
-                <span>{{ activeActor.galleryCount || 0 }}</span>
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+                <span>{{ activeActor.galleryCount }}</span>
               </button>
 
               <div class="th-sd-scrim">
@@ -426,7 +429,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { SnapActor, WorldSnapshot } from '../status-bar-init';
 import { pickExtraAttrSolidColor } from '../lib/config';
 import type { SnapDockMode } from '../lib/world/world-store';
@@ -505,8 +508,11 @@ const qrCustomH = ref<number | null>(initQr.h);
 const inlineCustomW = ref<number | null>(initInline.w);
 const inlineCustomH = ref<number | null>(initInline.h);
 const localResizing = ref(false);
+const viewportW = ref<number>(1280);
+const viewportH = ref<number>(800);
 
 let _dragCleanup: (() => void) | null = null;
+let _viewportCleanup: (() => void) | null = null;
 
 function getHostWin(): Window {
   try {
@@ -515,6 +521,25 @@ function getHostWin(): Window {
   return window;
 }
 
+function syncViewportSize(): void {
+  const hw = getHostWin();
+  const vv = hw.visualViewport;
+  viewportW.value = Math.round(vv?.width || hw.innerWidth || 1280);
+  viewportH.value = Math.round(vv?.height || hw.innerHeight || 800);
+}
+
+onMounted(() => {
+  syncViewportSize();
+  const hw = getHostWin();
+  hw.addEventListener('resize', syncViewportSize);
+  try { hw.visualViewport?.addEventListener('resize', syncViewportSize); } catch { /* ignore */ }
+  _viewportCleanup = () => {
+    hw.removeEventListener('resize', syncViewportSize);
+    try { hw.visualViewport?.removeEventListener('resize', syncViewportSize); } catch { /* ignore */ }
+    _viewportCleanup = null;
+  };
+});
+
 function startLocalResize(ev: PointerEvent, dir: LocalResizeDir): void {
   if (ev.button !== 0 || !cardEl.value) return;
   ev.preventDefault();
@@ -522,40 +547,49 @@ function startLocalResize(ev: PointerEvent, dir: LocalResizeDir): void {
   _dragCleanup?.();
 
   const hw = getHostWin();
+  const handleEl = ev.currentTarget as HTMLElement | null;
+  const pointerId = ev.pointerId;
+  try { handleEl?.setPointerCapture(pointerId); } catch { /* ignore */ }
+  try { hw.document.body.classList.add('th-dragging-active'); } catch { /* ignore */ }
+
+  syncViewportSize();
   const rect = cardEl.value.getBoundingClientRect();
   const startX = ev.clientX;
   const startY = ev.clientY;
   const startW = Math.round(rect.width);
   const startH = Math.round(rect.height);
   const mode = props.dockMode;
-  const maxW = Math.max(420, (hw.innerWidth || 1280) - 24);
-  const maxH = Math.max(300, (hw.innerHeight || 800) - (mode === 'qr' ? props.qrAnchorBottom + 24 : 36));
+  const minW = Math.min(340, Math.max(240, viewportW.value - 24));
+  const maxW = Math.max(minW, viewportW.value - 24);
+  const maxH = Math.max(260, viewportH.value - (mode === 'qr' ? props.qrAnchorBottom + 24 : 36));
   localResizing.value = true;
 
   const onMove = (m: PointerEvent) => {
+    if (m.pointerId !== pointerId) return;
     const dx = m.clientX - startX;
     const dy = m.clientY - startY;
     if (mode === 'qr') {
       if (dir.includes('e') || dir.includes('w')) {
         const sign = dir.includes('e') ? 1 : -1;
-        // QR 弹层水平居中，拖单边按 *2 保持边缘跟手
-        qrCustomW.value = Math.max(380, Math.min(maxW, Math.round(startW + dx * sign * 2)));
+        qrCustomW.value = Math.max(minW, Math.min(maxW, Math.round(startW + dx * sign * 2)));
       }
       if (dir.includes('n')) {
-        qrCustomH.value = Math.max(260, Math.min(maxH, Math.round(startH - dy)));
+        qrCustomH.value = Math.max(240, Math.min(maxH, Math.round(startH - dy)));
       }
     } else if (mode === 'message') {
       if (dir.includes('e')) {
         const parentW = cardEl.value?.parentElement?.getBoundingClientRect().width || maxW;
-        inlineCustomW.value = Math.max(380, Math.min(Math.round(parentW), Math.round(startW + dx)));
+        const inlineMin = Math.min(minW, Math.round(parentW));
+        inlineCustomW.value = Math.max(inlineMin, Math.min(Math.round(parentW), Math.round(startW + dx)));
       }
       if (dir.includes('s')) {
-        inlineCustomH.value = Math.max(260, Math.min(Math.max(960, maxH), Math.round(startH + dy)));
+        inlineCustomH.value = Math.max(240, Math.min(Math.max(960, maxH), Math.round(startH + dy)));
       }
     }
   };
 
-  const onUp = () => {
+  const finish = (e?: Event) => {
+    if (e && 'pointerId' in e && (e as PointerEvent).pointerId !== pointerId) return;
     localResizing.value = false;
     if (mode === 'qr') saveDim(LS_QR_SIZE, qrCustomW.value, qrCustomH.value);
     else if (mode === 'message') saveDim(LS_INLINE_SIZE, inlineCustomW.value, inlineCustomH.value);
@@ -563,12 +597,19 @@ function startLocalResize(ev: PointerEvent, dir: LocalResizeDir): void {
   };
 
   hw.addEventListener('pointermove', onMove);
-  hw.addEventListener('pointerup', onUp);
-  hw.addEventListener('pointercancel', onUp);
+  hw.addEventListener('pointerup', finish);
+  hw.addEventListener('pointercancel', finish);
+  hw.addEventListener('blur', finish);
+  handleEl?.addEventListener('lostpointercapture', finish);
   _dragCleanup = () => {
+    localResizing.value = false;
+    try { hw.document.body.classList.remove('th-dragging-active'); } catch { /* ignore */ }
+    try { handleEl?.releasePointerCapture(pointerId); } catch { /* ignore */ }
     hw.removeEventListener('pointermove', onMove);
-    hw.removeEventListener('pointerup', onUp);
-    hw.removeEventListener('pointercancel', onUp);
+    hw.removeEventListener('pointerup', finish);
+    hw.removeEventListener('pointercancel', finish);
+    hw.removeEventListener('blur', finish);
+    handleEl?.removeEventListener('lostpointercapture', finish);
     _dragCleanup = null;
   };
 }
@@ -596,7 +637,7 @@ function onResetAnySize(): void {
   else resetLocalSize();
 }
 
-onUnmounted(() => { _dragCleanup?.(); });
+onUnmounted(() => { _dragCleanup?.(); _viewportCleanup?.(); });
 
 defineExpose({ cardEl });
 
@@ -662,6 +703,23 @@ const activeActor = computed<SnapActor | null>(() => {
   return props.snapshot.user;
 });
 
+const hasValidAvatar = computed(() => {
+  const u = activeActor.value?.avatar || '';
+  return !!u && !brokenAvatars.value[u];
+});
+
+function onPortraitClick(): void {
+  const a = activeActor.value;
+  if (!a) return;
+  if (hasValidAvatar.value) {
+    emit('avatar-view', a.avatar);
+  } else if (isUserPage.value) {
+    emit('gallery-click', 'user');
+  } else {
+    emit('npc-click', a.name);
+  }
+}
+
 const primarySubtitle = computed(() => {
   const a = activeActor.value;
   if (!a) return '';
@@ -686,20 +744,23 @@ const dockShortLabel = computed(() => SNAP_DOCK_INFO[props.requestedDock]?.short
 
 const cardStyle = computed<Record<string, string>>(() => {
   if (props.dockMode === 'hover') return props.snapStyle;
+  const maxW = Math.max(240, viewportW.value - 24);
   if (props.dockMode === 'qr') {
+    const maxH = Math.max(220, viewportH.value - props.qrAnchorBottom - 20);
     const st: Record<string, string> = {
       bottom: `${props.qrAnchorBottom}px`,
       '--th-qr-bottom': `${props.qrAnchorBottom}px`,
     };
-    if (qrCustomW.value !== null) st.width = `${qrCustomW.value}px`;
+    if (qrCustomW.value !== null) st.width = `${Math.min(qrCustomW.value, maxW)}px`;
     if (qrCustomH.value !== null) {
-      st.height = `${qrCustomH.value}px`;
-      st.maxHeight = `${qrCustomH.value}px`;
+      const clampedH = Math.min(qrCustomH.value, maxH);
+      st.height = `${clampedH}px`;
+      st.maxHeight = `${clampedH}px`;
     }
     return st;
   }
   const inlineSt: Record<string, string> = {};
-  if (inlineCustomW.value !== null) inlineSt.width = `${inlineCustomW.value}px`;
+  if (inlineCustomW.value !== null) inlineSt.width = `${Math.min(inlineCustomW.value, maxW)}px`;
   if (props.inlineOpen && inlineCustomH.value !== null) {
     inlineSt.height = `${inlineCustomH.value}px`;
     inlineSt.maxHeight = `${inlineCustomH.value}px`;

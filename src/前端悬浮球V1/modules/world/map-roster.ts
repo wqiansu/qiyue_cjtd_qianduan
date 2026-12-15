@@ -245,6 +245,8 @@ export function mountMapRoster(host: HTMLElement, cb: MapRosterHostCallbacks): M
   let lastFiltered: MapNode[] = [];
 
   const renderRoster = () => {
+    const prevListTop = listEl.scrollTop;
+    const prevNavLeft = navEl.scrollLeft;
     syncHereCapsule();
     const allNodes = mapNodes();
     const tagMap = nodeTagsMap();
@@ -369,6 +371,8 @@ export function mountMapRoster(host: HTMLElement, cb: MapRosterHostCallbacks): M
       </div>`;
     }).filter(Boolean).join('');
     listEl.innerHTML = groupsHtml;
+    if (prevListTop > 0) listEl.scrollTop = prevListTop;
+    if (prevNavLeft > 0) navEl.scrollLeft = prevNavLeft;
   };
 
   rt.onRosterSync = () => {
@@ -385,11 +389,23 @@ export function mountMapRoster(host: HTMLElement, cb: MapRosterHostCallbacks): M
   cb.bindSettings(rt);
   cb.bindBooks(rt);
 
-  // 搜索框输入与回车
-  searchInp.addEventListener('input', () => {
+  // 搜索框输入与回车（防抖 + 支持中文 IME 拼音输入）
+  let searchTimer: number | null = null;
+  let searchComposing = false;
+  searchInp.addEventListener('compositionstart', () => { searchComposing = true; }, sig);
+  searchInp.addEventListener('compositionend', () => {
+    searchComposing = false;
     state.query = searchInp.value;
     clearQBtn.hidden = !state.query;
-    renderRoster();
+    if (searchTimer !== null) window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(renderRoster, 100);
+  }, sig);
+  searchInp.addEventListener('input', e => {
+    state.query = searchInp.value;
+    clearQBtn.hidden = !state.query;
+    if (searchComposing || (e as InputEvent).isComposing) return;
+    if (searchTimer !== null) window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(renderRoster, 140);
   }, sig);
   searchInp.addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;

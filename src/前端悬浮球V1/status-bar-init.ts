@@ -12,8 +12,8 @@ import { openCalendarSyncModal } from './modules/calendar-sync-modal';
 import { initLocalGallery, getLocalPrimaryAvatarUrl, getLocalGalleryCount, resolveLocalFullImageUrl } from './lib/local-gallery';
 import { openLocalGalleryModal } from './modules/local-gallery-modal';
 import { openWbTriggerConsole } from './modules/wb-trigger-console';
-import { openReviewCenterModal } from './modules/review-center-modal';
-import { initModalResizeControls, applyZoomToModals } from './lib/modal-resize';
+import { openReviewCenterModal, disposeReviewCenter } from './modules/review-center-modal';
+import { initModalResizeControls, applyZoomToModals, resetModalGeometry, disposeModalResize } from './lib/modal-resize';
 // 状态栏 DOM 由外壳 Shell.vue 挂载到酒馆主页面 body 上，
 // 因此本模块所有 DOM 查询、事件注册都必须作用于 parent.document。
 // ================================================================
@@ -95,7 +95,7 @@ import {
   hideMetricWheel,
 } from './modules/hover-tip';
 // 外观设置面板(8 项自定义 + data 属性重绑 + 持久化)
-import { initAppearance, openAppearanceSettings } from './modules/appearance-settings';
+import { initAppearance, openAppearanceSettings, disposeAppearance } from './modules/appearance-settings';
 // API 设置面板(配置 + 测试连接 + 预设管理,预留地基)
 import { openApiSettings } from './modules/api-settings';
 // 世界书关联模板数据层（不挂 UI 入口，仅 import 触发 window.__th_links__ 调试挂载；面板另接入）
@@ -215,21 +215,29 @@ function readData(): Record<string,any>|null {
   } catch(e){ void e; }
   return currentData;
 }
-export function saveData(d:Record<string,any>) {
+export function saveData(d:Record<string,any>): boolean {
   const option: VariableOption = _statDataScope === 'chat' ? { type: 'chat' } : activeMessageOption;
   try {
     safeUpdateVariablesWith(v=>{_.set(v,'stat_data',d);return v;},option);
-    return;
-  } catch(e){ void e; }
+    return true;
+  } catch(e){ console.warn('[此间天地] safeUpdateVariablesWith failed:', e); }
   try {
     const mvu = getMvu();
     if(mvu?.getMvuData&&mvu?.replaceMvuData){
       const data=mvu.getMvuData(option);
       _.set(data,'stat_data',d);
       void mvu.replaceMvuData(data,option);
-      return;
+      return true;
     }
-  } catch(e){ void e; }
+  } catch(e){ console.warn('[此间天地] replaceMvuData failed:', e); }
+  toastr?.error?.('变量写入失败：未检测到可用的酒馆变量接口，修改尚未保存');
+  return false;
+}
+function syncWorldbooksForMvuTransition(data:Record<string,any>|null) {
+  if (!data || typeof data !== 'object') return;
+  const w = getWorld(data);
+  if (w['日期']) void syncCalendarWorldbookForDate(String(w['日期']));
+  if (w['当前所处区域名称'] || w['具体位置']) void syncLocationWorldbookForPlace(String(w['当前所处区域名称'] || ''), String(w['具体位置'] || ''));
 }
 function refresetH() { currentData=readData(); if(currentData) { syncReviewBaseline(currentData); render(currentData); } else { render({}); } }
 // 手动刷新：用户点 th-btn-refresh 触发。
@@ -289,11 +297,11 @@ export function toggleNpcPresence(npcName:string) {
   const npcs=_.get(currentData,'NPC',{})||{};
   const npc=npcs[npcName];
   if(!npc) return;
-  const current=_.get(npc,'是否在场',false);
-  _.set(npc,'是否在场',!current);
+  const raw=_.get(npc,'是否在场',false);
+  const next = Array.isArray(raw) ? [!Boolean(raw[0]), ...raw.slice(1)] : !Boolean(raw);
+  _.set(npc,'是否在场',next);
   _.set(currentData,'NPC',npcs);
   saveData(currentData);
-  // 本地编辑保存后统一采集审核变更
   try { collectStatDataChange(currentData, { snapshot: true, label: 'toggleNpcPresence' }); } catch(e) { void e; }
   renderCurrent();
 }
@@ -355,9 +363,8 @@ export function openUserBagFromSnapshot(kind: 'item' | 'skill'): void { try { co
 export function openNpcFromSnapshot(name: string): void {
   try { openNPCDetail(name); } catch (e) { void e; }
 }
-// 从速览卡打开该 NPC 画廊（复用状态栏现成画廊弹窗）。
 export function openGalleryFromSnapshot(name: string): void {
-  try { openGalleryModal(name); } catch (e) { void e; }
+  try { if (name === 'user') openLocalGalleryModal(); else openGalleryModal(name); } catch (e) { void e; }
 }
 // 速览卡主角「背包 / 技能」悬停明细：复用状态栏 renderMiniActions 的同两个浮窗，现读变量不进快照。
 export function snapUserBagHover(anchor: HTMLElement, kind: 'item' | 'skill'): void {
@@ -432,8 +439,6 @@ function renderWorldInfo(data:Record<string,any>) {
   setH('.th-world-date', `<i class="fa-solid fa-calendar-days"></i> ${isEditMode?editableInput(w['日期']||'','世界信息.日期'):date}`);
   setH('.th-world-time', `<i class="${timeIcon}"></i> ${isEditMode?editableInput(w['时间']||'','世界信息.时间'):time}`);
   setH('.th-world-weather', `<i class="fa-solid fa-cloud-sun"></i> ${isEditMode?editableInput(w['天气']||'','世界信息.天气'):weather}`);
-  if (w['日期']) void syncCalendarWorldbookForDate(String(w['日期']));
-  if (w['当前所处区域名称'] || w['具体位置']) void syncLocationWorldbookForPlace(String(w['当前所处区域名称'] || ''), String(w['具体位置'] || ''));
 }
 
 // ================================================================
@@ -741,13 +746,15 @@ export function openModal(t:string,b:string){
     o.style.display='flex';
     const tl=o.querySelector<HTMLElement>('.th-modal-title'); if(tl) tl.innerHTML=t;
     const bd=o.querySelector<HTMLElement>('.th-modal-body'); if(bd) bd.innerHTML=b;
+    const m1=o.querySelector<HTMLElement>('.th-modal');
+    if(m1){ m1.setAttribute('role','dialog'); m1.setAttribute('aria-modal','true'); m1.setAttribute('aria-label', tl?.textContent || '详情'); }
   } else {
     setH('.th-modal-title',t); setH('.th-modal-body',b);
   }
   syncModalOpenClass();
   applyZoomToModals();
 }
-export function closeModal(){ const o=qs('.th-modal-overlay'); if(o){ o.style.display='none'; const bd=o.querySelector<HTMLElement>('.th-modal-body'); if(bd) bd.innerHTML=''; } syncModalOpenClass(); }
+export function closeModal(){ const o=qs('.th-modal-overlay'); if(o){ o.style.display='none'; const bd=o.querySelector<HTMLElement>('.th-modal-body'); if(bd) bd.innerHTML=''; resetModalGeometry(o.querySelector<HTMLElement>('.th-modal')); } syncModalOpenClass(); }
 
 // 二级弹窗堆栈：解决嵌套 modal 关闭后父级丢失。
 // 项目事件绑在 modal body 子元素上（非容器委托），innerHTML 快照恢复会丢事件；
@@ -868,7 +875,7 @@ export function openModal2(t:string,b:string,opts?:{maxWidth?:string;revive?:()=
   const bodyEl=qs2('.th-modal-body-2'); if(bodyEl) bodyEl.innerHTML=b;
   // maxWidth：覆盖 .th-modal-2 默认 max-width:min(920px,96vw)。不传时置空，避免上一次弹窗的宽度泄漏到下一个。
   const modal2=qs2<HTMLElement>('.th-modal-2');
-  // 设置中心：宽度/高度交给 CSS（964×812），不吃各模块自己的窄宽；其余弹窗照旧用 opts.maxWidth。
+  if (modal2 && !opts?.replace && !_modal2Restoring) resetModalGeometry(modal2);
   syncCenterShell(modal2, opts?.nav);
   if(modal2) modal2.style.maxWidth = opts?.nav ? '' : (opts?.maxWidth||'');
   if(modal2) { modal2.setAttribute('role', 'dialog'); modal2.setAttribute('aria-modal', 'true'); modal2.setAttribute('aria-label', titleEl?.textContent || '详情'); modal2.tabIndex = -1; }
@@ -923,7 +930,7 @@ export function closeModal2(){
   syncModalOpenClass();
   const titleEl=qs2('.th-modal-title-2'); if(titleEl) titleEl.innerHTML='';
   const bodyEl=qs2('.th-modal-body-2'); if(bodyEl) bodyEl.innerHTML='';
-  const modal2=qs2<HTMLElement>('.th-modal-2'); if(modal2) { modal2.style.maxWidth=''; modal2.removeAttribute('data-wtheme'); modal2.classList.remove('th-phone-host', 'th-center', 'th-map-host'); }
+  const modal2=qs2<HTMLElement>('.th-modal-2'); if(modal2) { resetModalGeometry(modal2); modal2.style.maxWidth=''; modal2.removeAttribute('data-wtheme'); modal2.classList.remove('th-phone-host', 'th-center', 'th-map-host'); }
   try { __body.classList.remove('th-world-active'); } catch(e){ void e; }
   _modal2CurrentRevive = undefined;
   focusModal2(_modal2Opener);
@@ -938,7 +945,7 @@ export function closeAllModal2(){
   syncModalOpenClass();
   const titleEl=qs2('.th-modal-title-2'); if(titleEl) titleEl.innerHTML='';
   const bodyEl=qs2('.th-modal-body-2'); if(bodyEl) bodyEl.innerHTML='';
-  const modal2=qs2<HTMLElement>('.th-modal-2'); if(modal2) { modal2.style.maxWidth=''; modal2.removeAttribute('data-wtheme'); modal2.classList.remove('th-phone-host', 'th-center', 'th-map-host'); }
+  const modal2=qs2<HTMLElement>('.th-modal-2'); if(modal2) { resetModalGeometry(modal2); modal2.style.maxWidth=''; modal2.removeAttribute('data-wtheme'); modal2.classList.remove('th-phone-host', 'th-center', 'th-map-host'); }
   try { __body.classList.remove('th-world-active'); } catch(e){ void e; }
   _modal2Stack = [];
   _modal2CurrentRevive = undefined;
@@ -1227,20 +1234,30 @@ function syncTopbarBottom(): void {
 // HTML 转义（ESC_MAP/esc/escAttr）已抽至 ./lib/dom-utils.ts
 export function getAvatarColor(name:string,idx:number):string { if(!avatarColorMap[name]) avatarColorMap[name]=AVATAR_COLORS[idx%AVATAR_COLORS.length]; return avatarColorMap[name]; }
 export function deleteAvatar(t:string){ delete avatarImages[t]; saveImages(); if(t==='user')renderUserAvatar(); else if(currentData)renderNPCGrid(currentData); }
+let _lightboxBlobUrl = '';
+let _lightboxSeq = 0;
+function revokeLightboxBlob() {
+  if (_lightboxBlobUrl) {
+    try { URL.revokeObjectURL(_lightboxBlobUrl); } catch { /* ignore */ }
+    _lightboxBlobUrl = '';
+  }
+}
 export function showImage(rawUrl:string){
-  const o=qs('.th-image-overlay');
-  const i=qs<HTMLImageElement>('.th-image-full');
+  const o=qs('.th-image-overlay'), i=qs<HTMLImageElement>('.th-image-full');
   if(!o||!i) return;
+  const seq = ++_lightboxSeq;
   const showUrl = (u: string) => {
-    i.onerror = u && u.startsWith(ROLE_AVATAR_BASE)
-      ? () => { i.onerror = null; i.setAttribute('src', u.replace(ROLE_AVATAR_BASE, ROLE_AVATAR_THUMB_BASE).replace(/\.png$/, '.jpg')); }
-      : null;
+    const isBlob = typeof u === 'string' && u.startsWith('blob:');
+    if (seq !== _lightboxSeq) { if (isBlob && u !== _lightboxBlobUrl) { try { URL.revokeObjectURL(u); } catch {} } return; }
+    if (_lightboxBlobUrl && _lightboxBlobUrl !== u) revokeLightboxBlob();
+    if (isBlob) _lightboxBlobUrl = u;
+    i.onerror = u && u.startsWith(ROLE_AVATAR_BASE) ? () => { i.onerror = null; i.setAttribute('src', u.replace(ROLE_AVATAR_BASE, ROLE_AVATAR_THUMB_BASE).replace(/\.png$/, '.jpg')); } : null;
     i.setAttribute('src', u);
     o.style.display='flex';
   };
   void resolveLocalFullImageUrl(rawUrl).then(full => showUrl(full || rawUrl)).catch(() => showUrl(rawUrl));
 }
-function hideImage(){ const o=qs('.th-image-overlay'); if(o)o.style.display='none'; }
+function hideImage(){ _lightboxSeq++; const o=qs('.th-image-overlay'); if(o)o.style.display='none'; revokeLightboxBlob(); }
 export function getDotCls(effectOrState:string):string{
   const s=(effectOrState||'').toLowerCase();
   if(s.includes('debuff')||s.includes('负面')||s.includes('破损')||s.includes('撕裂')) return 'bad';
@@ -1572,25 +1589,30 @@ function bindEvents() {
     openModal('<i class="fa-solid fa-hand-holding-heart"></i> 身体状态',h);
   });
 
-  // 弹窗关闭（overlay-1 已 portal 到父页 body 且初始 display:none，直接从 overlay 节点查关闭按钮）
   const _ov1CloseHost=qs('.th-modal-overlay');
   (_ov1CloseHost?.querySelector('.th-modal-close')||qs('.th-modal-close'))?.addEventListener('click',closeModal);
-  // 二级弹窗关闭（overlay-2 已 portal 到父页 body，用 qs2 命中）
   qs2('.th-modal-close-2')?.addEventListener('click',closeModal2);
-  // 世界(phone)模式不走点空白关闭（有右上角×/极简退出钮即可）；仅普通二级弹窗保留。
-  qs2('.th-modal-overlay-2')?.addEventListener('click',function(this:HTMLElement,e:Event){ if(e.target===this && !this.classList.contains('th-phone-overlay')) closeModal2(); });
-  // 点击遮罩空白处→详情回退到网格，否则关闭弹窗
-  qs('.th-modal-overlay')?.addEventListener('click',function(this:HTMLElement,e:Event){
-    if(e.target!==this) return;
+  let _ov2DownOnSelf = false;
+  const _ov2El = qs2('.th-modal-overlay-2');
+  _ov2El?.addEventListener('pointerdown', (e: Event) => { _ov2DownOnSelf = e.target === _ov2El; });
+  _ov2El?.addEventListener('click',function(this:HTMLElement,e:Event){
+    const hitSelf = _ov2DownOnSelf && e.target===this;
+    _ov2DownOnSelf = false;
+    if(hitSelf && !this.classList.contains('th-phone-overlay')) closeModal2();
+  });
+  let _ov1DownOnSelf = false;
+  _ov1CloseHost?.addEventListener('pointerdown', (e: Event) => { _ov1DownOnSelf = e.target === _ov1CloseHost; });
+  _ov1CloseHost?.addEventListener('click',function(this:HTMLElement,e:Event){
+    const hitSelf = _ov1DownOnSelf && e.target===this;
+    _ov1DownOnSelf = false;
+    if(!hitSelf) return;
     const detailEl=qs('#th-grid-detail');
     if(detailEl&&detailEl.style.display!=='none'){
-      // 有详情面板打开：回退到网格
       detailEl.style.display='none'; detailEl.innerHTML='';
       const gridEl=detailEl.previousElementSibling as HTMLElement;
       if(gridEl) gridEl.style.display='';
       return;
     }
-    // 检查所有折叠式衣物详情是否打开（不只检查第一条）
     const openFolds=Array.from(this.querySelectorAll<HTMLElement>('.th-fold-detail')).filter(d=>d.style.display!=='none');
     if(openFolds.length){
       openFolds.forEach(d=>{ d.style.display='none'; d.innerHTML=''; const arrow=(d.previousElementSibling as HTMLElement|null)?.querySelector('.th-fold-arrow'); if(arrow) arrow.innerHTML='<i class="fa-solid fa-chevron-down"></i>'; });
@@ -1598,10 +1620,8 @@ function bindEvents() {
     }
     closeModal();
   });
-  // 点击弹窗主体空白处（非详情区域）→ 回退到网格（overlay-1 初始 display:none，需经 _ov1CloseHost 定位）
   (_ov1CloseHost?.querySelector('.th-modal-body')||qs('.th-modal-body'))?.addEventListener('click',function(this:HTMLElement,e:Event){
     const target=e.target as HTMLElement;
-    // 不干扰按钮、输入框、方块、折叠触发器等控件的点击
     if(target.closest('button')||target.closest('input')||target.closest('textarea')||target.closest('.th-block')||target.closest('.th-fold-trigger')||target.closest('.th-fold-detail')||target.closest('#th-grid-detail')) return;
     const detailEl=qs('#th-grid-detail');
     if(detailEl&&detailEl.style.display!=='none'){
@@ -1613,22 +1633,26 @@ function bindEvents() {
   qs('.th-image-overlay')?.addEventListener('click',hideImage);
   qs('.th-image-close')?.addEventListener('click',(e:Event)=>{e.stopPropagation();hideImage();});
   __doc.addEventListener('keydown',(e:KeyboardEvent)=>{
-    if (e.defaultPrevented || __doc.querySelector('.th-dlg-overlay:not([aria-hidden="true"])') || __doc.querySelector('.th-review-edit-modal') || __doc.querySelector('.th-tap-overlay')) return;
-    // 严格按 z-index 降序处理：大图(100400) > 二级弹窗(100300) > 一级弹窗(100200)
+    if (e.defaultPrevented || __doc.querySelector('.th-tap-overlay') || __doc.querySelector('.th-dlg-overlay:not([aria-hidden="true"]), .th-review-edit-modal, .popup:not([hidden]), #dialogue_popup:not([style*="display: none"])')) return;
     const img = qs<HTMLElement>('.th-image-overlay');
     if (e.key === 'Escape' && img && img.style.display !== 'none') {
       e.preventDefault(); e.stopPropagation(); hideImage(); return;
     }
     if (_modal2OverlayVisible()) {
+      const ov2 = qs2<HTMLElement>('.th-modal-overlay-2');
+      const modal = qs2<HTMLElement>('.th-modal-2');
+      const isPhone = !!ov2?.classList.contains('th-phone-overlay');
+      if (isPhone && modal && __doc.activeElement && __doc.activeElement !== __doc.body && !modal.contains(__doc.activeElement)) return;
       if (e.key === 'Escape') {
-        const mapSubClose = qs2<HTMLElement>('[data-thm-set]:not([hidden]) [data-cfg-act="close"], [data-thm-books]:not([hidden]) [data-bk="close"], [data-thm-l3].show [data-l3-act="close"]');
+        const subClose = qs2<HTMLElement>('[data-thm-set]:not([hidden]) [data-cfg-act="close"], [data-thm-books]:not([hidden]) [data-bk="close"], [data-thm-l3].show [data-l3-act="close"], .th-ws-sheet-mask, .thw-wb-sheet-mask, .thw-mt-sheet-mask');
+        const qsPop = qs2<HTMLElement>('[data-phone-qs-pop]:not([hidden])');
         e.preventDefault(); e.stopPropagation();
-        if (mapSubClose) { mapSubClose.click(); return; }
+        if (qsPop) { qsPop.hidden = true; return; }
+        if (subClose) { subClose.click(); return; }
         closeModal2();
         return;
       }
-      if (e.key === 'Tab') {
-        const modal = qs2<HTMLElement>('.th-modal-2');
+      if (e.key === 'Tab' && !isPhone) {
         const items = Array.from(modal?.querySelectorAll<HTMLElement>(MODAL_FOCUSABLE) || []).filter(el => el.getClientRects().length && !el.closest('[hidden],[inert]'));
         const active = __doc.activeElement;
         if (!items.length) { e.preventDefault(); modal?.focus(); }
@@ -1639,7 +1663,9 @@ function bindEvents() {
     }
     if (e.key === 'Escape') {
       const m1 = qs<HTMLElement>('.th-modal-overlay');
-      if (m1 && m1.style.display !== 'none') { e.preventDefault(); e.stopPropagation(); closeModal(); }
+      if (m1 && m1.style.display !== 'none') { e.preventDefault(); e.stopPropagation(); closeModal(); return; }
+      const pop = qs<HTMLElement>('.th-menu-popover.open');
+      if (pop) { e.preventDefault(); e.stopPropagation(); pop.classList.remove('open'); }
     }
   }, __sigOptCapture());
 
@@ -1717,6 +1743,7 @@ function startPersistentPoll(): void {
       // hash 变化或基线尚未建立 → 统一采集；基线已同步时 isEqual 短路。
       if (h !== __lastStatHash || !getReviewBaseline()) {
         try { collectStatDataChange(data, { snapshot: true, label }); } catch(e) { void e; }
+        syncWorldbooksForMvuTransition(data);
         shouldRender = true;
       }
       if (shouldRender) scheduleRender();
@@ -1817,7 +1844,8 @@ export async function setupStatusBar(signal?: AbortSignal): Promise<{ destroy: (
         try { delete w.__deleteAvatar__; delete w.__uploadTarget__; delete w.__galleryTarget__; delete w.__galleryDisplay__; } catch(e){ void e; }
       }
     } catch(e){ void e; }
-    try { __body.classList.remove('th-world-active', 'th-modal2-open'); } catch(e){ void e; }
+    try { disposeReviewCenter(); disposeModalResize(); disposeAppearance(); revokeLightboxBlob(); } catch(e){ void e; }
+    try { __body.classList.remove('th-world-active', 'th-modal-open', 'th-modal2-open', 'th-dragging-active'); } catch(e){ void e; }
     try { restoreFaStrip(); } catch(e){ void e; }
   };
 
@@ -1866,63 +1894,46 @@ export async function setupStatusBar(signal?: AbortSignal): Promise<{ destroy: (
         getCurrentMessageId: () => { try { return getLastMessageId(); } catch (e) { void e; return -1; } },
         getChatId: () => { try { return String(getRoot()?.SillyTavern?.getCurrentChatId?.() || ''); } catch { return ''; } },
         readStatData: () => readData(),
-        writeStatData: (next) => { currentData = next; saveData(next); return true; },
+        writeStatData: (next) => { currentData = next; return saveData(next); },
         onWriteback: () => { scheduleRender(); },
       });
     } catch(e) { void e; }
-    // 兜底轮询（解决 Mvu 事件跨不了 iframe 的问题——脚本运行在酒馆助手 iframe 里，
-    // 主页 Mvu 触发的 mag_variable_update_ended / mag_variable_initiailized / message_received
-    // 事件不会自动冒泡到 iframe 内 eventOn）。
-    // 轮询职责：
-    //   1. stat_data 顶层 hash 比对，变化 → scheduleRender
-    //   2. 新聊天/楼层号变化 → clearReviewAll + approveAllPending
-    //   3. 审核/快照：统一走 collectStatDataChange()。
-    //      本地编辑保存后基线已同步 → poll 调 helper 时 isEqual 短路，不重复。
-    //      外部变量管理器/MVU 事件漏掉时，poll 兜底补一次。
+    // 兜底轮询 + Mvu 事件监听
     startPersistentPoll();
-    // 事件监听（若哪天 Mvu 改成跨 iframe 派发，自动启用加速——不影响兜底）
     try{
       const localEventOn = (window as any).eventOn || getRoot().eventOn;
       const localEventOff = (window as any).eventRemoveListener || getRoot().eventRemoveListener
         || (window as any).eventOff || getRoot().eventOff;
       const mvu = getMvu();
       if(typeof localEventOn==='function'&&mvu?.events?.VARIABLE_UPDATE_ENDED){
-        // handler 扩展——在 scheduleRender 基础上加入审核队列生成 + 异步快照保存
-        // 防递归：isReviewWriting() 为 true 时早返回（replaceMvuData 写回会再次触发）
         const handler = (newVars: any, _oldVars: any) => {
           if (isReviewWriting()) { scheduleRender(); return; }
           try {
             const newData = _.get(newVars, 'stat_data', {});
             if (newData && typeof newData === 'object') {
-              // 统一审核采集：helper 内部用基线作 oldData；
-              // 本地编辑已同步基线 → 自动 isEqual 短路，不重复生成。
               collectStatDataChange(newData, { snapshot: true, label: 'event' });
+              syncWorldbooksForMvuTransition(newData);
             }
           } catch(e) { void e; }
           scheduleRender();
         };
-        localEventOn(mvu.events.VARIABLE_UPDATE_ENDED, handler);
+        const sub = localEventOn(mvu.events.VARIABLE_UPDATE_ENDED, handler);
         __mvuOff = { destroy: () => {
           try {
-            if (typeof localEventOff === 'function') localEventOff(mvu.events.VARIABLE_UPDATE_ENDED, handler);
+            if (sub && typeof sub.stop === 'function') sub.stop();
+            else if (typeof localEventOff === 'function') localEventOff(mvu.events.VARIABLE_UPDATE_ENDED, handler);
           } catch(e){ void e; }
         }};
       }
-      // VARIABLE_INITIALIZED 监听——新聊天初始化时清空旧队列 + 旧快照（避免跨聊天残留）
       if (typeof localEventOn === 'function' && mvu?.events?.VARIABLE_INITIALIZED) {
-        const initHandler = () => {
-          try { clearReviewAll(); } catch(e) { void e; }
-        };
-        localEventOn(mvu.events.VARIABLE_INITIALIZED, initHandler);
+        const initHandler = () => { try { clearReviewAll(); } catch(e) { void e; } };
+        const subInit = localEventOn(mvu.events.VARIABLE_INITIALIZED, initHandler);
         const prevDestroy = __mvuOff?.destroy;
-        __mvuOff = {
-          destroy: () => {
-            try { if (typeof localEventOff === 'function') localEventOff(mvu.events.VARIABLE_INITIALIZED, initHandler); } catch(e) { void e; }
-            try { prevDestroy?.(); } catch(e) { void e; }
-          }
-        };
+        __mvuOff = { destroy: () => {
+          try { if (subInit && typeof subInit.stop === 'function') subInit.stop(); else if (typeof localEventOff === 'function') localEventOff(mvu.events.VARIABLE_INITIALIZED, initHandler); } catch(e){ void e; }
+          try { prevDestroy?.(); } catch(e) { void e; }
+        }};
       }
-      // 新楼层自动同意当前所有 pending
       if (typeof localEventOn === 'function') {
         const newMsgHandler = () => {
           try {
@@ -1931,14 +1942,13 @@ export async function setupStatusBar(signal?: AbortSignal): Promise<{ destroy: (
           } catch(e) { void e; }
         };
         const messageReceived = (window as any).tavern_events?.MESSAGE_RECEIVED || (getRoot() as any)?.tavern_events?.MESSAGE_RECEIVED || 'message_received';
-        try { localEventOn(messageReceived, newMsgHandler); } catch(e) { void e; }
+        let subMsg: any = null;
+        try { subMsg = localEventOn(messageReceived, newMsgHandler); } catch(e) { void e; }
         const prevDestroy = __mvuOff?.destroy;
-        __mvuOff = {
-          destroy: () => {
-            try { if (typeof localEventOff === 'function') localEventOff(messageReceived, newMsgHandler); } catch(e) { void e; }
-            try { prevDestroy?.(); } catch(e) { void e; }
-          }
-        };
+        __mvuOff = { destroy: () => {
+          try { if (subMsg && typeof subMsg.stop === 'function') subMsg.stop(); else if (typeof localEventOff === 'function') localEventOff(messageReceived, newMsgHandler); } catch(e){ void e; }
+          try { prevDestroy?.(); } catch(e) { void e; }
+        }};
       }
     }catch(e){ void e; }
   } catch(e) { teardown(); throw e; }
@@ -1978,6 +1988,7 @@ export async function setupStatusBar(signal?: AbortSignal): Promise<{ destroy: (
 registerStatusBarBridge({
   openModal, closeModal, openModal2, closeModal2, closeAllModal2, showImage,
   getCurrentStatusData, getUserKey, getUN, saveData, renderCurrent, getStatusEditMode,
+  toggleStatusEditMode: () => { toggleEditMode(); return isEditMode; },
   deleteStatEntry, commitAdd, toggleClothingField, getDefaultEntry,
   getAvatarImages, getAvatarFullUrl, getAvatarColor, deleteAvatar, setUploadingTarget,
   getNPCGallery, deleteNPCGalleryImage, toggleNpcPresence, getDotCls, attrPct,

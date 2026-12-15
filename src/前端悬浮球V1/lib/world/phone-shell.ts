@@ -146,6 +146,19 @@ let _phoneDX = 0, _phoneDY = 0;
 let _dragCleanup: (() => void) | null = null;
 let _dragRaf = 0;
 let _scrollBinding: ScrollAnchorBinding | null = null;
+let _phoneResizeCleanup: (() => void) | null = null;
+
+function clampPhoneToViewport(host: Window, phone: HTMLElement, frame: HTMLElement): void {
+  const viewport = host.visualViewport;
+  const vw = viewport?.width || host.innerWidth || 1280;
+  const vh = viewport?.height || host.innerHeight || 720;
+  const fw = frame.offsetWidth || 900, fh = frame.offsetHeight || 640;
+  const marginX = Math.max(120, fw / 2), marginY = Math.max(80, fh / 2);
+  _phoneDX = Math.max(-(vw / 2 + fw / 2 - marginX), Math.min(vw / 2 + fw / 2 - marginX, _phoneDX));
+  _phoneDY = Math.max(-(vh / 2 + fh / 2 - marginY), Math.min(vh / 2 + fh / 2 - marginY, _phoneDY));
+  phone.style.transform = `translate(${_phoneDX}px,${_phoneDY}px)`;
+}
+
 export function stopPhoneDrag(): void {
   _dragCleanup?.();
   _dragCleanup = null;
@@ -153,9 +166,12 @@ export function stopPhoneDrag(): void {
     try { (window.parent || window).cancelAnimationFrame(_dragRaf); } catch (e) { void e; }
     _dragRaf = 0;
   }
+  try { ((window.parent || window).document.body).classList.remove('th-dragging-active'); } catch { /* ignore */ }
 }
 export function resetPhoneDrag(): void {
   stopPhoneDrag();
+  _phoneResizeCleanup?.();
+  _phoneResizeCleanup = null;
   _scrollBinding?.stop();
   _scrollBinding = null;
   _phoneDX = 0; _phoneDY = 0;
@@ -178,6 +194,22 @@ export function applyPhoneDrag(): void {
   _scrollBinding = null;
   frame.dataset.thDragBound = '1';
   const host: Window = (() => { try { return window.parent || window; } catch (e) { void e; return window; } })();
+  clampPhoneToViewport(host, phone, frame);
+  _phoneResizeCleanup?.();
+  const onViewportResize = () => {
+    if (!phone.isConnected || !frame.isConnected) {
+      _phoneResizeCleanup?.();
+      _phoneResizeCleanup = null;
+      return;
+    }
+    clampPhoneToViewport(host, phone, frame);
+  };
+  host.addEventListener('resize', onViewportResize);
+  try { host.visualViewport?.addEventListener('resize', onViewportResize); } catch { /* ignore */ }
+  _phoneResizeCleanup = () => {
+    host.removeEventListener('resize', onViewportResize);
+    try { host.visualViewport?.removeEventListener('resize', onViewportResize); } catch { /* ignore */ }
+  };
   // The app modules rebuild their stage with innerHTML. Observe the common phone
   // root so all twenty apps retain the nearest record or relative position.
   try { _scrollBinding = bindScrollAnchors(phone); } catch (e) { void e; }
@@ -247,21 +279,14 @@ export function applyPhoneDrag(): void {
     activePointerId = e.pointerId;
     const sx = e.clientX, sy = e.clientY, bx = _phoneDX, by = _phoneDY;
     frame.style.cursor = 'grabbing';
+    try { host.document.body.classList.add('th-dragging-active'); } catch { /* ignore */ }
     let lastX = e.clientX, lastY = e.clientY;
     const apply = () => {
       _dragRaf = 0;
       if (!phone.isConnected) { stopPhoneDrag(); return; }
-      let nx = bx + (lastX - sx), ny = by + (lastY - sy);
-      // clamp：保证机身至少留一部分在视口内（用机身实际尺寸做半宽/半高兜底）
-      const viewport = host.visualViewport;
-      const vw = viewport?.width || host.innerWidth || 1280;
-      const vh = viewport?.height || host.innerHeight || 720;
-      const fw = frame.offsetWidth || 900, fh = frame.offsetHeight || 640;
-      const marginX = Math.max(120, fw / 2), marginY = Math.max(80, fh / 2);
-      nx = Math.max(-(vw / 2 + fw / 2 - marginX), Math.min(vw / 2 + fw / 2 - marginX, nx));
-      ny = Math.max(-(vh / 2 + fh / 2 - marginY), Math.min(vh / 2 + fh / 2 - marginY, ny));
-      _phoneDX = nx; _phoneDY = ny;
-      phone.style.transform = `translate(${_phoneDX}px,${_phoneDY}px)`;
+      _phoneDX = bx + (lastX - sx);
+      _phoneDY = by + (lastY - sy);
+      clampPhoneToViewport(host, phone, frame);
     };
     const mv = (ev: PointerEvent) => {
       if (activePointerId !== ev.pointerId) return;
@@ -287,6 +312,8 @@ export function applyPhoneDrag(): void {
       host.removeEventListener('pointerup', up);
       host.removeEventListener('pointercancel', up);
       host.removeEventListener('blur', up);
+      try { if (e.pointerId !== undefined) frame.releasePointerCapture?.(e.pointerId); } catch { /* ignore */ }
+      try { host.document.body.classList.remove('th-dragging-active'); } catch { /* ignore */ }
       try { frame.style.cursor = ''; } catch (er) { void er; }
     };
     _dragCleanup = up;

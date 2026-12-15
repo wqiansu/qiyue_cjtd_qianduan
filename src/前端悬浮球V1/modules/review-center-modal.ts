@@ -28,7 +28,16 @@ const _rcState = {
 
 let _liveUnsub: (() => void) | null = null;
 let _rerenderTimer: number | null = null;
+let _searchTimer: number | null = null;
 let _isRendering = false;
+let _rcScrollTop = 0;
+let _rcComposing = false;
+
+export function disposeReviewCenter(): void {
+  if (_rerenderTimer !== null) { window.clearTimeout(_rerenderTimer); _rerenderTimer = null; }
+  if (_searchTimer !== null) { window.clearTimeout(_searchTimer); _searchTimer = null; }
+  if (_liveUnsub) { try { _liveUnsub(); } catch { /* ignore */ } _liveUnsub = null; }
+}
 
 function scheduleReviewCenterRerender(): void {
   if (_rerenderTimer !== null) return;
@@ -72,17 +81,21 @@ function shortFieldPath(item: ReviewItem, userKey: string): string {
   return segs.join(' · ');
 }
 
-function fmtVal(v: any): string {
+function fmtFullVal(v: any): string {
   if (v === undefined) return '（无）';
   if (v === null) return 'null';
-  if (typeof v === 'string') return v.length > 160 ? v.slice(0, 160) + '…' : v;
+  if (typeof v === 'string') return v;
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
-  try {
-    const s = JSON.stringify(v);
-    return s.length > 160 ? s.slice(0, 160) + '…' : s;
-  } catch {
-    return String(v);
+  try { return JSON.stringify(v, null, 2); } catch { return String(v); }
+}
+
+function renderValBox(v: any, boxStyle: string): string {
+  const full = fmtFullVal(v);
+  if (full.length <= 160) {
+    return `<div style="${boxStyle}">${esc(full)}</div>`;
   }
+  const preview = full.slice(0, 160) + '…';
+  return `<details style="${boxStyle}"><summary style="cursor:pointer;list-style:none;">${esc(preview)} <span style="font-size:11px;font-weight:700;color:var(--pw-accent-ink,#a52d4e);">[展开全文]</span></summary><div style="margin-top:6px;padding-top:6px;border-top:1px dashed rgba(180,140,170,.35);">${esc(full)}</div></details>`;
 }
 
 function statusPill(st: ReviewItem['status']): string {
@@ -94,32 +107,31 @@ function statusPill(st: ReviewItem['status']): string {
 
 function renderItemCard(item: ReviewItem, userKey: string): string {
   const field = shortFieldPath(item, userKey);
-  const oldStr = fmtVal(item.oldValue);
-  const newStr = fmtVal(item.status === 'edited' && item.editedValue !== undefined ? item.editedValue : item.newValue);
+  const newRaw = item.status === 'edited' && item.editedValue !== undefined ? item.editedValue : item.newValue;
   const tsStr = item.timestamp ? new Date(item.timestamp).toLocaleTimeString() : '';
   const floorTag = item.messageId >= 0 ? `#${item.messageId}楼` : '';
   const isPending = item.status === 'pending';
 
   return `
-    <div class="th-rc-item" data-rc-id="${escAttr(item.id)}" style="display:flex;flex-direction:column;gap:6px;padding:9px 11px;border-radius:12px;background:${isPending ? 'rgba(255,252,254,.98)' : 'rgba(249,246,252,.82)'};border:1px solid ${isPending ? 'rgba(250,204,226,.95)' : 'rgba(232,222,240,.85)'};box-shadow:0 2px 6px rgba(226,184,210,.12);">
+    <div class="th-rc-item" data-rc-id="${escAttr(item.id)}" style="display:flex;flex-direction:column;gap:6px;padding:9px 11px;border-radius:12px;background:${isPending ? 'var(--pw-surface,rgba(255,252,254,.98))' : 'rgba(249,246,252,.82)'};border:1px solid ${isPending ? 'var(--pw-line,rgba(250,204,226,.95))' : 'var(--pw-line,rgba(232,222,240,.85))'};box-shadow:0 2px 6px rgba(226,184,210,.12);">
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
-        <b style="font-size:12.5px;color:#4f344b;">${esc(field)}</b>
+        <b style="font-size:12.5px;color:var(--pw-ink,#3c263a);">${esc(field)}</b>
         ${statusPill(item.status)}
-        <span style="font-size:11px;color:#987f9b;margin-left:auto;">${esc([floorTag, tsStr].filter(Boolean).join(' · '))}</span>
+        <span style="font-size:11px;color:var(--pw-muted,#6b516e);margin-left:auto;">${esc([floorTag, tsStr].filter(Boolean).join(' · '))}</span>
       </div>
-      <div style="display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:7px;font-size:12px;">
-        <div style="padding:5px 8px;border-radius:8px;background:rgba(255,240,244,.88);border:1px solid rgba(248,214,224,.9);color:#8a4f62;word-break:break-word;white-space:pre-wrap;">${esc(oldStr)}</div>
-        <span style="font-weight:800;color:#d676a2;">→</span>
-        <div style="padding:5px 8px;border-radius:8px;background:rgba(234,250,242,.92);border:1px solid rgba(188,236,214,.92);color:#256e52;word-break:break-word;white-space:pre-wrap;">${esc(newStr)}</div>
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:start;gap:7px;font-size:12px;">
+        ${renderValBox(item.oldValue, 'padding:5px 8px;border-radius:8px;background:rgba(255,240,244,.88);border:1px solid rgba(248,214,224,.9);color:#7b3e52;word-break:break-word;white-space:pre-wrap;')}
+        <span style="font-weight:800;color:var(--pw-accent-ink,#b83a6c);padding-top:5px;">→</span>
+        ${renderValBox(newRaw, 'padding:5px 8px;border-radius:8px;background:rgba(234,250,242,.92);border:1px solid rgba(188,236,214,.92);color:#1f6147;word-break:break-word;white-space:pre-wrap;')}
       </div>
       <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;">
         ${isPending ? `
-          <button type="button" class="th-rc-act" data-act="approve" data-rc-id="${escAttr(item.id)}" style="padding:3px 11px;border-radius:999px;border:1px solid rgba(146,220,190,.95);background:rgba(232,250,242,.98);color:#1f825d;font-size:11.5px;font-weight:800;cursor:pointer;">✓ 同意</button>
-          <button type="button" class="th-rc-act" data-act="reject" data-rc-id="${escAttr(item.id)}" style="padding:3px 11px;border-radius:999px;border:1px solid rgba(248,180,200,.95);background:rgba(255,236,242,.98);color:#c43b68;font-size:11.5px;font-weight:800;cursor:pointer;">✗ 拒绝回滚</button>
-          <button type="button" class="th-rc-act" data-act="edit" data-rc-id="${escAttr(item.id)}" style="padding:3px 11px;border-radius:999px;border:1px solid rgba(214,194,246,.95);background:rgba(244,238,255,.98);color:#724eb8;font-size:11.5px;font-weight:800;cursor:pointer;">✎ 修改数值</button>
+          <button type="button" class="th-rc-act" data-act="approve" data-rc-id="${escAttr(item.id)}" style="padding:4px 11px;border-radius:999px;border:1px solid rgba(146,220,190,.95);background:rgba(232,250,242,.98);color:#196e4e;font-size:11.5px;font-weight:800;cursor:pointer;"><i class="fa-solid fa-check"></i> 同意</button>
+          <button type="button" class="th-rc-act" data-act="reject" data-rc-id="${escAttr(item.id)}" style="padding:4px 11px;border-radius:999px;border:1px solid rgba(248,180,200,.95);background:rgba(255,236,242,.98);color:#b52f5c;font-size:11.5px;font-weight:800;cursor:pointer;"><i class="fa-solid fa-rotate-left"></i> 拒绝回滚</button>
+          <button type="button" class="th-rc-act" data-act="edit" data-rc-id="${escAttr(item.id)}" style="padding:4px 11px;border-radius:999px;border:1px solid rgba(214,194,246,.95);background:rgba(244,238,255,.98);color:#5e3ca6;font-size:11.5px;font-weight:800;cursor:pointer;"><i class="fa-solid fa-pen"></i> 修改数值</button>
         ` : `
-          <button type="button" class="th-rc-act" data-act="edit" data-rc-id="${escAttr(item.id)}" style="padding:2px 10px;border-radius:999px;border:1px solid rgba(226,212,244,.9);background:#fff;color:#7c5ca8;font-size:11px;font-weight:700;cursor:pointer;">✎ 重新编辑</button>
-          ${item.status !== 'rejected' ? `<button type="button" class="th-rc-act" data-act="reject" data-rc-id="${escAttr(item.id)}" style="padding:2px 10px;border-radius:999px;border:1px solid rgba(246,200,214,.9);background:#fff;color:#c44872;font-size:11px;font-weight:700;cursor:pointer;">撤销回滚</button>` : ''}
+          <button type="button" class="th-rc-act" data-act="edit" data-rc-id="${escAttr(item.id)}" style="padding:3px 10px;border-radius:999px;border:1px solid rgba(226,212,244,.9);background:#fff;color:#5e3ca6;font-size:11.5px;font-weight:700;cursor:pointer;"><i class="fa-solid fa-pen"></i> 重新编辑</button>
+          ${item.status !== 'rejected' ? `<button type="button" class="th-rc-act" data-act="reject" data-rc-id="${escAttr(item.id)}" style="padding:3px 10px;border-radius:999px;border:1px solid rgba(246,200,214,.9);background:#fff;color:#b52f5c;font-size:11.5px;font-weight:700;cursor:pointer;"><i class="fa-solid fa-rotate-left"></i> 撤销回滚</button>` : ''}
         `}
       </div>
     </div>
@@ -145,7 +157,7 @@ function buildReviewCenterHtml(): string {
 
   if (_rcState.tab === 'snapshots') {
     bodyHtml = snaps.length
-      ? `<div style="display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;">
+      ? `<div class="th-rc-scroll" style="display:flex;flex-direction:column;gap:8px;flex:1 1 auto;min-height:180px;overflow-y:auto;">
           ${snaps.map((s, idx) => {
             const w = s.stat_data?.['世界信息'] || {};
             const meta = [w['日期'], w['时间'], w['具体位置']].filter(Boolean).join(' · ');
@@ -188,7 +200,7 @@ function buildReviewCenterHtml(): string {
       const g = resolveOwnerGroup(it, userKey);
       if (_rcState.groupFilter !== 'all' && g !== _rcState.groupFilter) return false;
       if (!q) return true;
-      return `${g} ${it.path} ${fmtVal(it.oldValue)} ${fmtVal(it.newValue)}`.toLowerCase().includes(q);
+      return `${g} ${it.path} ${fmtFullVal(it.oldValue)} ${fmtFullVal(it.newValue)}`.toLowerCase().includes(q);
     });
 
     const grouped = new Map<string, ReviewItem[]>();
@@ -220,39 +232,39 @@ function buildReviewCenterHtml(): string {
             </div>
           </div>
         `).join('')
-      : `<div style="padding:28px;text-align:center;color:#967c9a;font-size:13px;">${_rcState.tab === 'pending' ? '当前没有待审核的变量变动，一切安好 ✨' : '暂无匹配的审核记录。'}</div>`;
+      : `<div style="padding:28px;text-align:center;color:var(--pw-muted,#6b516e);font-size:13px;">${_rcState.tab === 'pending' ? '当前没有待审核的变量变动，一切安好' : '暂无匹配的审核记录。'}</div>`;
 
     bodyHtml = `
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
         ${filterPills}
-        <input type="search" class="th-input th-rc-search" value="${escAttr(_rcState.query)}" placeholder="搜索字段或变更内容..." style="margin-left:auto;min-width:180px;flex:0 1 240px;padding:5px 11px;border-radius:999px;font-size:12px;" />
+        <input id="th-rc-search-input" type="search" class="th-input th-rc-search" value="${escAttr(_rcState.query)}" placeholder="搜索字段或变更内容..." style="margin-left:auto;min-width:180px;flex:0 1 240px;padding:5px 11px;border-radius:999px;font-size:12px;" />
       </div>
-      <div style="display:flex;flex-direction:column;gap:10px;max-height:420px;overflow-y:auto;padding-right:2px;">
+      <div class="th-rc-scroll" style="display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:180px;overflow-y:auto;padding-right:2px;">
         ${sectionsHtml}
       </div>
     `;
   }
 
   return `
-    <div class="th-rc-wrap" style="display:flex;flex-direction:column;gap:11px;color:#4a3346;">
-      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 13px;border-radius:14px;background:linear-gradient(135deg,rgba(255,240,248,.94),rgba(242,244,255,.88));border:1px solid rgba(255,208,230,.92);">
+    <div class="th-rc-wrap" style="display:flex;flex-direction:column;gap:11px;color:var(--pw-ink,#3c263a);height:100%;min-height:0;">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 13px;border-radius:var(--ap-r-card,14px);background:var(--pw-accent-soft,rgba(255,240,248,.94));border:1px solid var(--pw-line,rgba(255,208,230,.92));">
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;">
-          <span>待审 <b style="color:#d44e7e;">${pendingList.length}</b></span>
+          <span>待审 <b style="color:#b83464;">${pendingList.length}</b></span>
           <span style="opacity:.4;">·</span>
-          <span>已同意 <b style="color:#1f865f;">${approvedCount}</b></span>
+          <span>已同意 <b style="color:#196e4e;">${approvedCount}</b></span>
           <span style="opacity:.4;">·</span>
-          <span>已回滚 <b style="color:#b84b68;">${rejectedCount}</b></span>
+          <span>已回滚 <b style="color:#a83358;">${rejectedCount}</b></span>
           <span style="opacity:.4;">·</span>
           <span>快照 <b>${snaps.length}</b></span>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;">
-          <button type="button" class="th-btn-primary th-rc-approve-all" ${pendingList.length ? '' : 'disabled'} style="padding:5px 12px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;">✓ 全部同意</button>
-          <button type="button" class="th-btn-sm th-rc-reject-all" ${pendingList.length ? '' : 'disabled'} style="padding:5px 12px;border-radius:999px;font-size:12px;cursor:pointer;">✗ 全部拒绝回滚</button>
+          <button type="button" class="th-btn-primary th-rc-approve-all" ${pendingList.length ? '' : 'disabled'} style="padding:5px 12px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;"><i class="fa-solid fa-check-double"></i> 全部同意</button>
+          <button type="button" class="th-btn-sm th-rc-reject-all" ${pendingList.length ? '' : 'disabled'} style="padding:5px 12px;border-radius:999px;font-size:12px;cursor:pointer;"><i class="fa-solid fa-rotate-left"></i> 全部拒绝回滚</button>
           <button type="button" class="th-btn-sm th-rc-clear-all" style="padding:5px 11px;border-radius:999px;font-size:12px;cursor:pointer;">清空历史</button>
         </div>
       </div>
 
-      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+      <div role="tablist" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
         ${tabBtn('pending', '待审核', pendingList.length)}
         ${tabBtn('all', '全部记录', queue.length)}
         ${tabBtn('snapshots', '楼层快照', snaps.length)}
@@ -265,6 +277,15 @@ function buildReviewCenterHtml(): string {
 
 export function openReviewCenterModal(replace = false): void {
   if (_rerenderTimer !== null) { window.clearTimeout(_rerenderTimer); _rerenderTimer = null; }
+  const prevScroll = qs2<HTMLElement>('.th-rc-scroll');
+  if (replace && prevScroll) _rcScrollTop = prevScroll.scrollTop;
+  else if (!replace) _rcScrollTop = 0;
+
+  const prevSearch = qs2<HTMLInputElement>('#th-rc-search-input');
+  const hadSearchFocus = replace && !!prevSearch && prevSearch.ownerDocument.activeElement === prevSearch;
+  const prevCaretStart = hadSearchFocus ? prevSearch.selectionStart : null;
+  const prevCaretEnd = hadSearchFocus ? prevSearch.selectionEnd : null;
+
   _isRendering = true;
   try {
     openModal2('<i class="fa-solid fa-bell"></i> 变量审核与快照中心', buildReviewCenterHtml(), {
@@ -280,27 +301,52 @@ export function openReviewCenterModal(replace = false): void {
 
   const body = qs2('.th-modal-body-2');
   if (!body) return;
-  const rerender = () => openReviewCenterModal(true);
+  const newScroll = body.querySelector<HTMLElement>('.th-rc-scroll');
+  if (newScroll && _rcScrollTop > 0) newScroll.scrollTop = _rcScrollTop;
+  if (hadSearchFocus) {
+    const newSearch = body.querySelector<HTMLInputElement>('#th-rc-search-input');
+    if (newSearch) {
+      newSearch.focus({ preventScroll: true });
+      if (prevCaretStart !== null && prevCaretEnd !== null) {
+        try { newSearch.setSelectionRange(prevCaretStart, prevCaretEnd); } catch { /* ignore */ }
+      }
+    }
+  }
+
+  const rerender = () => {
+    const sc = body.querySelector<HTMLElement>('.th-rc-scroll');
+    if (sc) _rcScrollTop = sc.scrollTop;
+    openReviewCenterModal(true);
+  };
 
   body.querySelectorAll('.th-rc-tab').forEach(btn => {
     btn.addEventListener('click', () => {
       const t = btn.getAttribute('data-rc-tab') as ReviewTab | null;
-      if (t) { _rcState.tab = t; rerender(); }
+      if (t) { _rcState.tab = t; _rcScrollTop = 0; rerender(); }
     });
   });
 
   body.querySelectorAll('.th-rc-grp').forEach(btn => {
     btn.addEventListener('click', () => {
       _rcState.groupFilter = btn.getAttribute('data-grp') || 'all';
+      _rcScrollTop = 0;
       rerender();
     });
   });
 
-  let searchTimer: number | null = null;
-  body.querySelector('.th-rc-search')?.addEventListener('input', e => {
+  const searchEl = body.querySelector<HTMLInputElement>('#th-rc-search-input');
+  searchEl?.addEventListener('compositionstart', () => { _rcComposing = true; });
+  searchEl?.addEventListener('compositionend', e => {
+    _rcComposing = false;
     _rcState.query = (e.target as HTMLInputElement).value;
-    if (searchTimer !== null) window.clearTimeout(searchTimer);
-    searchTimer = window.setTimeout(rerender, 160);
+    if (_searchTimer !== null) window.clearTimeout(_searchTimer);
+    _searchTimer = window.setTimeout(rerender, 120);
+  });
+  searchEl?.addEventListener('input', e => {
+    if (_rcComposing || (e as InputEvent).isComposing) return;
+    _rcState.query = (e.target as HTMLInputElement).value;
+    if (_searchTimer !== null) window.clearTimeout(_searchTimer);
+    _searchTimer = window.setTimeout(rerender, 180);
   });
 
   body.querySelector('.th-rc-approve-all')?.addEventListener('click', () => {
@@ -396,10 +442,14 @@ export function openReviewCenterModal(replace = false): void {
         danger: true,
       }).then(async ok => {
         if (!ok) return;
-        try { await restoreSnapshot(sid); } catch { /* ignore */ }
-        renderCurrent();
-        toastr?.success?.('已恢复到所选楼层快照');
-        rerender();
+        try {
+          await restoreSnapshot(sid);
+          renderCurrent();
+          toastr?.success?.('已恢复到所选楼层快照');
+          rerender();
+        } catch (err) {
+          toastr?.error?.(`恢复楼层快照失败：${err instanceof Error ? err.message : String(err)}`);
+        }
       });
     });
   });
@@ -408,8 +458,18 @@ export function openReviewCenterModal(replace = false): void {
     btn.addEventListener('click', () => {
       const sid = btn.getAttribute('data-sid') || '';
       if (!sid) return;
-      deleteSnapshot(sid);
-      rerender();
+      void thConfirm({
+        title: '删除楼层快照',
+        message: '确定永久删除这份楼层变量快照？删除后将无法恢复到该楼层状态。',
+        confirmText: '确认删除',
+        cancelText: '取消',
+        danger: true,
+      }).then(ok => {
+        if (!ok) return;
+        deleteSnapshot(sid);
+        toastr?.info?.('已删除该楼层快照');
+        rerender();
+      });
     });
   });
 }

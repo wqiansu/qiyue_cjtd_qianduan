@@ -16,10 +16,10 @@ import {
   safeGetCharWorldbookNames,
   safeGetWorldbook,
   safeUpdateWorldbookWith,
-  safeTriggerSlash,
+  getTavernChatId,
 } from '../lib/tavern-api';
+import { appendToInputDraft } from '../lib/world/input-draft-inject';
 import {
-  tavernMacro,
   getCurrentlyCollapsed,
 } from '../lib/status-bar-bridge';
 
@@ -160,7 +160,8 @@ export async function toggleManagedWorldbookEntry(kind:ManagedKind, name:string,
       : kind==='dlc'
         ? `<已开启DLC：${name}，${desc}>`
         : `<已开启事件：${name}，${desc}>`;
-    try { safeTriggerSlash('/setinput '+tavernMacro('input')+' '+text); } catch(e) { void e; }
+    const res = appendToInputDraft({ body: text, expectedChatId: getTavernChatId() });
+    if (!res.ok) toastr?.warning?.(res.message || '写入输入框失败');
   }
   return nextEnabled;
 }

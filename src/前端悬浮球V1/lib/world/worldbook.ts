@@ -12,7 +12,7 @@ function getFn<T = any>(name: string): T | null {
 
 export type WbEntryLite = { uid: number; name: string; content: string; enabled: boolean; constant?: boolean };
 
-// 当前角色卡主绑定世界书（优先取角色卡 primary → additional[0] → 已加载的「--此间天地」→ 首个可用世界书）。
+// 当前角色卡主绑定世界书（优先取角色卡 primary → additional[0] → 已加载的「--此间天地」；无绑定时返回空串，绝不误抓无关角色卡的世界书）。
 export function getCurrentCardPrimaryWorldbook(): string {
   try {
     const cw = getFn<(c: string) => { primary: string | null; additional: string[] }>('getCharWorldbookNames')?.('current');
@@ -21,7 +21,7 @@ export function getCurrentCardPrimaryWorldbook(): string {
   } catch (e) { void e; }
   const all = listWorldbookNames();
   if (all.includes('--此间天地')) return '--此间天地';
-  return all[0] || '--此间天地';
+  return '';
 }
 
 // 所有世界书名（含全局/角色卡/聊天绑定的并集，去重）。

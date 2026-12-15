@@ -347,7 +347,41 @@ export function applyAppearance(s: AppearanceSettings): void {
   const btnBd = solid ? 'transparent' : shade(a, 0.5);
   const btnShadow = solid ? `0 4px 12px ${rgba(a, 0.28)}` : 'none';
 
+  const isDark = s.bg === 'night';
+  const surfHex = isDark ? '#241f2f' : '#ffffff';
+  const surf2Hex = isDark ? '#2c263a' : '#fdfbfd';
+  const surf3Hex = isDark ? '#352e45' : '#faf6f9';
+  const darkDecls = isDark ? [
+    '--pw-bg:#1c1824',
+    '--pw-surface:#241f2f',
+    '--pw-surface-2:#2c263a',
+    '--pw-surface-3:#352e45',
+    '--pw-line:#443958',
+    '--pw-line-soft:#382f4a',
+    '--pw-line-strong:#574870',
+    '--pw-ink:#f2eaf6',
+    '--pw-ink-2:#d8c8e2',
+    '--pw-muted:#b7a3c4',
+    '--pw-faint:#9b88aa',
+    '--pw-accent-soft:#3a2846',
+    '--pw-accent-ink:#ff9ec2',
+    '--bg:#1c1824',
+    '--bg2:#241f2f',
+    '--bg3:#2c263a',
+    '--bg4:#352e45',
+    '--tx:#f2eaf6',
+    '--tx1:#f2eaf6',
+    '--tx2:#d8c8e2',
+    '--tx3:#b7a3c4',
+    '--bd:#443958',
+    '--thw-card:#241f2f',
+    '--thw-text-1:#f2eaf6',
+    '--thw-text-3:#b7a3c4',
+    `--th-glass-bg:${rgba('#241f2f', 0.92)}`,
+  ] : [];
+
   const decls = [
+    ...darkDecls,
     /* —— 主色：新（pw）+ 旧（pink）两套一起给 —— */
     `--pw-accent:${a}`,
     `--pw-accent-2:${a2}`,
@@ -400,12 +434,12 @@ export function applyAppearance(s: AppearanceSettings): void {
     `--ui-dur:${dur.base}`, `--env-dur:${s.motion === 'off' ? '0s' : (25 - ({ off: 0, light: 8, normal: 5, strong: 1 }[s.motion] || 0)) + 's'}`,
     `--pw-dur-fast:${dur.fast}`, `--pw-dur-base:${dur.base}`, `--pw-dur-slow:${dur.slow}`,
     /* —— 玻璃 / 面板通透度 —— */
-    `--glass:${rgba('#ffffff', glassAlpha * surfaceA)}`,
-    `--glass2:${rgba('#fff8fc', Math.min(1, glassAlpha * surfaceA + 0.04))}`,
+    `--glass:${rgba(surfHex, glassAlpha * surfaceA)}`,
+    `--glass2:${rgba(surf2Hex, Math.min(1, glassAlpha * surfaceA + 0.04))}`,
     `--glass-blur:${glassOn ? s.glassBlur : 0}px`,
-    `--ap-surf:${rgba('#ffffff', surfaceA)}`,
-    `--ap-surf-2:${rgba('#fdfbfd', surfaceA)}`,
-    `--ap-surf-3:${rgba('#faf6f9', surfaceA)}`,
+    `--ap-surf:${rgba(surfHex, surfaceA)}`,
+    `--ap-surf-2:${rgba(surf2Hex, surfaceA)}`,
+    `--ap-surf-3:${rgba(surf3Hex, surfaceA)}`,
     `--ap-glass-blur:${glassOn ? s.glassBlur : 0}px`,
     /* —— 描边 —— */
     `--ap-line-w:${ln.w}`,
@@ -447,12 +481,23 @@ export function applyAppearance(s: AppearanceSettings): void {
   root.setAttribute('data-line', s.line);
   root.setAttribute('data-fill', s.fill);
   root.setAttribute('data-shape', s.shape);
+  if (isDark) root.setAttribute('data-th-dark', '1');
+  else root.removeAttribute('data-th-dark');
   const w = gw() || doc.querySelector('.th-status-wrapper');
   if (w) {
     w.setAttribute('data-bg', s.bg);
     w.setAttribute('data-mist', s.mist ? 'on' : 'off');
     w.setAttribute('data-ring', s.ring);
     w.setAttribute('data-sat', s.sat);
+  }
+}
+
+export function disposeAppearance(): void {
+  const doc = __doc || document;
+  try { doc.getElementById(VAR_STYLE_ID)?.remove(); } catch { /* ignore */ }
+  const root = doc.documentElement;
+  for (const attr of ['data-motion', 'data-glow', 'data-mist', 'data-ring', 'data-bg', 'data-sat', 'data-shadow', 'data-radius', 'data-density', 'data-line', 'data-fill', 'data-shape', 'data-th-dark']) {
+    try { root.removeAttribute(attr); } catch { /* ignore */ }
   }
 }
 

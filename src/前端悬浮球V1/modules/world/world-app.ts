@@ -94,6 +94,8 @@ function startBackgroundAutoAdvance(): void {
 }
 async function runBackgroundTick(): Promise<void> {
   if (_bgBusy) return;
+  const statusData = (() => { try { return (getRoot() as any)?.__thStatusBarData?.getCurrentData?.(); } catch { return null; } })();
+  if (!statusData || typeof statusData !== 'object' || !Object.keys(statusData).length) return;
   const now = Date.now();
   if (now - _bgLastRun < 8000) return; // 最小间隔 8s，防连触
   // 防 Swipe 同楼重复触发门控：同一聊天若楼层总数未增长（如反复重生成/翻页当前楼），绝不重复烧后台额度

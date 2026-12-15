@@ -64,9 +64,9 @@
   --pw-line-strong: #e8dbe6;
 
   --pw-ink:    #2d1b2e;   /* 正文（暖黑，不用纯黑） */
-  --pw-ink-2:  #5a3d5c;   /* 次级正文 */
-  --pw-muted:  #8b6d8e;   /* 说明文字 */
-  --pw-faint:  #b39fb5;   /* 更弱（时间戳、占位） */
+  --pw-ink-2:  #523755;   /* 次级正文 */
+  --pw-muted:  #6b516e;   /* 说明文字（WCAG AA >= 6.8:1） */
+  --pw-faint:  #7c637f;   /* 更弱（时间戳、占位，WCAG AA >= 5.2:1） */
 
   --pw-accent:      #ef6a80; /* 「点」：实心玫瑰，按钮/选中态/徽标 */
   --pw-accent-2:    #ff9eb8; /* 浅一档，渐变的浅端 */
@@ -90,6 +90,8 @@
   --pw-font-display: "PW Round", "ChillRoundF", "寒蝉全圆体", "YouYuan", "幼圆", "PingFang SC", "Microsoft YaHei", sans-serif;
   --pw-font-body: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", system-ui, sans-serif;
   --pw-font-num: "DIN Alternate", "SF Pro Display", "PingFang SC", system-ui, sans-serif;
+  --font-ui: var(--pw-font-body);
+  --font-num: var(--pw-font-num);
 
   --pw-t-hero:  26px;  /* 页面级大标题（世界名、剧目名） */
   --pw-t-title: 20px;  /* 弹窗标题 */
@@ -187,7 +189,7 @@
   --pw-dur-slow: 0ms;
   --pw-dur-stagger: 0ms;
 }
-:where([data-motion="off"]) :where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-toast-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-snap, .th-snap-inline-host, .th-snap-qr-pop-host, #th-snap-qr-btn) :where(*, *::before, *::after) {
+:where([data-motion="off"]) :where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-toast-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-snap, .th-snap-inline-host, .th-snap-qr-pop-host, .th-inline-quick-dock-host, #th-snap-qr-btn) :where(*, *::before, *::after) {
   animation-duration: 1ms !important;
   animation-delay: 0ms !important;
   animation-iteration-count: 1 !important;
@@ -204,11 +206,16 @@
     --pw-dur-slow: 0ms;
     --pw-dur-stagger: 0ms;
   }
-  :where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-toast-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-snap, .th-snap-inline-host, .th-snap-qr-pop-host, #th-snap-qr-btn) :where(*, *::before, *::after) {
+  :where(.th-status-wrapper, .th-modal-overlay, .th-modal-overlay-2, .th-tap-overlay, .th-tap-modal, .th-toast-host, .th-dlg-overlay, .th-fab-panel, .th-fab-dock, .th-fab-snap, .th-snap-inline-host, .th-snap-qr-pop-host, .th-inline-quick-dock-host, #th-snap-qr-btn) :where(*, *::before, *::after) {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
   }
+}
+
+/* 无 backdrop-filter 或关闭玻璃时的纯底降级兜底 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --ap-glass-blur: 0px; --th-glass-bg: rgba(255, 253, 254, 0.97); }
 }
 
 /* ============================================================================

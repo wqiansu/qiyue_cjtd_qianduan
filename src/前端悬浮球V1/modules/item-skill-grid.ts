@@ -2,7 +2,8 @@
 // currentData/isEditMode 通过主文件 getter 懒读，避免 whole-reassigned 状态引用断开。
 // ================================================================
 import { esc, escAttr, qs, qsa, editableInput, editableTextarea } from '../lib/dom-utils';
-import { safeTriggerSlash } from '../lib/tavern-api';
+import { getTavernChatId } from '../lib/tavern-api';
+import { appendToInputDraft } from '../lib/world/input-draft-inject';
 import { collectStatDataChange } from '../lib/variable-review';
 import {
   getUser,
@@ -13,7 +14,6 @@ import {
   openModal2,
   closeModal,
   closeModal2,
-  tavernMacro,
   saveData,
   setUser,
   renderCurrent,
@@ -163,7 +163,8 @@ function showItemDetail(name:string, it:any, editPath:string, ownerName:string, 
   // 使用按钮
   detailEl.querySelector('.th-btn-use-item')?.addEventListener('click',function(this:HTMLElement){
     const on=this.getAttribute('data-owner')||''; const it=this.getAttribute('data-item')||'';
-    try{safeTriggerSlash('/setinput '+tavernMacro('input')+' <'+on+'使用了'+it+'>')}catch(e){ void e; }
+    const res = appendToInputDraft({ body: `<${on}使用了${it}>`, expectedChatId: getTavernChatId() });
+    if (!res.ok) toastr?.warning?.(res.message || '写入输入框失败');
     // NPC 背包是叠加层(modal2),关 modal2 回 NPC 详情;user 背包是主层(modal1),关 modal1
     if(ownerType==='npc') closeModal2(); else closeModal();
   });
@@ -221,7 +222,8 @@ function showSkillDetail(name:string, sk:any, editPath:string, ownerName:string,
 
   detailEl.querySelector('.th-btn-use-skill')?.addEventListener('click',function(this:HTMLElement){
     const on=this.getAttribute('data-owner')||''; const sk=this.getAttribute('data-skill')||'';
-    try{safeTriggerSlash('/setinput '+tavernMacro('input')+' <'+on+'使用了'+sk+'>')}catch(e){ void e; }
+    const res = appendToInputDraft({ body: `<${on}使用了${sk}>`, expectedChatId: getTavernChatId() });
+    if (!res.ok) toastr?.warning?.(res.message || '写入输入框失败');
     // NPC 技能是叠加层(modal2),关 modal2 回 NPC 详情;user 技能是主层(modal1)
     if(ownerType==='npc') closeModal2(); else closeModal();
   });

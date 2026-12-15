@@ -17,8 +17,9 @@ import {
   enteredWithin,
   leftWithin,
 } from '../lib/dom-utils';
-import { getLocalGalleryPage } from '../lib/local-gallery';
+import { getLocalGalleryPage, getLocalGalleryCount } from '../lib/local-gallery';
 import { openLocalGalleryModal } from './local-gallery-modal';
+import { thConfirm } from '../lib/world/ui-kit';
 import {
   ATTR_KEYS,
   ATTR_MAX,
@@ -39,6 +40,7 @@ import {
   getAvatarImages,
   getAvatarFullUrl,
   getStatusEditMode,
+  toggleStatusEditMode,
   setUploadingTarget,
   getAvatarColor,
   deleteAvatar,
@@ -445,24 +447,28 @@ export function openNPCDetail(npcName:string) {
   // 操作栏小图标(属性/背包/技能/画廊)— 收进 hero 头像右侧空白处,不独占一行
   const items=_.get(info,'拥有物品',{})||{}; const itemE=Object.entries(items);
   const skills=_.get(info,'拥有技能',{})||{}; const skillE=Object.entries(skills);
-  const galleryCount=getNPCGallery(name).length;
+  const galleryCount=getNPCGallery(name).length + getLocalGalleryCount('npc:'+name);
+  const editOn = getStatusEditMode();
+  const isPresent = Array.isArray(info['是否在场']) ? Boolean(info['是否在场'][0]) : (info['是否在场'] === true || info['是否在场'] === 'true' || info['是否在场'] === 1 || info['是否在场'] === '是');
   const actBarHtml=`<div class="th-modal-act-icons">
-    <button class="th-modal-act-ico" data-modal-attr="${esc(name)}" title="属性"><i class="fa-solid fa-chart-pie"></i></button>
-    <button class="th-modal-act-ico" data-npc-item-open="${esc(name)}" title="背包 (${itemE.length})"><i class="fa-solid fa-box-open"></i><span class="th-modal-act-cnt">${itemE.length}</span></button>
-    <button class="th-modal-act-ico" data-npc-skill-open="${esc(name)}" title="技能 (${skillE.length})"><i class="fa-solid fa-scroll"></i><span class="th-modal-act-cnt">${skillE.length}</span></button>
-    <button class="th-modal-act-ico" data-npc-gallery-open="${esc(name)}" title="画廊 (${galleryCount})"><i class="fa-solid fa-images"></i><span class="th-modal-act-cnt">${galleryCount}</span></button>
+    <button type="button" class="th-modal-act-ico${editOn?' active':''}" data-npc-toggle-edit="1" title="${editOn?'退出编辑模式':'开启编辑模式'}"><i class="fa-solid fa-pen-to-square"></i></button>
+    <button type="button" class="th-modal-act-ico" data-modal-attr="${esc(name)}" title="属性"><i class="fa-solid fa-chart-pie"></i></button>
+    <button type="button" class="th-modal-act-ico" data-npc-item-open="${esc(name)}" title="背包 (${itemE.length})"><i class="fa-solid fa-box-open"></i><span class="th-modal-act-cnt">${itemE.length}</span></button>
+    <button type="button" class="th-modal-act-ico" data-npc-skill-open="${esc(name)}" title="技能 (${skillE.length})"><i class="fa-solid fa-scroll"></i><span class="th-modal-act-cnt">${skillE.length}</span></button>
+    <button type="button" class="th-modal-act-ico" data-npc-gallery-open="${esc(name)}" title="画廊 (${galleryCount})"><i class="fa-solid fa-images"></i><span class="th-modal-act-cnt">${galleryCount}</span></button>
   </div>`;
+  const presenceBtn = `<button type="button" class="th-btn-sm" data-npc-toggle-presence="${escAttr(name)}" title="点击切换在场 / 离场状态" style="padding:1px 8px;border-radius:999px;font-size:11.5px;margin-left:4px;cursor:pointer;">${isPresent?'<i class="fa-solid fa-circle" style="color:var(--mint);font-size:8px"></i> 在场':'离场'}</button>`;
   h+=`<div class="th-modal-hero-info">`;
   h+=`<div class="th-modal-hero-text">`;
-  if(getStatusEditMode()){
+  if(editOn){
     h+=`<div class="th-modal-hero-name">${editableInput(name,basePath+'.名称')} ${bday?`<span class="th-modal-hero-birthday"><i class="fa-solid fa-cake-candles"></i> ${editableInput(bday,basePath+'.生日日期')}</span>`:''}</div>`;
-    h+=`<div class="th-modal-hero-loc"><i class="fa-solid fa-tag"></i> ${editableInput(info['身份']||'',basePath+'.身份')} · ${info['是否在场']?'<i class="fa-solid fa-circle" style="color:var(--mint);font-size:8px"></i> 在场':'离场'}</div>`;
+    h+=`<div class="th-modal-hero-loc"><i class="fa-solid fa-tag"></i> ${editableInput(info['身份']||'',basePath+'.身份')} ${presenceBtn}</div>`;
     // 编辑态 input + 标签紧凑同行
     const moodTags=buildMoodTags(info['当前情绪状态与心情']||'');
     h+=`<div class="th-modal-hero-mood">${editableInput(info['当前情绪状态与心情']||'',basePath+'.当前情绪状态与心情')}${moodTags?`<div class="th-npc-mood-tags">${moodTags}</div>`:''}</div>`;
   } else {
     h+=`<div class="th-modal-hero-name">${esc(name)} ${bday?`<span class="th-modal-hero-birthday"><i class="fa-solid fa-cake-candles"></i> ${esc(bday)}</span>`:''}</div>`;
-    h+=`<div class="th-modal-hero-loc"><i class="fa-solid fa-tag"></i> ${esc(info['身份']||'')} · ${info['是否在场']?'<i class="fa-solid fa-circle" style="color:var(--mint);font-size:8px"></i> 在场':'离场'}</div>`;
+    h+=`<div class="th-modal-hero-loc"><i class="fa-solid fa-tag"></i> ${esc(info['身份']||'')} ${presenceBtn}</div>`;
     // 心情只保留标签;无标签则不渲染该行
     const moodTags=buildMoodTags(info['当前情绪状态与心情']||'');
     if(moodTags) h+=`<div class="th-modal-hero-mood"><div class="th-npc-mood-tags">${moodTags}</div></div>`;
@@ -572,7 +578,9 @@ export function openNPCDetail(npcName:string) {
     });
     qsa('[data-view-avatar]').forEach(el=>el.addEventListener('click',function(this:HTMLElement){const key=this.getAttribute('data-view-avatar')||'';const url=getAvatarFullUrl(getAvatarImages()[key]||'');if(url)showImage(url);}));
     qsa('[data-upload-avatar]').forEach(btn=>btn.addEventListener('click',function(this:HTMLElement,e:Event){e.stopPropagation();const key=this.getAttribute('data-upload-avatar')||'';setUploadingTarget(key);qs<HTMLInputElement>('.th-avatar-file-input')?.click();}));
-    qsa('[data-delete-avatar]').forEach(btn=>btn.addEventListener('click',function(this:HTMLElement){const key=this.getAttribute('data-delete-avatar')||'';deleteAvatar(key);closeModal();if(getCurrentStatusData())openNPCDetail(npcName);}));
+    qsa('[data-npc-toggle-edit]').forEach(b=>b.addEventListener('click',()=>{ toggleStatusEditMode(); openNPCDetail(npcName); }));
+    qsa('[data-npc-toggle-presence]').forEach(b=>b.addEventListener('click',function(this:HTMLElement){ const nm=this.getAttribute('data-npc-toggle-presence')||''; if(nm){ toggleNpcPresence(nm); openNPCDetail(nm); } }));
+    qsa('[data-delete-avatar]').forEach(btn=>btn.addEventListener('click',function(this:HTMLElement){const key=this.getAttribute('data-delete-avatar')||''; void thConfirm({ title:'移除角色头像', message:`确定移除「${npcName}」已上传的自定义头像？（不影响硬盘本地图库原图）`, confirmText:'移除', cancelText:'取消', danger:true }).then(ok=>{ if(!ok) return; deleteAvatar(key); closeModal(); if(getCurrentStatusData())openNPCDetail(npcName); }); }));
     // 绑定弹窗内状态方块hover+click
     const modalBody=qs('.th-modal-body'); if(modalBody){
       bindBlockHoverAndClick(modalBody,'status');

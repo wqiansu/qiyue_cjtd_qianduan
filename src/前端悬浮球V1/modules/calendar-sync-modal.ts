@@ -7,6 +7,7 @@ import {
   getCalendarWbSyncConfig,
   saveCalendarWbSyncConfig,
   syncCalendarWorldbookForDate,
+  previewCalendarWbSync,
   getLastCalendarSyncResult,
   parseGameDate,
   resetCalendarSyncCache,
@@ -57,13 +58,13 @@ function buildHtml(rawDate: string, res: CalendarWbSyncResult | null): string {
 
   return `
     <div class="th-calsync-wrap" style="display:flex;flex-direction:column;gap:14px;color:#4a3346;">
-      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(255,240,248,.92),rgba(242,244,255,.86));border:1px solid rgba(255,208,230,.9);">
+      <div class="th-calsync-hero">
         <div style="display:flex;flex-direction:column;gap:4px;">
-          <div style="font-size:13px;font-weight:800;color:#c94d7f;">当前 MVU 日期：${esc(dateLabel)}</div>
-          <div style="font-size:12px;color:#745976;">主世界书：<b>${esc(res?.book || '自动识别')}</b> · 状态：${statusBadge(res)}</div>
+          <div style="font-size:13px;font-weight:800;color:var(--pw-accent-ink,#a52d4e);">当前游戏日期：${esc(dateLabel)}</div>
+          <div style="font-size:12px;color:var(--pw-muted,#6b516e);">主世界书：<b>${esc(res?.book || '自动识别')}</b> · 状态：${statusBadge(res)}</div>
         </div>
         <button type="button" class="th-btn-primary th-calsync-run" style="padding:7px 14px;border-radius:999px;font-size:12.5px;font-weight:700;cursor:pointer;">
-          <i class="fa-solid fa-rotate"></i> 立即按当前日期同步
+          <i class="fa-solid fa-rotate"></i> 保存并立即同步
         </button>
       </div>
 
@@ -120,7 +121,7 @@ export async function openCalendarSyncModal(replace = false): Promise<void> {
   const rawDate = String(worldObj['日期'] || '');
   let res = getLastCalendarSyncResult();
   if (!res && rawDate) {
-    res = await syncCalendarWorldbookForDate(rawDate);
+    res = await previewCalendarWbSync(rawDate);
   }
   const title = '<i class="fa-solid fa-calendar-days"></i> 历法与节日世界书自动调度';
   openModal2(title, buildHtml(rawDate, res), {
@@ -142,20 +143,30 @@ export async function openCalendarSyncModal(replace = false): Promise<void> {
     resetCalendarSyncCache();
   };
 
+  let busy = false;
   body.querySelectorAll('input').forEach(inp => {
     inp.addEventListener('change', () => {
       readAndSave();
-      void syncCalendarWorldbookForDate(rawDate, { force: true }).then(() => openCalendarSyncModal(true));
+      toastr?.info?.('调度参数已保存，点击右上角「保存并立即同步」生效到世界书');
     });
   });
 
-  body.querySelector('.th-calsync-run')?.addEventListener('click', () => {
-    readAndSave();
-    void syncCalendarWorldbookForDate(rawDate, { force: true }).then(r => {
+  body.querySelector('.th-calsync-run')?.addEventListener('click', async ev => {
+    if (busy) return;
+    busy = true;
+    const btn = ev.currentTarget as HTMLButtonElement | null;
+    if (btn) { btn.disabled = true; btn.textContent = '同步中…'; }
+    try {
+      readAndSave();
+      const r = await syncCalendarWorldbookForDate(rawDate, { force: true });
       if (r.status === 'synced') toastr?.success?.(`历法世界书已同步（调整 ${r.changedCount} 条）`);
       else if (r.status === 'unchanged') toastr?.info?.('历法与节日世界书已与当前日期对齐');
       else if (r.status === 'error') toastr?.error?.(`同步失败：${r.error || ''}`);
-      void openCalendarSyncModal(true);
-    });
+      await openCalendarSyncModal(true);
+    } catch (err) {
+      toastr?.error?.(`历法同步失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      busy = false;
+    }
   });
 }

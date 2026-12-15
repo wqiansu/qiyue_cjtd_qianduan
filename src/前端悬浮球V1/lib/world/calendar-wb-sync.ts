@@ -10,7 +10,7 @@
 //      窗口外自动关闭，跨年（12/31 ↔ 01/01）与多日节庆均按公历 UTC 天数精确计算；
 //   4. 零变化零写入；仅当实际启用态有差异时才执行一次原子 safeUpdateWorldbookWith。
 // ============================================================================
-import { safeGetCharWorldbookNames, safeGetWorldbook, safeUpdateWorldbookWith } from '../tavern-api';
+import { safeGetCharWorldbookNames, safeGetWorldbook, safeUpdateWorldbookWith, getTavernChatId } from '../tavern-api';
 import { clearEntryCache } from './worldbook';
 
 const LS_CAL_SYNC_CFG = '_th_cal_wb_sync_v1';
@@ -285,7 +285,7 @@ export function computeCalendarWbPlan(
 
 let _lastSig = '';
 let _lastResult: CalendarWbSyncResult | null = null;
-let _inflight: Promise<CalendarWbSyncResult> | null = null;
+let _inflight: { sig: string; run: Promise<CalendarWbSyncResult> } | null = null;
 
 export function getLastCalendarSyncResult(): CalendarWbSyncResult | null {
   return _lastResult;
@@ -305,12 +305,66 @@ function getStrictPrimaryWorldbook(): string {
   return '';
 }
 
+export async function previewCalendarWbSync(rawDate: string): Promise<CalendarWbSyncResult> {
+  const cfg = getCalendarWbSyncConfig();
+  const parsed = parseGameDate(rawDate);
+  const book = getStrictPrimaryWorldbook();
+  const now = Date.now();
+  if (!parsed) {
+    return { status: 'no_date', book, date: null, activeMonths: [], activeFestivals: [], activeIdols: [], totalManaged: 0, changedCount: 0, at: now };
+  }
+  if (!book) {
+    return { status: 'no_book', book: '', date: parsed, activeMonths: [], activeFestivals: [], activeIdols: [], totalManaged: 0, changedCount: 0, at: now };
+  }
+  try {
+    const entries = await safeGetWorldbook(book);
+    if (!Array.isArray(entries) || !entries.length) {
+      return { status: 'no_entries', book, date: parsed, activeMonths: [], activeFestivals: [], activeIdols: [], totalManaged: 0, changedCount: 0, at: Date.now() };
+    }
+    const plan = computeCalendarWbPlan(parsed, entries.map(e => String(e?.name || '')), cfg);
+    if (plan.desiredByName.size === 0) {
+      return { status: 'no_entries', book, date: parsed, activeMonths: [], activeFestivals: [], activeIdols: [], totalManaged: 0, changedCount: 0, at: Date.now() };
+    }
+    let changedCount = 0;
+    for (const e of entries) {
+      const nm = String(e?.name || '');
+      if (!plan.desiredByName.has(nm)) continue;
+      if (Boolean(e.enabled) !== plan.desiredByName.get(nm)!) changedCount++;
+    }
+    return {
+      status: cfg.enabled ? (changedCount > 0 ? 'synced' : 'unchanged') : 'disabled',
+      book,
+      date: parsed,
+      activeMonths: plan.activeMonths,
+      activeFestivals: plan.items.filter(i => i.kind === 'festival' && i.shouldEnable).map(i => i.name),
+      activeIdols: plan.items.filter(i => i.kind === 'idol' && i.shouldEnable).map(i => i.name),
+      totalManaged: plan.desiredByName.size,
+      changedCount,
+      at: Date.now(),
+    };
+  } catch (err) {
+    return {
+      status: 'error',
+      book,
+      date: parsed,
+      activeMonths: [],
+      activeFestivals: [],
+      activeIdols: [],
+      totalManaged: 0,
+      changedCount: 0,
+      at: Date.now(),
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 export async function syncCalendarWorldbookForDate(
   rawDate: string,
   opts?: { force?: boolean },
 ): Promise<CalendarWbSyncResult> {
   const cfg = getCalendarWbSyncConfig();
   const parsed = parseGameDate(rawDate);
+  const chatId = getTavernChatId();
   const book = getStrictPrimaryWorldbook();
   const now = Date.now();
 
@@ -330,17 +384,20 @@ export async function syncCalendarWorldbookForDate(
     return r;
   }
 
-  const sig = `${book}|${parsed.year}-${parsed.month}-${parsed.day}|${cfg.enabled}|${cfg.monthLeadDays}|${cfg.festLeadDays}|${cfg.festTrailDays}|${cfg.manageIdolCampaigns}`;
+  const sig = `${chatId}|${book}|${parsed.year}-${parsed.month}-${parsed.day}|${cfg.enabled}|${cfg.monthLeadDays}|${cfg.festLeadDays}|${cfg.festTrailDays}|${cfg.manageIdolCampaigns}`;
   if (!opts?.force && sig === _lastSig && _lastResult) {
     return _lastResult;
   }
-  if (_inflight && !opts?.force) {
-    return _inflight;
+  if (_inflight && !opts?.force && _inflight.sig === sig) {
+    return _inflight.run;
   }
 
   const run = (async (): Promise<CalendarWbSyncResult> => {
     try {
       const entries = await safeGetWorldbook(book);
+      if (getTavernChatId() !== chatId || getStrictPrimaryWorldbook() !== book) {
+        return { status: 'unchanged', book, date: parsed, activeMonths: [], activeFestivals: [], activeIdols: [], totalManaged: 0, changedCount: 0, at: Date.now() };
+      }
       if (!Array.isArray(entries) || !entries.length) {
         const r: CalendarWbSyncResult = { status: 'no_entries', book, date: parsed, activeMonths: [], activeFestivals: [], activeIdols: [], totalManaged: 0, changedCount: 0, at: Date.now() };
         _lastSig = sig;
@@ -368,6 +425,9 @@ export async function syncCalendarWorldbookForDate(
       const activeIdols = plan.items.filter(i => i.kind === 'idol' && i.shouldEnable).map(i => i.name);
 
       if (changedCount > 0) {
+        if (getTavernChatId() !== chatId || getStrictPrimaryWorldbook() !== book) {
+          return { status: 'unchanged', book, date: parsed, activeMonths: plan.activeMonths, activeFestivals, activeIdols, totalManaged: plan.desiredByName.size, changedCount: 0, at: Date.now() };
+        }
         await safeUpdateWorldbookWith(book, wb =>
           wb.map(e => {
             const nm = String(e?.name || '');
@@ -402,10 +462,11 @@ export async function syncCalendarWorldbookForDate(
     }
   })();
 
-  _inflight = run;
+  const inflightEntry = { sig, run };
+  _inflight = inflightEntry;
   try {
     return await run;
   } finally {
-    if (_inflight === run) _inflight = null;
+    if (_inflight === inflightEntry) _inflight = null;
   }
 }

@@ -181,7 +181,13 @@
      · 面板侧：`.th-status-wrapper` 上 zoom 必须同时把 width/height 除以
        同一系数，否则布局盒被撑出面板（实测：zoom 后视觉盒 880×640 不变，
        内容 772 布局宽 ×1.14 = 880，正好贴回原尺寸）。               */
-.thw-app {
+.thw-app,
+.mkr-wrap,
+.th-wbc-wrap,
+.th-rc-wrap,
+.th-lg-wrap,
+.th-calsync-wrap,
+.th-tap-modal {
   zoom: var(--ap-fs, 1);
 }
 .th-status-wrapper {
@@ -284,6 +290,12 @@
     linear-gradient(rgba(255, 255, 255, var(--ap-bg-veil, 0)), rgba(255, 255, 255, var(--ap-bg-veil, 0))),
     var(--ap-bg-img, none);
   background-size: var(--ap-bg-size, auto);
+}
+/* 薰衣草/青玉/晨曦等外壳主题自带渐变壁纸，避免被通用底色覆盖 */
+.th-phone:is(.th-wtheme-lavender, .th-wtheme-jade, .th-wtheme-dawn) .th-phone-frame,
+.th-phone.th-phone-pad:is(.th-wtheme-lavender, .th-wtheme-jade, .th-wtheme-dawn) .th-phone-frame {
+  background-image: var(--phone-frame, none);
+  background-size: auto;
 }
 .th-status-wrapper,
 .th-status-wrapper[data-bg] {
@@ -430,10 +442,10 @@
 .th-modal-2.th-center .th-ap-lab small {
   display: block;
   margin-top: 2px;
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 400;
-  line-height: 1.35;
-  color: #b39caa;
+  line-height: 1.4;
+  color: var(--pw-muted, #6b516e);
   letter-spacing: 0;
 }
 
@@ -463,11 +475,11 @@
    同一套 align-items: center。信息一个不删，只是把它们摆齐。
    ══════════════════════════════════════════════════════════════════════════ */
 .th-modal-2.th-center .th-ap-lab {
-  flex: 0 0 74px;
+  flex: 0 0 80px;
 }
 .th-modal-2.th-center .th-ap-lab small {
-  font-size: 9px;
-  line-height: 1.35;
+  font-size: 11px;
+  line-height: 1.4;
 }
 /* 8 列是有算过的：14 个圆点 + 「跟随」占 2 格 = 16 格 = 8×2，两行排满不留孤儿。
    用 auto-fill 会算成 9 列 → 9 + 7，最后一行歪着挂两个，比现在难看。 */

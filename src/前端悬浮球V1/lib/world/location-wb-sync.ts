@@ -99,7 +99,7 @@ let _lastChatKey = '';
 let _lastRegionId = '';
 let _lastRegionName = '';
 let _activeNotice: RegionAutoSwitchNotice | null = null;
-let _undoSnapshot: { book: string; prevStates: Map<string, boolean> } | null = null;
+let _undoSnapshot: { chatId: string; book: string; prevStates: Map<string, boolean> } | null = null;
 let _inflight: Promise<void> | null = null;
 
 function emitNoticeChanged(): void {
@@ -131,6 +131,9 @@ export async function undoLastRegionAutoSwitch(): Promise<boolean> {
   _undoSnapshot = null;
   emitNoticeChanged();
   if (!snap || !snap.book || !snap.prevStates.size) return false;
+  if (getStrictPrimaryWorldbook() !== snap.book || (snap.chatId && getTavernChatId() !== snap.chatId)) {
+    return false;
+  }
   try {
     await safeUpdateWorldbookWith(snap.book, wb =>
       wb.map(e => {
@@ -149,7 +152,7 @@ export async function undoLastRegionAutoSwitch(): Promise<boolean> {
   }
 }
 
-/** 在 MVU 位置渲染后调用：若跨入新大区则默认自动切换本区地点绿灯并弹出可撤回提醒 */
+/** 在 MVU 位置变化后调用：若跨入新大区则默认自动切换本区地点绿灯并弹出可撤回提醒 */
 export async function syncLocationWorldbookForPlace(regionRaw: string, placeRaw: string): Promise<void> {
   const cfg = getLocationWbSyncConfig();
   if (!cfg.enabled) return;
@@ -157,9 +160,9 @@ export async function syncLocationWorldbookForPlace(regionRaw: string, placeRaw:
   const resolved = resolveRegionForLocation(regionRaw, placeRaw);
   if (!resolved) return;
 
-  const chatKey = getTavernChatId() || 'default';
+  const rawChatId = getTavernChatId();
+  const chatKey = rawChatId || 'default';
   if (chatKey !== _lastChatKey) {
-    // 切换聊天/首次初始化：记录当前大区基线；若首次发现超过 80 条地点绿灯全开，则主动收敛到当前大区并弹出可撤回提示
     _lastChatKey = chatKey;
     _lastRegionId = '';
     _lastRegionName = '';
@@ -178,12 +181,11 @@ export async function syncLocationWorldbookForPlace(regionRaw: string, placeRaw:
   const run = (async () => {
     try {
       const entries = await safeGetWorldbook(book);
+      if (getTavernChatId() !== rawChatId || getStrictPrimaryWorldbook() !== book) return;
       if (!Array.isArray(entries) || !entries.length) return;
       const locEntries = entries.filter(e => String(e?.name || '').startsWith('[地点]'));
       if (!locEntries.length) return;
 
-      // 首次进入会话时：如果玩家之前已经精简过（<= 60 条开启），尊重现状只记录基线；
-      // 如果还是默认 202 条全开或真正跨大区移动，则执行自动切换并弹出「点击不切换」提示！
       const currentlyEnabledCount = locEntries.filter(e => e.enabled).length;
       if (isInitialAttach && currentlyEnabledCount <= 60) {
         _lastRegionId = resolved.id;
@@ -205,6 +207,7 @@ export async function syncLocationWorldbookForPlace(regionRaw: string, placeRaw:
         if (wasOn !== wantOn) changedCount++;
       }
 
+      if (getTavernChatId() !== rawChatId || getStrictPrimaryWorldbook() !== book) return;
       _lastRegionId = resolved.id;
       _lastRegionName = resolved.name;
 
@@ -221,7 +224,7 @@ export async function syncLocationWorldbookForPlace(regionRaw: string, placeRaw:
       try { clearEntryCache(); } catch { /* ignore */ }
       try { window.dispatchEvent(new CustomEvent('th-wb-console-changed')); } catch { /* ignore */ }
 
-      _undoSnapshot = { book, prevStates };
+      _undoSnapshot = { chatId: rawChatId, book, prevStates };
       _activeNotice = {
         book,
         regionId: resolved.id,

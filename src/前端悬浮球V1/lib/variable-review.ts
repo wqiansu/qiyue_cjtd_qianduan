@@ -250,13 +250,14 @@ function unsetAndPrune(statData: Record<string, any>, target: string | string[])
 async function mutateStatData(mutator: (statData: Record<string, any>) => void): Promise<boolean> {
   const mvu = getMvu();
   const msgId = getCurrentMessageId();
-  // 优先走宿主注入的作用域感知读写（支持 message 与 chat 作用域及非 MVU 回退）
+  const chatBefore = getChatId();
   if (readStatDataHook && writeStatDataHook) {
     try {
       const cur = readStatDataHook();
       if (cur && typeof cur === 'object') {
         const next = JSON.parse(JSON.stringify(cur));
         mutator(next);
+        if (getChatId() !== chatBefore) return false;
         const ok = await writeStatDataHook(next);
         if (ok !== false) {
           setReviewBaseline(next);
@@ -270,6 +271,7 @@ async function mutateStatData(mutator: (statData: Record<string, any>) => void):
   }
   if (!mvu?.getMvuData || !mvu?.replaceMvuData || msgId < 0) return false;
   try {
+    if (getChatId() !== chatBefore) return false;
     const currentData = mvu.getMvuData({ type: 'message', message_id: msgId });
     if (!currentData || typeof currentData !== 'object') return false;
     if (!currentData.stat_data || typeof currentData.stat_data !== 'object') currentData.stat_data = {};
@@ -447,8 +449,14 @@ export function collectStatDataChange(newData: any, opts: CollectOptions = {}): 
   if (snapshot && count > 0) {
     try {
       const snapMsgId = msgId;
+      const snapChatId = getChatId();
       const frozen = JSON.parse(JSON.stringify(newData));
-      setTimeout(() => { try { addSnapshot(frozen, snapMsgId, Date.now()); } catch (e) { void e; } }, 0);
+      setTimeout(() => {
+        try {
+          if (getChatId() !== snapChatId) return;
+          addSnapshot(frozen, snapMsgId, Date.now());
+        } catch (e) { void e; }
+      }, 0);
     } catch (e) { void e; }
   }
   setReviewBaseline(newData);

@@ -120,8 +120,9 @@ export function createSnapDockController(
   let observedForm: Element | null | undefined = undefined;
   let qrRaf = 0;
 
-  // —— 监听酒馆消息事件以兜底楼层变动 ——
+  // —— 监听酒馆消息与生成事件以兜底楼层变动，并避免在 AI 流式吐字期间反复搬运速览卡 ——
   const eventOffs: (() => void)[] = [];
+  let isGenerating = false;
   try {
     const winAny = window as any;
     const hostAny = hostWindow as any;
@@ -135,19 +136,33 @@ export function createSnapDockController(
       te.MESSAGE_DELETED || 'message_deleted',
       te.MESSAGE_SWIPED || 'message_swiped',
       te.MESSAGE_UPDATED || 'message_updated',
+      te.MESSAGE_EDITED || 'message_edited',
+      te.CHARACTER_MESSAGE_RENDERED || 'character_message_rendered',
+      te.USER_MESSAGE_RENDERED || 'user_message_rendered',
+      te.MORE_MESSAGES_LOADED || 'more_messages_loaded',
       te.CHAT_CHANGED || 'chat_id_changed',
     ]));
+    const bindEv = (name: string, fn: (...args: any[]) => void) => {
+      if (!evOn || !name) return;
+      const handle = evOn(name, fn);
+      if (typeof handle === 'function') eventOffs.push(handle);
+      else if (handle && typeof handle.stop === 'function') eventOffs.push(() => handle.stop());
+    };
     if (evOn) {
       const onChatEvt = () => {
         if (disposed) return;
         if (requested === 'message' || quickDockEnabled) scheduleInline();
         if (requested === 'qr') scheduleQr();
       };
-      for (const name of watchEvents) {
-        const handle = evOn(name, onChatEvt);
-        if (typeof handle === 'function') eventOffs.push(handle);
-        else if (handle && typeof handle.stop === 'function') eventOffs.push(() => handle.stop());
-      }
+      for (const name of watchEvents) bindEv(name, onChatEvt);
+      bindEv(te.GENERATION_STARTED || 'generation_started', () => { isGenerating = true; });
+      const onGenDone = () => {
+        isGenerating = false;
+        if (disposed) return;
+        if (requested === 'message' || quickDockEnabled) scheduleInline();
+      };
+      bindEv(te.GENERATION_ENDED || 'generation_ended', onGenDone);
+      bindEv(te.GENERATION_STOPPED || 'generation_stopped', onGenDone);
     }
   } catch { /* ignore */ }
 
@@ -254,11 +269,15 @@ export function createSnapDockController(
     } else if (!chat && observedChat !== doc.body) {
       chatObserver?.disconnect();
       if (doc.body) {
-        chatObserver?.observe(doc.body, { childList: true });
+        chatObserver?.observe(doc.body, { childList: true, subtree: true });
         observedChat = doc.body;
       }
     }
     const target = findLastMessageBlock();
+    if (isGenerating && target && ((qHost && qHost.isConnected && qHost.parentElement !== target) || (host && host.isConnected && host.parentElement !== target))) {
+      // 流式生成中暂缓将速览卡搬进正在逐字刷新的新楼层，等 GENERATION_ENDED 后一次性挂载，消除流式抖动
+      return;
+    }
     if (target) {
       if (qHost && host) {
         // 快捷图标栏固定在世界速览上方：先放 qHost，紧接放 host
@@ -401,7 +420,11 @@ export function createSnapDockController(
           ? { attributes: true, attributeFilter: ['class'] }
           : { childList: true, attributes: true, attributeFilter: ['class'] });
       }
-      if (form) qrObserver?.observe(form, { childList: true, subtree: true });
+      if (form) {
+        qrObserver?.observe(form, { childList: true });
+        const qrBar = doc.getElementById('qr--bar');
+        if (qrBar) qrObserver?.observe(qrBar, { childList: true });
+      }
       observedForm = desiredObserveRoot;
     }
     const bar = doc.getElementById('qr--bar');

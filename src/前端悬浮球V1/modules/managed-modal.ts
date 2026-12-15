@@ -33,13 +33,13 @@ import {
 } from '../lib/managed-store';
 import {
   safeGetWorldbook,
-  safeTriggerSlash,
+  getTavernChatId,
 } from '../lib/tavern-api';
+import { appendToInputDraft } from '../lib/world/input-draft-inject';
 // 循环依赖（ESM live binding + 函数体内延迟调用）：
 // 本模块从主文件 import 私有函数；主文件从本模块 import 入口函数；stash-modal/tag-manager/stash-io 双向互 import。
 import {
   type AddKind,
-  tavernMacro,
   openModal,
   openModal2,
   closeModal2,
@@ -1728,7 +1728,8 @@ async function openManagedEditModal(kind: ManagedKind, name: string) {
       const readableDesc = kind.startsWith('stash-') ? getDisplayDesc(newDesc) : newDesc;
       const finalText = injectTemplate.replaceAll('{{name}}', newName).replaceAll('{{desc}}', readableDesc);
 
-      try { safeTriggerSlash('/setinput ' + tavernMacro('input') + ' ' + finalText); } catch(err) { void err; }
+      const res = appendToInputDraft({ body: finalText, expectedChatId: getTavernChatId() });
+      if (!res.ok) toastr?.warning?.(res.message || '写入输入框失败');
 
       closeModal2();
       // 刷新主 modal + 恢复状态

@@ -33,7 +33,7 @@
         >
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
           <span>世界书</span>
-          <em v-if="wbGreenCount !== null" class="th-iqd-pill th-iqd-wb-pill" :class="wbLoadLevel === 'hot' ? 'is-hot' : wbLoadLevel === 'warn' ? 'is-warn' : ''">绿 {{ wbGreenCount }}</em>
+          <em v-if="wbGreenCount !== null" class="th-iqd-pill th-iqd-wb-pill" :class="wbLoadLevel === 'hot' ? 'is-hot' : wbLoadLevel === 'warn' ? 'is-warn' : ''">绿 {{ wbGreenCount }}{{ wbLoadLevel === 'hot' ? ' 过载' : wbLoadLevel === 'warn' ? ' 偏高' : '' }}</em>
         </button>
 
       <button class="th-iqd-btn" type="button" title="打开世界终端 App" @click.stop="emit('open-world')">
@@ -52,7 +52,7 @@
         <span>本地图库</span>
       </button>
 
-      <button class="th-iqd-btn" type="button" title="变量审核抽屉" @click.stop="emit('open-review')">
+      <button class="th-iqd-btn" type="button" title="变量审核与快照中心" @click.stop="emit('open-review')">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg>
         <span>审核</span>
         <em v-if="reviewPending > 0" class="th-iqd-badge is-alert">{{ reviewPending > 99 ? '99+' : reviewPending }}</em>
@@ -62,14 +62,15 @@
     <div class="th-iqd-right">
       <button
         class="th-iqd-btn th-iqd-nsfw"
-        :class="nsfwMode === 'nsfw' ? 'is-nsfw' : nsfwMode === 'sfw' ? 'is-sfw' : ''"
+        :class="nsfwMode === 'nsfw' ? 'is-nsfw' : nsfwMode === 'sfw' ? 'is-sfw' : 'is-disabled'"
+        :disabled="nsfwMode === 'loading' || nsfwMode === 'unavailable'"
         type="button"
-        :title="nsfwMode === 'nsfw' ? '当前 NSFW 已开启 · 点击一键切为 SFW（关闭受控 NSFW 绿灯）' : '当前 SFW 模式 · 点击一键开启受控 NSFW 绿灯'"
+        :title="nsfwMode === 'nsfw' ? '当前 NSFW 已开启 · 点击一键切为 SFW（关闭受控 NSFW 绿灯）' : nsfwMode === 'sfw' ? '当前 SFW 模式 · 点击一键开启受控 NSFW 绿灯' : nsfwMode === 'loading' ? '正在检测世界书状态…' : '当前角色卡未绑定主世界书，无法切换'"
         @click.stop="emit('toggle-nsfw')"
       >
-        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
-        <span>{{ nsfwMode === 'sfw' ? 'SFW' : 'NSFW' }}</span>
-        <em v-if="nsfwCountText" class="th-iqd-pill">{{ nsfwCountText }}</em>
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
+        <span>{{ nsfwMode === 'sfw' ? 'SFW' : nsfwMode === 'nsfw' ? 'NSFW' : nsfwMode === 'loading' ? '检测中' : '未绑书' }}</span>
+        <em v-if="nsfwCountText && (nsfwMode === 'sfw' || nsfwMode === 'nsfw')" class="th-iqd-pill">{{ nsfwCountText }}</em>
       </button>
       <span class="th-iqd-sep" aria-hidden="true"></span>
       <button
@@ -79,8 +80,8 @@
         :title="fabBallVisible ? '隐藏桌面悬浮球' : '显示桌面悬浮球'"
         @click.stop="emit('toggle-fab-ball')"
       >
-        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/></svg>
-        <span>{{ fabBallVisible ? '球:开' : '球:隐' }}</span>
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/></svg>
+        <span>{{ fabBallVisible ? '悬浮球:开' : '悬浮球:关' }}</span>
       </button>
     </div>
     </div>
@@ -222,11 +223,12 @@ const emit = defineEmits<{
   justify-content: space-between;
   gap: 6px 8px;
   padding: 7px 10px;
-  border-radius: 15px;
-  background: linear-gradient(135deg, rgba(255, 250, 253, 0.96), rgba(246, 242, 255, 0.92));
-  border: 1px solid rgba(255, 206, 228, 0.85);
-  box-shadow: 0 4px 14px rgba(226, 166, 198, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.98);
-  font-family: var(--font-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif);
+  border-radius: var(--ap-r-card, 15px);
+  background: var(--ap-surf, var(--pw-surface, #fffdfe));
+  border: 1px solid var(--pw-line, rgba(255, 206, 228, 0.85));
+  box-shadow: 0 4px 14px rgba(186, 126, 158, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  font-family: var(--pw-font-body, 'PingFang SC', 'Microsoft YaHei', sans-serif);
+  zoom: var(--ap-fs, 1);
   box-sizing: border-box;
 }
 .th-iqd-bar * { box-sizing: border-box; }
@@ -287,20 +289,26 @@ const emit = defineEmits<{
   box-shadow: 0 3px 10px rgba(235, 146, 184, 0.22);
 }
 .th-iqd-btn.active {
-  background: linear-gradient(135deg, #ff90b8, #c894ff);
-  border-color: rgba(255, 255, 255, 0.92);
+  background: linear-gradient(135deg, var(--pw-accent-ink, #c93b6b), #8e56cf);
+  border-color: rgba(255, 255, 255, 0.88);
   color: #fff;
 }
 .th-iqd-btn.active svg { color: #fff; }
+.th-iqd-btn:disabled,
+.th-iqd-nsfw.is-disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+  transform: none;
+}
 .th-iqd-primary {
-  background: linear-gradient(135deg, #ff8db6, #d094ff);
-  border-color: rgba(255, 255, 255, 0.9);
+  background: linear-gradient(135deg, var(--pw-accent-ink, #c93b6b), #9058d2);
+  border-color: rgba(255, 255, 255, 0.86);
   color: #fff;
-  box-shadow: 0 2px 8px rgba(232, 132, 180, 0.3);
+  box-shadow: 0 2px 8px rgba(190, 92, 138, 0.28);
 }
 .th-iqd-primary svg { color: #fff; }
 .th-iqd-primary:hover {
-  background: linear-gradient(135deg, #ff7aa9, #c484ff);
+  background: linear-gradient(135deg, #b82f5e, #7d46c4);
   color: #fff;
   border-color: #fff;
 }
@@ -343,6 +351,41 @@ const emit = defineEmits<{
   font-variant-numeric: tabular-nums;
 }
 .th-iqd-badge.is-alert {
-  background: linear-gradient(135deg, #ff547d, #ff3668);
+  background: linear-gradient(135deg, #d93660, #c4244e);
+}
+.th-iqd-btn:focus-visible,
+.th-iqd-notice-undo:focus-visible,
+.th-iqd-notice-close:focus-visible {
+  outline: 2px solid var(--pw-accent-ink, #c93b6b);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .th-iqd-btn { height: 38px; padding: 0 12px; font-size: 13px; }
+  .th-iqd-notice-undo { height: 32px; padding: 0 12px; }
+  .th-iqd-notice-close { width: 32px !important; height: 32px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .th-iqd-btn { transition: none; }
+  .th-iqd-btn:hover { transform: none; }
+}
+html[data-th-dark="1"] .th-iqd-bar {
+  background: var(--ap-surf, #241f2f);
+  border-color: var(--pw-line, #443958);
+  box-shadow: 0 6px 20px rgba(8, 5, 16, 0.45);
+}
+html[data-th-dark="1"] .th-iqd-btn:not(.th-iqd-primary):not(.active) {
+  background: var(--pw-surface-2, #2c263a);
+  border-color: var(--pw-line, #443958);
+  color: var(--pw-ink-2, #d8c8e2);
+}
+html[data-th-dark="1"] .th-iqd-notice {
+  background: #352a20;
+  border-color: #6b4e30;
+  color: #f4d8b4;
+}
+html[data-th-dark="1"] .th-iqd-notice-undo {
+  background: #483526;
+  border-color: #8c6540;
+  color: #ffd8ad;
 }
 </style>

@@ -629,8 +629,10 @@ function onQuickOpenReview() {
   openReviewFromQuickDock();
 }
 async function onQuickToggleNsfw() {
-  await toggleNsfwMode();
-  await syncQuickNsfwStatus();
+  if (quickNsfwMode.value === 'loading' || quickNsfwMode.value === 'unavailable') return;
+  quickNsfwMode.value = 'loading';
+  try { await toggleNsfwMode(); }
+  finally { await syncQuickNsfwStatus(); }
 }
 function toggleFabBallVisible() {
   const next = !fabBallVisible.value;
@@ -750,13 +752,21 @@ function syncSnapDockFromConfig() {
 }
 function cycleSnapDock() {
   const next = nextSnapDockMode(requestedSnapDock.value);
+  const autoShownBall = next === 'hover' && !fabBallVisible.value;
   try {
-    saveWorldConfig({ snapDock: next });
+    if (autoShownBall) {
+      fabBallVisible.value = true;
+      saveWorldConfig({ fabBallVisible: true, snapDock: next });
+    } else {
+      saveWorldConfig({ snapDock: next });
+    }
     window.dispatchEvent(new CustomEvent('th-appearance-change'));
   } catch (e) { void e; }
   nextTick(() => {
     const st = snapDockCtrl?.getState();
-    if (next === 'message' && st?.effective !== 'message') {
+    if (autoShownBall) {
+      thToast('已自动开启桌面悬浮球，并将世界速览切回「悬停悬浮球」显示', 'info');
+    } else if (next === 'message' && st?.effective !== 'message') {
       thToast('当前还没有聊天楼层，先由悬浮球 Hover 代班，有消息后自动贴到最后一楼', 'info');
     } else if (next === 'qr' && st?.effective !== 'qr') {
       thToast('当前未找到输入框/QR 栏，先由悬浮球 Hover 代班', 'info');
@@ -902,7 +912,7 @@ function applySnapResize(clientX: number, clientY: number) {
   const dy = clientY - snapResizeBase.y;
   const d = snapResizeBase.dir;
   const wSign = (d === 'nw' || d === 'sw') ? -1 : 1;
-  const hSign = (d === 'nw' || d === 'ne') ? -2 : 2;
+  const hSign = (d === 'nw' || d === 'ne') ? -1 : 1;
   snapW.value = clamp(snapResizeBase.w + dx * wSign, SNAP_MIN_W, snapAvailW.value);
   snapH.value = clamp(snapResizeBase.h + dy * hSign, SNAP_MIN_H, snapAvailH.value);
 }
@@ -1957,6 +1967,8 @@ function onTapKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return;
   if (!tapOpen.value) return;
   if (hostWindow.document?.querySelector('.th-dlg-overlay:not([aria-hidden="true"])')) return;
+  e.preventDefault();
+  e.stopPropagation();
   if (tapUi.value.pv) { tapUi.value.pv = false; return; }
   if (tapUi.value.popFor) { tapUi.value.popFor = null; return; }
   closeTap();

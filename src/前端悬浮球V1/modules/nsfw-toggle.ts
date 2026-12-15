@@ -557,7 +557,7 @@ export function openNsfwScopeEditor(): void {
         </div>
       </div>
       <div class="th-nsfw-ed-batch">
-        <button type="button" class="th-nsfw-ed-mini" data-nsfw-act="reset-default">${iconHtml('fa-rotate-left')} 恢复默认 (45条)</button>
+        <button type="button" class="th-nsfw-ed-mini" data-nsfw-act="reset-default">${iconHtml('fa-rotate-left')} 恢复默认 (${DEFAULT_NSFW_TOGGLE_ENTRIES.length}条)</button>
         <button type="button" class="th-nsfw-ed-mini" data-nsfw-act="capture-live">${iconHtml('fa-wand-magic-sparkles')} 抓取当前已开 NSFW</button>
         <button type="button" class="th-nsfw-ed-mini" data-nsfw-act="select-visible">${iconHtml('fa-check')} 全选当前列表</button>
         <button type="button" class="th-nsfw-ed-mini" data-nsfw-act="clear-visible">${iconHtml('fa-xmark')} 取消当前列表</button>

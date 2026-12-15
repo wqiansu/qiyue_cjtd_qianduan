@@ -18,6 +18,7 @@ function ensureHoverTip(): HTMLElement {
   if (!hoverTip) {
     hoverTip = __doc.createElement('div');
     hoverTip.className = 'th-hover-tip';
+    hoverTip.setAttribute('data-th-portal', '1');
     hoverTip.style.display = 'none';
     hoverTip.onmouseenter = () => { if (hoverTimeout) { clearTimeout(hoverTimeout); hoverTimeout = null; } };
     hoverTip.onmouseleave = () => { hideHoverTip(); };
@@ -353,6 +354,7 @@ function ensureWheelPool() {
   if (!wheelEl) {
     wheelEl = __doc.createElement('div');
     wheelEl.className = 'th-npc-metric-wheel';
+    wheelEl.setAttribute('data-th-portal', '1');
     for (let i = 0; i < NPC_METRICS.length; i++) {
       const item = __doc.createElement('div');
       item.className = 'th-wheel-item-cascade';
@@ -475,6 +477,7 @@ function ensureLocHoverTip(): HTMLElement {
   if (!locHoverTip) {
     locHoverTip = __doc.createElement('div');
     locHoverTip.className = 'th-loc-hover-tip';
+    locHoverTip.setAttribute('data-th-portal', '1');
     locHoverTip.style.display = 'none';
     __body.appendChild(locHoverTip);
   }

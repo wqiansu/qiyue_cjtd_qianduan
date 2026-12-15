@@ -192,6 +192,12 @@ export function extractCurrencies(info: Record<string, any>): SnapKV[] {
     .filter(x => x.value !== '');
 }
 
+function toFiniteNum(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function extractAttrs(info: Record<string, any>): SnapAttr[] {
   const attrs = _.get(info, '属性', {}) || {};
   if (!attrs || typeof attrs !== 'object') return [];
@@ -199,13 +205,17 @@ export function extractAttrs(info: Record<string, any>): SnapAttr[] {
   for (const k of ATTR_KEYS) {
     if (!(k in attrs)) continue;
     const raw = Array.isArray(attrs[k]) ? attrs[k][0] : attrs[k];
-    const v = clamp(Number(raw) || 0, 0, ATTR_MAX);
+    const parsed = toFiniteNum(raw);
+    if (parsed === null) continue;
+    const v = clamp(parsed, 0, ATTR_MAX);
     out.push({ name: k, value: v, pct: attrPct(v), cls: ATTR_CLS[k] || 'attr-type-default' });
   }
   for (const [k, rawVal] of Object.entries(attrs)) {
     if (k.startsWith('$') || k.startsWith('_') || (ATTR_KEYS as readonly string[]).includes(k)) continue;
     const raw = Array.isArray(rawVal) ? rawVal[0] : rawVal;
-    const v = clamp(Number(raw) || 0, 0, ATTR_MAX);
+    const parsed = toFiniteNum(raw);
+    if (parsed === null) continue;
+    const v = clamp(parsed, 0, ATTR_MAX);
     out.push({ name: k, value: v, pct: attrPct(v), cls: '' });
   }
   out.sort((a, b) => b.value - a.value);
@@ -213,24 +223,32 @@ export function extractAttrs(info: Record<string, any>): SnapAttr[] {
 }
 
 export function extractMetrics(info: Record<string, any>): SnapMetric[] {
-  return NPC_METRICS.map(m => {
+  const out: SnapMetric[] = [];
+  for (const m of NPC_METRICS) {
+    if (!(m.key in info)) continue;
     const raw = Array.isArray(info[m.key]) ? info[m.key][0] : info[m.key];
-    return {
+    const parsed = toFiniteNum(raw);
+    if (parsed === null) continue;
+    out.push({
       key: m.key,
       label: m.key.replace('值', ''),
-      value: clamp(Number(raw) || 0, 0, 100),
+      value: clamp(parsed, 0, 100),
       cls: m.cls,
-    };
-  });
+    });
+  }
+  return out;
 }
 
 export function extractCounts(info: Record<string, any>): SnapCount[] {
-  return NPC_COUNTS
-    .filter(c => c.key in info)
-    .map(c => {
-      const raw = Array.isArray(info[c.key]) ? info[c.key][0] : info[c.key];
-      return { label: c.key, value: Number(raw) || 0 };
-    });
+  const out: SnapCount[] = [];
+  for (const c of NPC_COUNTS) {
+    if (!(c.key in info)) continue;
+    const raw = Array.isArray(info[c.key]) ? info[c.key][0] : info[c.key];
+    const parsed = toFiniteNum(raw);
+    if (parsed === null) continue;
+    out.push({ label: c.key, value: parsed });
+  }
+  return out;
 }
 
 export function extractExtraFields(info: Record<string, any>, consumedKeys: Set<string>): SnapKV[] {

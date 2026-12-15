@@ -38,9 +38,10 @@ export interface StatusBarBridge {
   getCurrentStatusData: () => Record<string, any> | null;
   getUserKey: (d: Record<string, any>) => string;
   getUN: (d: Record<string, any>) => string;
-  saveData: (d: Record<string, any>) => void;
+  saveData: (d: Record<string, any>) => boolean;
   renderCurrent: () => void;
   getStatusEditMode: () => boolean;
+  toggleStatusEditMode: () => boolean;
   deleteStatEntry: (editPath: string, displayName: string, kindLabel: string) => Promise<boolean>;
   commitAdd: (
     basePath: string,
@@ -96,6 +97,7 @@ export function getUN(d: Record<string, any>): string { return req().getUN(d); }
 export function saveData(d: Record<string, any>): void { req().saveData(d); }
 export function renderCurrent(): void { req().renderCurrent(); }
 export function getStatusEditMode(): boolean { return _bridge ? _bridge.getStatusEditMode() : false; }
+export function toggleStatusEditMode(): boolean { return _bridge ? _bridge.toggleStatusEditMode() : false; }
 export function deleteStatEntry(editPath: string, displayName: string, kindLabel: string): Promise<boolean> {
   return req().deleteStatEntry(editPath, displayName, kindLabel);
 }

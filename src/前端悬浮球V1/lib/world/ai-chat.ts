@@ -1788,6 +1788,9 @@ try {
 
 /** 卸载/热重载时清理挂载在 parent/top 上的诊断与交互桥，防止旧 iframe 模块图滞留内存 */
 export function disposeAiChatBridge(): void {
+  for (const id of Array.from(_persistentInjects.keys())) {
+    try { uninjectWorld(id); } catch { /* ignore */ }
+  }
   const targets: any[] = [];
   try { targets.push(window); } catch { /* ignore */ }
   try { targets.push(getRoot()); } catch { /* ignore */ }

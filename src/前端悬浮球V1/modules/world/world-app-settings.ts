@@ -348,11 +348,14 @@ export function bindWbSyncPanel(e: Event): boolean {
       return true;
     }
     if (t.closest('[data-wbsync-del]')) {
-      void deleteSyncEntry(key).then(ok => {
-        if (ok) {
-          entryEl.remove();
-          toast('success', '已删除条目');
-        } else toast('error', '删除失败');
+      void thConfirm({ title: '删除世界书同步条目', message: '确定从主世界书中永久删除这条同步条目？此操作不可撤销。', confirmText: '确认删除', danger: true }).then(ok => {
+        if (!ok) return;
+        void deleteSyncEntry(key).then(done => {
+          if (done) {
+            entryEl.remove();
+            toast('success', '已删除条目');
+          } else toast('error', '删除失败');
+        });
       });
       return true;
     }
@@ -1377,16 +1380,22 @@ export function bindInjectPlanPanel(e: Event): boolean {
   const cDel = t.closest('[data-inj-custom-del]') as HTMLElement | null;
   if (cDel) {
     const fullId = cDel.getAttribute('data-inj-custom-del') || '';
-    removeCustomSeg(appId, fullId.replace('__custom__:', ''));
-    panel.outerHTML = injectPlanPanelHtml(appId);
-    toast('success', '已删除自定义片段');
+    void thConfirm({ title: '删除自定义片段', message: '确定删除这条自定义注入片段？此操作不可撤销。', confirmText: '删除', danger: true }).then(ok => {
+      if (!ok) return;
+      removeCustomSeg(appId, fullId.replace('__custom__:', ''));
+      panel.outerHTML = injectPlanPanelHtml(appId);
+      toast('success', '已删除自定义片段');
+    });
     return true;
   }
   // 清空暂存夹
   if (t.closest('[data-inj-stash-clear]')) {
-    clearStash(appId);
-    panel.outerHTML = injectPlanPanelHtml(appId);
-    toast('success', '已清空暂存夹');
+    void thConfirm({ title: '清空暂存夹', message: '确定清空当前应用的全部暂存片段？', confirmText: '清空', danger: true }).then(ok => {
+      if (!ok) return;
+      clearStash(appId);
+      panel.outerHTML = injectPlanPanelHtml(appId);
+      toast('success', '已清空暂存夹');
+    });
     return true;
   }
   // 单片段封套就地编辑（AI 重写 / 保存 / 恢复）
@@ -1759,11 +1768,14 @@ export function bindInjectPlanPanel(e: Event): boolean {
       return true;
     }
     if (t.closest('[data-wbsync-del]')) {
-      void deleteSyncEntry(key).then(ok => {
-        if (ok) {
-          entryEl.remove();
-          toast('success', '已删除条目');
-        } else toast('error', '删除失败');
+      void thConfirm({ title: '删除世界书同步条目', message: '确定从主世界书中永久删除这条同步条目？此操作不可撤销。', confirmText: '确认删除', danger: true }).then(ok => {
+        if (!ok) return;
+        void deleteSyncEntry(key).then(done => {
+          if (done) {
+            entryEl.remove();
+            toast('success', '已删除条目');
+          } else toast('error', '删除失败');
+        });
       });
       return true;
     }

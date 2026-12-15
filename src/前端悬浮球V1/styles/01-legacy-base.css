@@ -11,7 +11,7 @@
    让 portal 到 body 的 .th-hover-tip / .th-loc-hover-tip 节点
    也能拿到变量（之前只在 wrapper 内定义，portal 节点脱离上下文后
    var(--pink)/var(--tx)/var(--bg2) 全部 fallback → 背景变半透明、颜色变灰）。 */
-:root, .th-status-wrapper {
+:root {
   --bg: #fff5f9; --bg2: #ffffff; --bg3: #fff8fb; --bg4: #ffeef5;
   --glass: rgba(255,255,255,0.72); --glass2: rgba(255,248,252,0.85);
   --pink: #ff7b9d; --pink2: #ff9eb8; --pink3: #ffe0ec; --pink4: #fff0f6;
@@ -157,7 +157,9 @@
 .th-modal-overlay-2[data-th-portal="1"],
 .th-dlg-overlay[data-th-portal="1"] {
   height: 100vh;
+  height: 100dvh;
   min-height: 100vh;
+  min-height: 100dvh;
 }
 .th-modal-overlay[data-th-portal="1"] *,
 .th-modal-overlay[data-th-portal="1"] *::before,
@@ -178,9 +180,9 @@
 /* portal 后同样需要隔离酒馆的全局黑色焦点框；键盘导航保留粉白可见环。 */
 :is(.th-modal-overlay[data-th-portal="1"], .th-modal-overlay-2[data-th-portal="1"], .th-dlg-overlay[data-th-portal="1"])
   :where(button, a, input, select, textarea, [tabindex]):focus { outline: none !important; }
-:is(.th-modal-overlay[data-th-portal="1"], .th-modal-overlay-2[data-th-portal="1"], .th-dlg-overlay[data-th-portal="1"])
+:is(.th-modal-overlay[data-th-portal="1"], .th-modal-overlay-2[data-th-portal="1"], .th-dlg-overlay[data-th-portal="1"], .th-fab-dock, .th-tap-modal, .th-inline-quick-dock-host, .th-snap-inline-host, .th-snap-qr-pop-host, .th-review-edit-modal)
   :where(button, a, [role="button"], [tabindex]):focus-visible {
-  outline: 2px solid rgba(239, 106, 128, .42) !important;
+  outline: 2px solid rgba(201, 59, 107, .55) !important;
   outline-offset: 2px;
 }
 
@@ -6744,10 +6746,10 @@ select.th-my-field { background-image:url("data:image/svg+xml,%3Csvg xmlns='http
    第十轮设计系统地基。替换外部 toastr / window.confirm / prompt / alert。
    全部挂在 .th-status-wrapper 内,继承作用域样式 + 输入框白底兜底。
    ============================================================================ */
-.th-status-wrapper, :root {
+:root {
   /* 玻璃设计 token(可被深色皮肤覆盖) */
   --th-glass-bg: rgba(255,255,255,0.82);
-  --th-glass-blur: 22px;
+  --th-glass-blur: var(--ap-glass-blur, 14px);
   --th-glass-brd: rgba(255,255,255,0.65);
   --th-elev-1: 0 4px 16px rgba(150,90,130,0.12), 0 1px 2px rgba(150,90,130,0.06), inset 0 1px 0 rgba(255,255,255,0.6);
   --th-elev-2: 0 14px 38px rgba(150,90,130,0.22), 0 3px 10px rgba(150,90,130,0.12), inset 0 1px 0 rgba(255,255,255,0.55);

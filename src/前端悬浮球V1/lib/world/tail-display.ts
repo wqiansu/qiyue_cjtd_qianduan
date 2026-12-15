@@ -555,8 +555,10 @@ export function installTailInjectDisplay(): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
   let needsFullScan = false;
+  let isGenerating = false;
   const pendingMes = new Set<HTMLElement>();
   let observedRoot: Node | null = null;
+  const eventDisposers: Array<() => void> = [];
   const attachObserver = (obs: MutationObserver) => {
     const chat = typeof doc.getElementById === 'function' ? doc.getElementById('chat') : null;
     const nextRoot = chat || doc.body || target;
@@ -576,9 +578,13 @@ export function installTailInjectDisplay(): () => void {
       return !!(mes && mes.classList?.contains('is_streaming'));
     } catch { return false; }
   };
+  const scheduleFlush = (delay = 80) => {
+    if (disposed || isGenerating || timer) return;
+    timer = setTimeout(flush, delay);
+  };
   const flush = () => {
     timer = null;
-    if (disposed) return;
+    if (disposed || isGenerating) return;
     if (needsFullScan || !pendingMes.size) {
       needsFullScan = false;
       pendingMes.clear();
@@ -591,8 +597,44 @@ export function installTailInjectDisplay(): () => void {
       if (el.isConnected && !isStreamingMes(el)) decorateMessage(el);
     }
   };
+  const bindHostEvent = (eventName: string | undefined, fn: () => void) => {
+    if (!eventName) return;
+    const onFn = (root as any)?.eventOn || (globalThis as any)?.eventOn;
+    const offFn = (root as any)?.eventRemoveListener || (globalThis as any)?.eventRemoveListener
+      || (root as any)?.eventOff || (globalThis as any)?.eventOff;
+    if (typeof onFn !== 'function') return;
+    try {
+      const sub = onFn(eventName, fn);
+      eventDisposers.push(() => {
+        try {
+          if (sub && typeof sub.stop === 'function') sub.stop();
+          else if (typeof offFn === 'function') offFn(eventName, fn);
+        } catch { /* ignore */ }
+      });
+    } catch { /* ignore */ }
+  };
+  const ev = (root as any)?.tavern_events || (globalThis as any)?.tavern_events || {};
+  bindHostEvent(ev.GENERATION_STARTED || 'generation_started', () => {
+    isGenerating = true;
+    if (timer) { clearTimeout(timer); timer = null; }
+  });
+  const onGenEnd = () => {
+    isGenerating = false;
+    needsFullScan = true;
+    scheduleFlush(90);
+  };
+  bindHostEvent(ev.GENERATION_ENDED || 'generation_ended', onGenEnd);
+  bindHostEvent(ev.GENERATION_STOPPED || 'generation_stopped', onGenEnd);
+  const onMsgSettled = () => {
+    needsFullScan = true;
+    scheduleFlush(60);
+  };
+  bindHostEvent(ev.CHARACTER_MESSAGE_RENDERED || 'character_message_rendered', onMsgSettled);
+  bindHostEvent(ev.USER_MESSAGE_RENDERED || 'user_message_rendered', onMsgSettled);
+  bindHostEvent(ev.MESSAGE_EDITED || 'message_edited', onMsgSettled);
+  bindHostEvent(ev.MORE_MESSAGES_LOADED || 'more_messages_loaded', onMsgSettled);
   const observer = new Observer((records?: MutationRecord[]) => {
-    if (disposed || isOwnedMutation(records)) return;
+    if (disposed || isGenerating || isOwnedMutation(records)) return;
     const chatNow = typeof doc.getElementById === 'function' ? doc.getElementById('chat') : null;
     if (chatNow && observedRoot !== chatNow) {
       attachObserver(observer);
@@ -638,8 +680,7 @@ export function installTailInjectDisplay(): () => void {
       }
     }
     if (!needsFullScan && !pendingMes.size) return;
-    if (timer) return;
-    timer = setTimeout(flush, 80);
+    scheduleFlush(80);
   });
   attachObserver(observer);
   return () => {
@@ -649,5 +690,7 @@ export function installTailInjectDisplay(): () => void {
     observer.disconnect();
     observedRoot = null;
     if (timer) clearTimeout(timer);
+    for (const off of eventDisposers) { try { off(); } catch { /* ignore */ } }
+    eventDisposers.length = 0;
   };
 }
