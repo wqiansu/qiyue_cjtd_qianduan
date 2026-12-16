@@ -120,7 +120,7 @@ function schema_dump(compiler: webpack.Compiler) {
   if (!watcher) {
     watcher = watch('src', {
       awaitWriteFinish: true,
-      ignored: ['**/角色图/**', '**/node_modules/**', '**/dist/**'],
+      ignored: ['**/角色图/**', '**/node_modules/**', '**/dist/**', '**/release/**'],
     }).on('all', (_event, path) => {
       if (path.endsWith('schema.ts')) {
         dump_debounced();
@@ -192,7 +192,7 @@ function stripBomFromAssets(): webpack.WebpackPluginInstance {
           { name: 'strip-bom', stage: webpack.Compilation.PROCESS_ASSETS_STAGE_OPTIMIZE_INLINE },
           assets => {
             for (const [name, asset] of Object.entries(assets)) {
-              if (!/\.(js|css)$/.test(name)) continue;
+              if (!/\.(m?js|css)$/.test(name)) continue;
               const src = asset.source().toString();
               const fixed = src.replace(/\\uFEFF/gi, '').replace(/\uFEFF/g, '');
               if (fixed !== src) {
@@ -206,13 +206,17 @@ function stripBomFromAssets(): webpack.WebpackPluginInstance {
   };
 }
 
-function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Configuration {
+function parse_configuration(
+  entry: Entry,
+  options?: { cdnSplitDatongceng?: boolean },
+): (_env: any, argv: any) => webpack.Configuration {
+  const is_cdn_split = !!options?.cdnSplitDatongceng;
   const should_obfuscate = fs
     .readFileSync(path.join(import.meta.dirname, entry.script), 'utf-8')
     .includes('@obfuscate');
   const script_filepath = path.parse(entry.script);
   const is_status_bar_frontend = /[\\/]此间天地前端状态栏[\\/]/.test(entry.script);
-  const use_module_output = !is_status_bar_frontend;
+  const use_module_output = is_cdn_split || !is_status_bar_frontend;
   const avoid_html_entity_minify = is_status_bar_frontend;
 
   return (_env, argv) => ({
@@ -221,9 +225,9 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
           outputModule: true,
         }
       : {},
-    devtool: argv.mode === 'production' ? 'source-map' : 'eval-source-map',
+    devtool: is_cdn_split ? false : argv.mode === 'production' ? 'source-map' : 'eval-source-map',
     watchOptions: {
-      ignored: ['**/dist', '**/node_modules'],
+      ignored: ['**/dist', '**/release', '**/node_modules'],
     },
     entry: path.join(import.meta.dirname, entry.script),
     target: 'browserslist',
@@ -239,16 +243,25 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
 
         return `${is_direct === true ? 'src' : 'webpack'}://${info.namespace}/${resource_path}${is_direct || is_vue_script ? '' : '?' + info.hash}`;
       },
-      filename: `${script_filepath.name}.js`,
-      path: path.join(
-        import.meta.dirname,
-        'dist',
-        path.relative(import.meta.dirname, script_filepath.dir).replace(/^[^\\/]+[\\/]/, ''),
-      ),
-      chunkFilename: `${script_filepath.name}.[contenthash].chunk.js`,
+      filename: is_cdn_split ? 'fullscreen.mjs' : `${script_filepath.name}.js`,
+      path: is_cdn_split
+        ? path.join(import.meta.dirname, 'release', 'datongceng')
+        : path.join(
+            import.meta.dirname,
+            'dist',
+            path.relative(import.meta.dirname, script_filepath.dir).replace(/^[^\\/]+[\\/]/, ''),
+          ),
+      chunkFilename: is_cdn_split ? 'chunks/[name].[contenthash:8].mjs' : `${script_filepath.name}.[contenthash].chunk.js`,
       asyncChunks: true,
       clean: true,
-      publicPath: '',
+      publicPath: is_cdn_split ? 'auto' : '',
+      ...(is_cdn_split
+        ? {
+            module: true,
+            chunkFormat: 'module',
+            chunkLoading: 'import',
+          }
+        : {}),
       ...(use_module_output
         ? {
             library: {
@@ -471,12 +484,16 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
     )
       .concat(
         stripBomFromAssets(),
-        { apply: watch_tavern_helper },
-        { apply: schema_dump },
-        { apply: tavern_sync },
+        ...(is_cdn_split
+          ? []
+          : [
+              { apply: watch_tavern_helper },
+              { apply: schema_dump },
+              { apply: tavern_sync },
+            ]),
         new VueLoaderPlugin(),
         unpluginAutoImport({
-          dts: true,
+          dts: !is_cdn_split,
           dtsMode: 'overwrite',
           imports: [
             'vue',
@@ -490,12 +507,12 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
           ],
         }),
         unpluginVueComponents({
-          dts: true,
+          dts: !is_cdn_split,
           syncMode: 'overwrite',
           // globs: ['src/panel/component/*.vue'],
           resolvers: [VueUseComponentsResolver(), VueUseDirectiveResolver()],
         }),
-        new webpack.optimize.LimitChunkCountPlugin({ maxChunks: 1 }),
+        ...(is_cdn_split ? [] : [new webpack.optimize.LimitChunkCountPlugin({ maxChunks: 1 })]),
         new webpack.DefinePlugin({
           __VUE_OPTIONS_API__: false,
           __VUE_PROD_DEVTOOLS__: argv.mode !== 'production',
@@ -613,4 +630,13 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
   });
 }
 
-export default config.entries.map(parse_configuration);
+export default (env: any, argv: any): webpack.Configuration[] => {
+  const configs = config.entries.map(entry => parse_configuration(entry)(env, argv));
+  if (argv?.mode === 'production') {
+    const dtcEntry = config.entries.find(e => /[\\/]大同层[\\/]index\.[tj]sx?$/.test(e.script));
+    if (dtcEntry) {
+      configs.push(parse_configuration(dtcEntry, { cdnSplitDatongceng: true })(env, argv));
+    }
+  }
+  return configs;
+};

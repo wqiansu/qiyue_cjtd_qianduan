@@ -1,0 +1,455 @@
+/* ============================================================================
+   大同层 · 轻奢乙女画册杂志级 · 剧场正文排印样式（精雕第一刀）
+   ----------------------------------------------------------------------------
+   美学原则（《光与夜之恋》/《恋与深空》/ 精装画册杂志感）：
+   - 摒弃一切圆角塑料框、虚线提示框与荧光糖果色块；
+   - 以玫瑰香槟金 1px 渐隐丝线、象牙瓷霜宣纸感留白、衬线题头与柔和渐隐光纱构筑电影级阅读体验；
+   - 100% 保留原生流畅长文滚动、Aqua「抉择」交互 iframe 与底部融景输入座。
+   ============================================================================ */
+
+/* 封面阶段：视觉隐藏原生聊天、顶栏与输入框，保留 DOM、消息与草稿 */
+html[data-dtc-cover="1"] #chat,
+html[data-dtc-cover="1"] #form_sheld,
+html[data-dtc-cover="1"] #send_form,
+html[data-dtc-cover="1"] #sheld,
+html[data-dtc-cover="1"] #top-bar,
+html[data-dtc-cover="1"] #top-settings-holder {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+/* 剧场阶段：默认彻底收起酒馆黑顶栏，需要调 API/预设时可从右侧菜单一键召回 */
+html.dtc-theater-on:not(.dtc-show-st-topbar) #top-bar,
+html.dtc-theater-on:not(.dtc-show-st-topbar) #top-settings-holder {
+  transform: translateY(-120%) !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
+  transition: transform 220ms var(--dtc-ease), opacity 220ms ease;
+}
+html.dtc-theater-on.dtc-show-st-topbar #top-bar,
+html.dtc-theater-on.dtc-show-st-topbar #top-settings-holder {
+  transform: translateY(0) !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+  z-index: 3300 !important;
+}
+html.dtc-theater-on #top-settings-holder .drawer-content.openDrawer {
+  z-index: 3400 !important;
+}
+
+html.dtc-theater-on body {
+  background: var(--dtc-bg) !important;
+  overflow: hidden !important;
+}
+
+/* 剧场阶段静默旧 V1 底部挂载与悬浮球，返回原生聊天时立即恢复 */
+html.dtc-theater-on .th-inline-quick-dock-host,
+html.dtc-theater-on .th-fab-snap.is-inline,
+html.dtc-theater-on .th-fab-dock {
+  display: none !important;
+}
+
+/* ===== 中央轻奢阅读舞台 ===== */
+html.dtc-theater-on body #sheld {
+  position: fixed !important;
+  top: calc(var(--dtc-st-top, 0px) + 54px) !important;
+  left: var(--dtc-left-w, 382px) !important;
+  right: var(--dtc-right-w, 64px) !important;
+  bottom: 0 !important;
+  width: calc(100vw - var(--dtc-left-w, 382px) - var(--dtc-right-w, 64px)) !important;
+  max-width: none !important;
+  min-width: 0 !important;
+  height: calc(100dvh - var(--dtc-st-top, 0px) - 54px) !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  transform: none !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  z-index: 1200 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  transition: left var(--dtc-dur-base) var(--dtc-ease), width var(--dtc-dur-base) var(--dtc-ease), top var(--dtc-dur-base) var(--dtc-ease);
+}
+
+/* 仅对正文与输入座覆盖主题字色，避免误伤第三方深色扩展栏 */
+html.dtc-theater-on body #chat .mes .mes_text,
+html.dtc-theater-on body #send_form {
+  --SmartThemeBodyColor: var(--dtc-ink);
+  --SmartThemeEmColor: var(--dtc-ink-2);
+  --SmartThemeQuoteColor: var(--dtc-accent-ink);
+  --SmartThemeUnderlineColor: var(--dtc-ink);
+  --SmartThemeBorderColor: var(--dtc-line);
+  --SmartThemeBlurTintColor: var(--dtc-surface);
+}
+
+html.dtc-theater-on body #chat {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 16px 26px 36px !important;
+  background: transparent !important;
+  border: none !important;
+  box-sizing: border-box !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  scroll-behavior: smooth;
+}
+html.dtc-theater-on body #chat::-webkit-scrollbar { width: 5px; }
+html.dtc-theater-on body #chat::-webkit-scrollbar-thumb {
+  background: rgba(184, 134, 124, 0.28);
+  border-radius: 999px;
+}
+
+/* ===== 精装暗金歌剧院 / 暖瓷画册书页卡片 ===== */
+html.dtc-theater-on body #chat .mes {
+  width: 100% !important;
+  max-width: 780px !important;
+  margin: 0 auto 22px !important;
+  padding: 26px 32px 22px !important;
+  border-radius: 16px !important;
+  background: var(--dtc-panel-bg) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.16);
+  backdrop-filter: blur(22px) saturate(1.16);
+  border: 1px solid var(--dtc-gold-line) !important;
+  box-shadow: var(--dtc-shadow-lg) !important;
+  color: var(--dtc-ink) !important;
+  position: relative !important;
+  box-sizing: border-box !important;
+  transition: box-shadow 240ms var(--dtc-ease), border-color 240ms var(--dtc-ease);
+}
+
+html[data-dtc-dark="1"].dtc-theater-on body #chat .mes {
+  background: rgba(22, 15, 31, 0.88) !important;
+  border: 1px solid rgba(214, 168, 130, 0.26) !important;
+  box-shadow:
+    0 22px 54px rgba(0, 0, 0, 0.50),
+    inset 0 1px 0 rgba(255, 226, 210, 0.11) !important;
+}
+
+/* 玩家行动页：玫瑰金丝绒微光 + 左侧香槟金竖线 */
+html.dtc-theater-on body #chat .mes[is_user="true"] {
+  background: linear-gradient(135deg, rgba(248, 238, 234, 0.94) 0%, rgba(254, 250, 248, 0.92) 100%) !important;
+  border-color: var(--dtc-gold-line) !important;
+  border-left: 2.5px solid var(--dtc-gold) !important;
+}
+html[data-dtc-dark="1"].dtc-theater-on body #chat .mes[is_user="true"] {
+  background: linear-gradient(135deg, rgba(44, 27, 46, 0.90) 0%, rgba(24, 16, 33, 0.92) 100%) !important;
+  border-left: 2.5px solid var(--dtc-gold-hi) !important;
+}
+
+/* 最新一幕：顶端玫瑰香槟流光丝带 */
+html.dtc-theater-on body #chat .mes[is_user="false"]:last-of-type {
+  border-color: var(--dtc-gold) !important;
+}
+html.dtc-theater-on body #chat .mes[is_user="false"]:last-of-type::before {
+  content: "";
+  position: absolute;
+  left: 28px;
+  right: 28px;
+  top: 0;
+  height: 2px;
+  background: var(--dtc-signature);
+  pointer-events: none;
+}
+
+/* 精简默认头像，保留雅致页眉（锁定正方形尺寸，防止文档流主题横向拉伸） */
+html.dtc-theater-on body #chat .mes .mesAvatarWrapper {
+  padding-right: 12px !important;
+  align-items: center !important;
+}
+html.dtc-theater-on body #chat .mes .avatar {
+  flex: 0 0 32px !important;
+  width: 32px !important;
+  min-width: 32px !important;
+  max-width: 32px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  max-height: 32px !important;
+  aspect-ratio: 1 / 1 !important;
+  border-radius: 50% !important;
+  border: 1px solid var(--dtc-gold-line) !important;
+  overflow: hidden !important;
+}
+html.dtc-theater-on body #chat .mes .avatar img {
+  width: 32px !important;
+  height: 32px !important;
+  max-width: 32px !important;
+  max-height: 32px !important;
+  object-fit: cover !important;
+  object-position: center top !important;
+}
+html.dtc-theater-on body #chat .mes .ch_name {
+  margin-bottom: 14px !important;
+  padding-bottom: 8px !important;
+  border-bottom: 1px solid rgba(196, 149, 126, 0.16) !important;
+}
+html.dtc-theater-on body #chat .mes .name_text {
+  font-family: var(--dtc-font-serif) !important;
+  font-size: 13.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.14em !important;
+  color: var(--dtc-muted) !important;
+}
+html.dtc-theater-on body #chat .mes .timestamp,
+html.dtc-theater-on body #chat .mes .mesIDDisplay {
+  color: var(--dtc-faint) !important;
+  font-size: 11px !important;
+  font-family: var(--dtc-font-num) !important;
+}
+
+/* 电影感长文基础排印 */
+html.dtc-theater-on body #chat .mes .mes_text,
+html.dtc-theater-on body #chat .mes .mes_text p,
+html.dtc-theater-on body #chat .mes .mes_text li {
+  font-family: var(--dtc-font-body) !important;
+  font-size: 15.5px !important;
+  line-height: 1.98 !important;
+  letter-spacing: 0.025em !important;
+  color: var(--dtc-ink) !important;
+}
+html.dtc-theater-on body #chat .mes .mes_text p {
+  margin: 0 0 1.05em !important;
+}
+
+/* ============================================================================
+   轻奢画册级 · 原生酒馆 <q> 对白与 <em> 心绪纯 CSS 突出显示
+   ----------------------------------------------------------------------------
+   完全依托酒馆原生 Markdown/引号解析，零 JS 干预、零闪烁错配、流式输出实时生效：
+   1. 对话 <q>：玫瑰绛红衬线高亮 + 柔和丝绒微光底衬（独立成段对白自动带左侧香槟金细丝）。
+   2. 心理 <em>：烟紫楷体柔光突出（独立成段独白自动带左右渐隐柔雾纱带 + 1px 渐隐金丝）。
+   ============================================================================ */
+
+/* 1. 原生对白 <q>：高辨识玫瑰绛红衬线 + 柔和丝绒底光（不把混合旁白整段套框） */
+html.dtc-theater-on body #chat .mes .mes_text q {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 3px !important;
+  font-family: var(--dtc-font-serif) !important;
+  font-weight: 600 !important;
+  color: #8f3549 !important;
+  background: linear-gradient(180deg, transparent 58%, rgba(196, 128, 138, 0.15) 58%) !important;
+}
+html[data-dtc-dark="1"].dtc-theater-on body #chat .mes .mes_text q {
+  color: #f3b8c4 !important;
+  background: linear-gradient(180deg, transparent 58%, rgba(224, 148, 162, 0.18) 58%) !important;
+}
+
+/* 2. 原生内心/心理 <em>：烟紫楷体突出显示（零多余额外标题） */
+html.dtc-theater-on body #chat .mes .mes_text em,
+html.dtc-theater-on body #chat .mes .mes_text i {
+  font-style: normal !important;
+  font-family: var(--dtc-font-kai) !important;
+  color: #624a7d !important;
+  background: rgba(138, 110, 174, 0.07);
+  border-radius: 4px;
+  padding: 0 3px;
+}
+html[data-dtc-dark="1"].dtc-theater-on body #chat .mes .mes_text em,
+html[data-dtc-dark="1"].dtc-theater-on body #chat .mes .mes_text i {
+  color: #d2bfe8 !important;
+  background: rgba(168, 136, 208, 0.14);
+}
+
+/* 独立成段的整段内心独白 <p><em>...</em></p>：左右渐隐梦境雾纱 + 1px 渐隐金紫细线 */
+html.dtc-theater-on body #chat .mes .mes_text p:has(> em:only-child) {
+  position: relative;
+  margin: 1.3em 0 !important;
+  padding: 13px 22px !important;
+  background: linear-gradient(90deg, transparent 0%, rgba(242, 236, 246, 0.78) 12%, rgba(242, 236, 246, 0.78) 88%, transparent 100%) !important;
+}
+html.dtc-theater-on body #chat .mes .mes_text p:has(> em:only-child)::before,
+html.dtc-theater-on body #chat .mes .mes_text p:has(> em:only-child)::after {
+  content: "";
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  height: 1px;
+  pointer-events: none;
+}
+html.dtc-theater-on body #chat .mes .mes_text p:has(> em:only-child)::before {
+  top: 0;
+  background: linear-gradient(90deg, transparent, rgba(164, 134, 186, 0.44) 30%, rgba(196, 149, 126, 0.48) 50%, rgba(164, 134, 186, 0.44) 70%, transparent);
+}
+html.dtc-theater-on body #chat .mes .mes_text p:has(> em:only-child)::after {
+  bottom: 0;
+  background: linear-gradient(90deg, transparent, rgba(164, 134, 186, 0.30) 30%, rgba(196, 149, 126, 0.34) 50%, rgba(164, 134, 186, 0.30) 70%, transparent);
+}
+html.dtc-theater-on body #chat .mes .mes_text p:has(> em:only-child) > em {
+  background: transparent !important;
+  padding: 0 !important;
+  color: #4f3b69 !important;
+}
+html[data-dtc-dark="1"].dtc-theater-on body #chat .mes .mes_text p:has(> em:only-child) {
+  background: linear-gradient(90deg, transparent 0%, rgba(38, 29, 50, 0.74) 12%, rgba(38, 29, 50, 0.74) 88%, transparent 100%) !important;
+}
+html[data-dtc-dark="1"].dtc-theater-on body #chat .mes .mes_text p:has(> em:only-child) > em {
+  color: #e0d3f0 !important;
+}
+
+/* 3. 统一协调卡内既有 .gk-ps / .gk-vu / .gk-thk / .gk-tc */
+html.dtc-theater-on body #chat .mes .gk-ps {
+  margin: 1.5em 0 !important;
+  background: linear-gradient(90deg, transparent 0%, rgba(244, 238, 246, 0.80) 12%, rgba(244, 238, 246, 0.80) 88%, transparent 100%) !important;
+  color: #463659 !important;
+}
+html.dtc-theater-on body #chat .mes .gk-ps .gk-ps-tx {
+  color: #463659 !important;
+  text-shadow: none !important;
+}
+html.dtc-theater-on body #chat .mes .gk-ps .gk-ps-nm {
+  color: var(--dtc-accent-ink) !important;
+  text-shadow: none !important;
+}
+html[data-dtc-dark="1"].dtc-theater-on body #chat .mes .gk-ps {
+  background: linear-gradient(90deg, transparent 0%, rgba(36, 28, 48, 0.82) 12%, rgba(36, 28, 48, 0.82) 88%, transparent 100%) !important;
+}
+html[data-dtc-dark="1"].dtc-theater-on body #chat .mes .gk-ps .gk-ps-tx,
+html[data-dtc-dark="1"].dtc-theater-on body #chat .mes .gk-ps .gk-ps-nm {
+  color: #ebe0f5 !important;
+}
+
+html.dtc-theater-on body #chat .mes .gk-vu-wrap,
+html.dtc-theater-on body #chat .mes .gk-thk-wrap,
+html.dtc-theater-on body #chat .mes .gk-tc-wrap {
+  mix-blend-mode: normal !important;
+  color: var(--dtc-muted) !important;
+  text-shadow: none !important;
+}
+html.dtc-theater-on body #chat .mes .gk-vu-sum,
+html.dtc-theater-on body #chat .mes .gk-thk-sum,
+html.dtc-theater-on body #chat .mes .gk-tc-sum {
+  color: var(--dtc-muted) !important;
+}
+html.dtc-theater-on body #chat .mes .gk-vu-body,
+html.dtc-theater-on body #chat .mes .gk-thk-body,
+html.dtc-theater-on body #chat .mes .gk-tc-body {
+  color: var(--dtc-ink-2) !important;
+  border-top-color: var(--dtc-line) !important;
+}
+html.dtc-theater-on body #chat .mes .gk-vu-line.l,
+html.dtc-theater-on body #chat .mes .gk-thk-line.l,
+html.dtc-theater-on body #chat .mes .gk-tc-line.l {
+  background: linear-gradient(90deg, transparent, var(--dtc-gold-line)) !important;
+}
+html.dtc-theater-on body #chat .mes .gk-vu-line.r,
+html.dtc-theater-on body #chat .mes .gk-thk-line.r,
+html.dtc-theater-on body #chat .mes .gk-tc-line.r {
+  background: linear-gradient(270deg, transparent, var(--dtc-gold-line)) !important;
+}
+
+/* 单楼按钮平时轻隐，悬停浮现 */
+html.dtc-theater-on body #chat .mes .mes_buttons,
+html.dtc-theater-on body #chat .mes .extraMesButtons,
+html.dtc-theater-on body #chat .mes .swipe_left,
+html.dtc-theater-on body #chat .mes .swipe_right,
+html.dtc-theater-on body #chat .mes .swipes-counter {
+  opacity: 0.08;
+  color: var(--dtc-muted) !important;
+  transition: opacity 180ms var(--dtc-ease);
+}
+html.dtc-theater-on body #chat .mes:hover .mes_buttons,
+html.dtc-theater-on body #chat .mes:hover .extraMesButtons,
+html.dtc-theater-on body #chat .mes:hover .swipe_left,
+html.dtc-theater-on body #chat .mes:hover .swipe_right,
+html.dtc-theater-on body #chat .mes:hover .swipes-counter,
+html.dtc-theater-on body #chat .mes:focus-within .mes_buttons,
+html.dtc-theater-on body #chat .mes:focus-within .swipe_left,
+html.dtc-theater-on body #chat .mes:focus-within .swipe_right {
+  opacity: 1;
+}
+
+/* ===== 底部融景香槟瓷输入座 ===== */
+html.dtc-theater-on body #form_sheld {
+  flex: none !important;
+  width: 100% !important;
+  max-width: 820px !important;
+  margin: 0 auto !important;
+  padding: 6px 26px 14px !important;
+  box-sizing: border-box !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+html.dtc-theater-on body #send_form {
+  width: 100% !important;
+  border-radius: 16px !important;
+  background: var(--dtc-panel-bg) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.16);
+  backdrop-filter: blur(22px) saturate(1.16);
+  border: 1px solid var(--dtc-gold-line) !important;
+  box-shadow: var(--dtc-shadow-md) !important;
+  color: var(--dtc-ink) !important;
+  padding: 5px 8px !important;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+html.dtc-theater-on body #send_form:focus-within {
+  border-color: var(--dtc-accent) !important;
+}
+html[data-dtc-dark="1"].dtc-theater-on body #send_form {
+  background: rgba(22, 15, 31, 0.92) !important;
+  border-color: rgba(214, 168, 130, 0.30) !important;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 226, 210, 0.10) !important;
+}
+html.dtc-theater-on body #send_form .fa-solid,
+html.dtc-theater-on body #send_form .fa-regular,
+html.dtc-theater-on body #send_form .interactable,
+html.dtc-theater-on body #qr--bar .qr--button {
+  color: var(--dtc-ink-2) !important;
+}
+html.dtc-theater-on body #qr--bar .qr--button {
+  background: var(--dtc-surface-2) !important;
+  border: 1px solid var(--dtc-line) !important;
+  border-radius: 999px !important;
+}
+html.dtc-theater-on body #send_textarea {
+  color: var(--dtc-ink) !important;
+  font-family: var(--dtc-font-body) !important;
+  font-size: 14.5px !important;
+}
+html.dtc-theater-on body #send_textarea::placeholder {
+  color: var(--dtc-faint) !important;
+}
+
+/* V1 弹窗与世界平板视觉融合层 */
+html.dtc-theater-on .th-modal-overlay,
+html.dtc-theater-on .th-modal-overlay-2,
+html.dtc-theater-on .th-image-overlay {
+  z-index: 3250 !important;
+}
+html.dtc-theater-on .th-modal,
+html.dtc-theater-on .th-modal-2 {
+  border-radius: 18px !important;
+  box-shadow: 0 24px 68px rgba(42, 20, 28, 0.24) !important;
+  border: 1px solid var(--dtc-gold-line) !important;
+}
+
+/* 原生模式下轻入口 */
+.dtc-native-entry {
+  position: fixed;
+  top: calc(var(--dtc-st-top, 40px) + 8px);
+  right: 14px;
+  z-index: 2500;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--dtc-r-pill);
+  border: 1px solid var(--dtc-gold-line);
+  background: linear-gradient(135deg, #fdfaf8, #f6ecea);
+  color: var(--dtc-accent-ink);
+  font-family: var(--dtc-font-serif);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(84, 38, 48, 0.16);
+}

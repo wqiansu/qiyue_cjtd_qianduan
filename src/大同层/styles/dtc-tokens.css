@@ -1,0 +1,209 @@
+/* ============================================================================
+   大同层 · 绯夜星穹 × 暖瓷鎏金双境高定设计令牌
+   ----------------------------------------------------------------------------
+   主境（方向 B）：绯夜星穹 · 暗金歌剧院（黑曜丝绒 × 玫瑰香槟金箔 × 绯红宝石 × 星辉紫晶）
+   副境（一键切换）：暖瓷鎏金 · 昼瓷画册
+   边界：全部令牌隔离在 --dtc-* / .dtc-*，绝不污染酒馆宿主。
+   ============================================================================ */
+
+:root {
+  /* —— 暖瓷鎏金（浅色副境） —— */
+  --dtc-gold: #c4956e;
+  --dtc-gold-hi: #e8c3a0;
+  --dtc-gold-soft: rgba(196, 149, 110, 0.14);
+  --dtc-gold-line: rgba(196, 149, 110, 0.36);
+
+  --dtc-rose-50: #fcf8f7;
+  --dtc-rose-100: #f7eceb;
+  --dtc-rose-200: #ebd6d5;
+  --dtc-rose-300: #dab6b5;
+  --dtc-rose-400: #c98f92;
+  --dtc-rose-500: #c95874;
+  --dtc-rose-600: #a43c58;
+  --dtc-rose-700: #78253d;
+
+  --dtc-accent: #c95874;
+  --dtc-accent-2: #9d74d6;
+  --dtc-accent-deep: #983752;
+  --dtc-accent-soft: rgba(201, 88, 116, 0.12);
+  --dtc-accent-ink: #8e2d48;
+  --dtc-lav: #7a5ca8;
+  --dtc-lav-soft: rgba(122, 92, 168, 0.11);
+  --dtc-sky: #4f7b9e;
+  --dtc-sky-soft: rgba(79, 123, 158, 0.12);
+  --dtc-mint: #3f8a74;
+  --dtc-mint-soft: rgba(63, 138, 116, 0.12);
+  --dtc-amber: #b07c44;
+  --dtc-amber-soft: rgba(176, 124, 68, 0.13);
+  --dtc-danger: #c04656;
+  --dtc-danger-soft: rgba(192, 70, 86, 0.12);
+
+  --dtc-bg: #f6efeb;
+  --dtc-surface: #fdf9f7;
+  --dtc-surface-2: #f6ece9;
+  --dtc-surface-3: #eee1de;
+  --dtc-panel-bg: rgba(254, 250, 248, 0.88);
+  --dtc-card-bg: linear-gradient(155deg, rgba(255, 253, 252, 0.94), rgba(249, 240, 243, 0.84));
+  --dtc-card-elev: linear-gradient(155deg, rgba(255, 253, 252, 0.98), rgba(246, 234, 239, 0.90));
+  --dtc-glass: rgba(254, 250, 248, 0.90);
+  --dtc-line: rgba(154, 112, 102, 0.16);
+  --dtc-line-strong: rgba(182, 132, 114, 0.34);
+
+  --dtc-ink: #2a1c26;
+  --dtc-ink-2: #533e4c;
+  --dtc-muted: #7b6372;
+  --dtc-faint: #9a8290;
+
+  /* 动效与材质专用令牌（Shine Border / Glare / Spotlight / Border Beam） */
+  --dtc-dot: rgba(184, 132, 120, 0.17);
+  --dtc-spot: rgba(230, 148, 168, 0.24);
+  --dtc-glare: rgba(255, 255, 255, 0.54);
+  --dtc-beam-from: #e88ca4;
+  --dtc-beam-mid: #c598f0;
+  --dtc-shine-grad: radial-gradient(transparent, transparent, #e28aa3, #b58ee6, #dfba92, transparent, transparent);
+  --dtc-rim-hi: inset 0 1px 0 rgba(255, 255, 255, 0.90);
+
+  --dtc-shadow-sm: 0 4px 16px rgba(96, 40, 60, 0.08), var(--dtc-rim-hi);
+  --dtc-shadow-md: 0 14px 36px rgba(96, 40, 60, 0.12), var(--dtc-rim-hi);
+  --dtc-shadow-lg: 0 24px 62px rgba(82, 30, 52, 0.16), var(--dtc-rim-hi);
+
+  --dtc-r-sm: 8px;
+  --dtc-r-md: 12px;
+  --dtc-r-lg: 16px;
+  --dtc-r-pill: 999px;
+
+  /* 现代高定中文化字族体系 */
+  --dtc-font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --dtc-font-kai: "LXGW WenKai Screen", "LXGW WenKai", "霞鹜文楷", "Kaiti SC", "STKaiti", serif;
+  --dtc-font-display: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "PingFang SC", serif;
+  --dtc-font-body: "PingFang SC", "HarmonyOS Sans SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --dtc-font-num: "DIN Alternate", "Bahnschrift", "SF Pro Display", Georgia, sans-serif;
+  --dtc-font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+
+  --dtc-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dtc-dur-fast: 160ms;
+  --dtc-dur-base: 260ms;
+  --dtc-dur-slow: 460ms;
+
+  /* 天时氛围光场 */
+  --dtc-atmo-top: radial-gradient(72% 54% at 16% 6%, rgba(236, 178, 194, 0.30), transparent 68%);
+  --dtc-atmo-side: radial-gradient(62% 52% at 88% 18%, rgba(198, 172, 236, 0.22), transparent 68%);
+  --dtc-atmo-base: radial-gradient(56% 48% at 52% 94%, rgba(226, 186, 148, 0.20), transparent 66%);
+  --dtc-signature: linear-gradient(90deg, #e88ca4 0%, #c598f0 48%, #dfba92 100%);
+}
+
+/* ==================== 主境（方向 B）：绯夜星穹 · 暗金歌剧院 ==================== */
+:root[data-th-dark="1"],
+:root[data-dtc-dark="1"] {
+  --dtc-gold: #d6a882;
+  --dtc-gold-hi: #f4d6b8;
+  --dtc-gold-soft: rgba(214, 168, 130, 0.14);
+  --dtc-gold-line: rgba(214, 168, 130, 0.30);
+
+  --dtc-accent: #e57a95;
+  --dtc-accent-2: #b992f2;
+  --dtc-accent-deep: #c95874;
+  --dtc-accent-soft: rgba(229, 122, 149, 0.16);
+  --dtc-accent-ink: #f6b3c4;
+  --dtc-lav: #c2a0f5;
+  --dtc-lav-soft: rgba(185, 146, 242, 0.15);
+  --dtc-sky: #8ebce2;
+  --dtc-sky-soft: rgba(142, 188, 226, 0.15);
+  --dtc-mint: #6fd8b4;
+  --dtc-mint-soft: rgba(111, 216, 180, 0.15);
+  --dtc-amber: #ebb980;
+  --dtc-amber-soft: rgba(235, 185, 128, 0.16);
+  --dtc-danger: #ee7d8d;
+  --dtc-danger-soft: rgba(238, 125, 141, 0.16);
+
+  --dtc-bg: #0e0a14;
+  --dtc-surface: #171021;
+  --dtc-surface-2: #1f162c;
+  --dtc-surface-3: #281d38;
+  --dtc-panel-bg: rgba(20, 14, 28, 0.88);
+  --dtc-card-bg: linear-gradient(155deg, rgba(32, 23, 44, 0.92), rgba(20, 14, 29, 0.88));
+  --dtc-card-elev: linear-gradient(155deg, rgba(40, 29, 54, 0.96), rgba(24, 17, 34, 0.94));
+  --dtc-glass: rgba(22, 15, 31, 0.90);
+  --dtc-line: rgba(214, 168, 130, 0.16);
+  --dtc-line-strong: rgba(214, 168, 130, 0.34);
+
+  --dtc-ink: #f6ece8;
+  --dtc-ink-2: #d8c6cf;
+  --dtc-muted: #a68fa0;
+  --dtc-faint: #7d6878;
+
+  --dtc-dot: rgba(226, 184, 152, 0.13);
+  --dtc-spot: rgba(229, 122, 149, 0.22);
+  --dtc-glare: rgba(255, 238, 224, 0.28);
+  --dtc-beam-from: #f6c4a0;
+  --dtc-beam-mid: #e57a95;
+  --dtc-shine-grad: radial-gradient(transparent, transparent, #f0b98d, #e57a95, #b48cf0, transparent, transparent);
+  --dtc-rim-hi: inset 0 1px 0 rgba(255, 226, 210, 0.13);
+
+  --dtc-shadow-sm: 0 8px 22px rgba(0, 0, 0, 0.36), var(--dtc-rim-hi);
+  --dtc-shadow-md: 0 16px 42px rgba(0, 0, 0, 0.48), var(--dtc-rim-hi);
+  --dtc-shadow-lg: 0 26px 68px rgba(0, 0, 0, 0.60), var(--dtc-rim-hi);
+
+  --dtc-atmo-top: radial-gradient(70% 52% at 15% 8%, rgba(204, 78, 118, 0.22), transparent 64%);
+  --dtc-atmo-side: radial-gradient(64% 54% at 88% 18%, rgba(132, 92, 214, 0.20), transparent 66%);
+  --dtc-atmo-base: radial-gradient(58% 46% at 52% 94%, rgba(208, 156, 108, 0.14), transparent 64%);
+  --dtc-signature: linear-gradient(90deg, #f0b98d 0%, #e57a95 50%, #b48cf0 100%);
+}
+
+:root[data-dtc-dark="1"][data-dtc-time="dawn"] {
+  --dtc-atmo-top: radial-gradient(72% 52% at 16% 6%, rgba(232, 134, 152, 0.24), transparent 65%);
+  --dtc-atmo-side: radial-gradient(64% 52% at 86% 16%, rgba(224, 174, 128, 0.18), transparent 65%);
+}
+:root[data-dtc-dark="1"][data-dtc-time="dusk"] {
+  --dtc-atmo-top: radial-gradient(74% 54% at 20% 8%, rgba(226, 116, 108, 0.24), transparent 66%);
+  --dtc-atmo-side: radial-gradient(64% 54% at 86% 16%, rgba(164, 104, 194, 0.22), transparent 66%);
+}
+
+/* 共用高定微动效关键帧（全局一次声明） */
+@keyframes dtcShinePan {
+  0%, 100% { background-position: 0% 0%; }
+  50% { background-position: 100% 100%; }
+}
+
+@keyframes dtcBeamOrbit {
+  from { offset-distance: 0%; }
+  to { offset-distance: 100%; }
+}
+
+@keyframes dtcDrawRule {
+  from { transform: scaleX(0); opacity: 0.2; }
+  to { transform: scaleX(1); opacity: 1; }
+}
+
+@keyframes dtcBarCharge {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dtc-dur-fast: 0ms;
+    --dtc-dur-base: 0ms;
+    --dtc-dur-slow: 0ms;
+  }
+}
+:root[data-motion="off"] {
+  --dtc-dur-fast: 0ms;
+  --dtc-dur-base: 0ms;
+  --dtc-dur-slow: 0ms;
+}
+
+.dtc-root,
+.dtc-root * {
+  box-sizing: border-box;
+}
+.dtc-root {
+  font-family: var(--dtc-font-body);
+  color: var(--dtc-ink);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+.dtc-root :focus-visible {
+  outline: 1.5px solid var(--dtc-gold-hi);
+  outline-offset: 2px;
+}

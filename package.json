@@ -3,6 +3,7 @@
     "build:dev": "webpack --mode development",
     "build": "webpack --mode production",
     "check:cdn": "node scripts/check_cdn_imports.mjs",
+    "check:datongceng": "node scripts/verify-datongceng.cjs",
     "check:world-boundary": "node scripts/verify-world-app-api-boundary.cjs",
     "check:v1:release": "node scripts/verify-floating-v1-release-gate.cjs",
     "watch": "webpack --mode development --watch --progress",
