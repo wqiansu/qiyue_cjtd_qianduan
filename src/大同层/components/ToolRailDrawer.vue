@@ -28,17 +28,17 @@
         <span>注入</span>
       </button>
 
-      <button id="dtc-wing-world" type="button" class="dtc-wing-btn" title="世界平板（20 个生活应用）" @click="$emit('v1-action', 'world')">
+      <button id="dtc-wing-world" type="button" class="dtc-wing-btn" title="世界平板（20 个生活应用）" @click="$emit('tool-action', 'world')">
         <DtcIcon name="globe" :size="17" />
         <span>世界</span>
       </button>
 
-      <button id="dtc-wing-map" type="button" class="dtc-wing-btn" title="地点名册与云海舆图" @click="$emit('v1-action', 'map')">
+      <button id="dtc-wing-map" type="button" class="dtc-wing-btn" title="地点名册与云海舆图" @click="$emit('tool-action', 'map')">
         <DtcIcon name="map" :size="17" />
         <span>名册</span>
       </button>
 
-      <button id="dtc-wing-wb" type="button" class="dtc-wing-btn" title="世界书绿灯触发控制台" @click="$emit('v1-action', 'wb')">
+      <button id="dtc-wing-wb" type="button" class="dtc-wing-btn" title="世界书绿灯触发控制台" @click="$emit('tool-action', 'wb')">
         <DtcIcon name="sliders" :size="17" />
         <span>绿灯</span>
       </button>
@@ -49,7 +49,7 @@
         class="dtc-wing-btn"
         :class="{ alert: reviewPending > 0 }"
         title="变量审核中心"
-        @click="$emit('v1-action', 'review')"
+        @click="$emit('tool-action', 'review')"
       >
         <DtcIcon name="bell" :size="17" />
         <span v-if="reviewPending > 0" class="dtc-wing-badge">{{ reviewPending > 99 ? '99+' : reviewPending }}</span>
@@ -136,7 +136,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue';
 import DtcIcon from './DtcIcon.vue';
 import type { NsfwStatusSnapshot } from '../lib/v1-bridge';
 import type { ThemePref } from '../lib/host-shell';
-import type { V1PanelAction } from '../lib/theater-state';
+import type { DtcToolAction } from '../lib/theater-state';
 
 const InjectWorkbench = defineAsyncComponent(
   () => import(/* webpackChunkName: "inject-workbench" */ './InjectWorkbench.vue'),
@@ -156,7 +156,7 @@ const emit = defineEmits<{
   (e: 'toggle-inject'): void;
   (e: 'close-drawer'): void;
   (e: 'resize-drawer', widthPx: number): void;
-  (e: 'v1-action', action: V1PanelAction): void;
+  (e: 'tool-action', action: DtcToolAction): void;
   (e: 'toggle-nsfw'): void;
   (e: 'toggle-st-topbar'): void;
   (e: 'cycle-theme'): void;
@@ -168,7 +168,7 @@ const emit = defineEmits<{
 const moreOpen = ref(false);
 const nsfwOn = computed(() => !!(props.nsfw && props.nsfw.enabledCount > 0));
 
-function pickV1(action: V1PanelAction) { moreOpen.value = false; emit('v1-action', action); }
+function pickV1(action: DtcToolAction) { moreOpen.value = false; emit('tool-action', action); }
 function openPaletteAndClose() { moreOpen.value = false; emit('open-palette'); }
 function toggleTopbarAndClose() { moreOpen.value = false; emit('toggle-st-topbar'); }
 function cycleThemeAndClose() { emit('cycle-theme'); }

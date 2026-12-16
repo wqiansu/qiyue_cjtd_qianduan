@@ -133,10 +133,62 @@ export {
 } from '../../前端悬浮球V1/lib/world/inject-plan';
 
 export {
+  chatGenerate,
+  readTavernFloors,
+  getTavernFloorCount,
   injectWorldPersistent,
   uninjectWorld,
   getPersistentInjectSnapshot,
 } from '../../前端悬浮球V1/lib/world/ai-chat';
+
+export {
+  MANAGED_CFG,
+  TAG_COLOR_PALETTE,
+  type ManagedKind,
+  type AiSummaryPromptKind,
+} from '../../前端悬浮球V1/lib/config';
+
+export {
+  getManagedItems,
+  ensureManagedKindInitialized,
+  addManagedItem,
+  deleteManagedItem,
+  toggleFavorite,
+  toggleLock,
+  copyManagedItem,
+  loadTags,
+  addTag,
+  deleteTag,
+  addItemTag,
+  removeItemTag,
+  saveManagedOverrides,
+  resetManagedMemoryCache,
+  type ManagedItemV2,
+  type Tag as ManagedTag,
+} from '../../前端悬浮球V1/lib/managed-store';
+
+export {
+  getAiStyleList,
+  getAiStyleId,
+  setAiStyleId,
+  getAiStyleSuffix,
+  type AiStyle,
+} from '../../前端悬浮球V1/lib/ai-summary-store';
+
+export {
+  getAllPrompts,
+  savePrompt,
+  deletePrompt,
+  resetBuiltin,
+  type PromptEntry,
+} from '../../前端悬浮球V1/lib/prompt-registry';
+
+export {
+  INIT_CARD_KINDS,
+  getInitCards,
+  getInitCardCount,
+  type InitCardKind,
+} from '../../前端悬浮球V1/lib/init-cards';
 
 export {
   appendToInputDraft,

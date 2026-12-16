@@ -76,7 +76,7 @@
         @toggle-inject="toggleInjectDrawer"
         @close-drawer="closeInjectDrawer"
         @resize-drawer="onResizeDrawer"
-        @v1-action="onToolAction"
+        @tool-action="onToolAction"
         @toggle-nsfw="onToggleNsfw"
         @toggle-st-topbar="toggleStTopbar"
         @cycle-theme="cycleTheme"
@@ -155,6 +155,38 @@
         @toggle-pure-reading="togglePureReading"
       />
 
+      <DtcAssetsStashModal
+        v-if="activeModal === 'assets'"
+        :snapshot="snapshot"
+        :initial-kind="assetsInitialKind"
+        @close="activeModal = null"
+        @changed="refreshLiveState"
+      />
+
+      <DtcSummarizeModal
+        v-if="activeModal === 'summarize'"
+        @close="activeModal = null"
+      />
+
+      <DtcActivationModal
+        v-if="activeModal === 'activation'"
+        :initial-tab="activationInitialTab"
+        @close="activeModal = null"
+      />
+
+      <DtcInitStudioModal
+        v-if="activeModal === 'init'"
+        :snapshot="snapshot"
+        @close="activeModal = null"
+        @changed="refreshLiveState"
+      />
+
+      <DtcAiConfigModal
+        v-if="activeModal === 'ai-config'"
+        :initial-tab="aiConfigInitialTab"
+        @close="activeModal = null"
+      />
+
       <CommandPalette
         v-if="paletteOpen"
         :snapshot="snapshot"
@@ -199,6 +231,21 @@ const DtcMapRosterModal = defineAsyncComponent(
 const DtcReadingSettingsModal = defineAsyncComponent(
   () => import(/* webpackChunkName: "reading-settings" */ './DtcReadingSettingsModal.vue'),
 );
+const DtcAssetsStashModal = defineAsyncComponent(
+  () => import(/* webpackChunkName: "assets-stash-modal" */ './DtcAssetsStashModal.vue'),
+);
+const DtcSummarizeModal = defineAsyncComponent(
+  () => import(/* webpackChunkName: "summarize-modal" */ './DtcSummarizeModal.vue'),
+);
+const DtcActivationModal = defineAsyncComponent(
+  () => import(/* webpackChunkName: "activation-modal" */ './DtcActivationModal.vue'),
+);
+const DtcInitStudioModal = defineAsyncComponent(
+  () => import(/* webpackChunkName: "init-studio-modal" */ './DtcInitStudioModal.vue'),
+);
+const DtcAiConfigModal = defineAsyncComponent(
+  () => import(/* webpackChunkName: "ai-config-modal" */ './DtcAiConfigModal.vue'),
+);
 
 import { pushDtcNotice } from '../lib/notice-bus';
 import {
@@ -223,7 +270,6 @@ import {
   getReviewPendingCount,
   initStandaloneEngines,
   listAllActors,
-  openV1SuiteModule,
   openWorldTabletStandalone,
   readTheaterSnapshot,
   refreshNsfwState,
@@ -233,12 +279,30 @@ import {
   toggleNsfwQuick,
   undoRegionNotice,
   worldField,
-  type V1PanelAction,
+  type DtcToolAction,
 } from '../lib/theater-state';
 import { disposeInjectV2Lifecycle, installInjectV2Lifecycle } from '../lib/inject-v2-store';
-import type { LocalGalleryState, NsfwStatusSnapshot, RegionAutoSwitchNotice, WorldSnapshot } from '../lib/v1-bridge';
+import type {
+  LocalGalleryState,
+  ManagedKind,
+  NsfwStatusSnapshot,
+  RegionAutoSwitchNotice,
+  WorldSnapshot,
+} from '../lib/v1-bridge';
 
-type StandaloneModalId = null | 'cast' | 'review' | 'gallery' | 'wb' | 'map' | 'reading';
+type StandaloneModalId =
+  | null
+  | 'cast'
+  | 'review'
+  | 'gallery'
+  | 'wb'
+  | 'map'
+  | 'reading'
+  | 'assets'
+  | 'summarize'
+  | 'activation'
+  | 'init'
+  | 'ai-config';
 type WbTabId = 'locations' | 'festivals' | 'events' | 'dlc' | 'chars';
 type DeckId = 'emotion' | 'attrs' | 'body' | 'wardrobe' | 'bag' | 'skills';
 
@@ -270,6 +334,9 @@ const injectDrawerWidth = ref(680);
 const paletteOpen = ref(false);
 const activeModal = ref<StandaloneModalId>(null);
 const wbInitialTab = ref<WbTabId>('locations');
+const assetsInitialKind = ref<ManagedKind>('location');
+const activationInitialTab = ref<'live' | 'inspect'>('live');
+const aiConfigInitialTab = ref<'api' | 'prompts'>('api');
 
 const effectiveActorKey = computed(() => {
   if (actorPinned.value && manualActorKey.value) return manualActorKey.value;
@@ -432,7 +499,7 @@ function jumpShrineDeck(deck: DeckId) {
   portraitRailRef.value?.setDeck(deck);
 }
 
-function onToolAction(action: V1PanelAction) {
+function onToolAction(action: DtcToolAction) {
   switch (action) {
     case 'world':
       void openWorldTabletStandalone(refreshLiveState);
@@ -459,34 +526,42 @@ function onToolAction(action: V1PanelAction) {
       openStandaloneModal('reading');
       return;
     case 'assets':
-      void openV1SuiteModule('locations', refreshLiveState);
+      assetsInitialKind.value = 'location';
+      openStandaloneModal('assets');
       return;
     case 'events':
-      void openV1SuiteModule('events', refreshLiveState);
+      assetsInitialKind.value = 'event';
+      openStandaloneModal('assets');
       return;
     case 'dlcs':
-      void openV1SuiteModule('dlcs', refreshLiveState);
+      assetsInitialKind.value = 'dlc';
+      openStandaloneModal('assets');
       return;
     case 'stash':
-      void openV1SuiteModule('stash', refreshLiveState);
+      assetsInitialKind.value = 'stash-item';
+      openStandaloneModal('assets');
       return;
     case 'summarize':
-      void openV1SuiteModule('summarize', refreshLiveState);
+      openStandaloneModal('summarize');
       return;
     case 'activation':
-      void openV1SuiteModule('activation', refreshLiveState);
-      return;
-    case 'init':
-      void openV1SuiteModule('init', refreshLiveState);
-      return;
-    case 'api':
-      void openV1SuiteModule('api', refreshLiveState);
-      return;
-    case 'prompts':
-      void openV1SuiteModule('prompts', refreshLiveState);
+      activationInitialTab.value = 'live';
+      openStandaloneModal('activation');
       return;
     case 'wb-inspector':
-      void openV1SuiteModule('wb-inspector', refreshLiveState);
+      activationInitialTab.value = 'inspect';
+      openStandaloneModal('activation');
+      return;
+    case 'init':
+      openStandaloneModal('init');
+      return;
+    case 'api':
+      aiConfigInitialTab.value = 'api';
+      openStandaloneModal('ai-config');
+      return;
+    case 'prompts':
+      aiConfigInitialTab.value = 'prompts';
+      openStandaloneModal('ai-config');
       return;
   }
 }

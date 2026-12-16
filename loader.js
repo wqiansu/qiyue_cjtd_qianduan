@@ -9,7 +9,7 @@
 
 const OWNER = 'wqiansu';
 const REPO = 'qiyue_cjtd_qianduan';
-const VERSION = 'v1.3.0';
+const VERSION = 'v2.0.0';
 const ENTRY_PATH = 'release/datongceng/fullscreen.mjs';
 const TIMEOUT_MS = 12000;
 

@@ -84,8 +84,16 @@
 ## 五、当前进度与交接摘要
 
 - **更新时间**：2026-12-16
-- **当前阶段**：`v1.3.0` 旧版 V1 工坊套件 + 世界平板 20 应用全量视觉统一（绯夜星穹暗金 × 暖瓷鎏金双境）
+- **当前阶段**：`v2.0.0` 全原生 Vue 3 独立工坊重做封版（彻底清除旧版 V1 弹窗壳与兼容残留）
 - **已完成**：
+  - [x] **12 大全新原生 Vue 3 暗金/暖瓷高定组件全部重做落位**（仅只读复用纯 TS 数据存储层以保证老存档 100% 互通，零旧版 V1 DOM 弹窗壳）：
+    - `DtcAssetsStashModal.vue`（7 分类世界资产库与跨存档储物间，支持标签筛选、收藏锁定、写回世界书、一键下发角色 MVU、JSON 导进导出）；
+    - `DtcSummarizeModal.vue`（AI 剧情总结与记忆提炼工坊，支持楼层采样预览、模板与文风选择、历史归档、直写世界书与一键挂载注入台 V2）；
+    - `DtcActivationModal.vue` + `activation-bus.ts`（开卡即运行的原生世界书实时激活监控 + 全书深度检视与在线编辑）；
+    - `DtcInitStudioModal.vue`（角色世界书/MVU/7 大初始卡池健康体检 + 全量配置 JSON 一键备份恢复）；
+    - `DtcAiConfigModal.vue`（独立副 API 预设池管理与实时连通测速 + 内置/自定义提示词模板工坊）；
+    - 连同既有 `DtcCastOverviewModal` / `CharacterArchiveModal` / `DtcReviewModal` / `DtcGalleryModal` / `DtcWorldbookModal` / `DtcMapRosterModal` / `DtcReadingSettingsModal` / `InjectWorkbench` / `CommandPalette`，全部支持 8 方向自由拖拽缩放与双境主题；
+  - [x] **彻底清除历史兼容残留**：删除 `dtc-v1-suite-theme.css`、删除 `triggerV1Panel` 旧 DOM 模拟点击、将 `world-tablet-bootstrap.ts` 瘦身为纯粹的 20 应用「世界平板」按需独立容器。
   - [x] **零改动 V1 源码的全量视觉统合皮肤层**：
     - `styles/dtc-v1-suite-theme.css`：全量重映射 V1 基础一/二级弹窗、设置中心侧栏、世界资产库（地点/事件簿/DLC/标签/导出）、跨存档储物间、AI 剧情总结、激活监控、世界书检视器、初始化体检、副 API 设置、提示词中心、云海舆图弹窗与通用 Dialog/Toast 的暗金/暖瓷双境样式与表单对比度；
     - `styles/dtc-world-tablet-theme.css`：重塑世界平板机身、顶栏与速切浮层、星夜/暖瓷活态桌面（小组件 + Bento 宫格 + Dock）以及全部 20 个世界应用（微信、世界演化与 13 维全景/日报/明信片/暗账、论坛、糖心、喜马拉雅、通话、小剧场、美团、饭饭、淘宝、小红书、B站、日历、日记、浏览器、记忆中心、工作台、世界设置），全量清理暗金模式下的硬编码白底与深色暗字，严格遵守 G9；
