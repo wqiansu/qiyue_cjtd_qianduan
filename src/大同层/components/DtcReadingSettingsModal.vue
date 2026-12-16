@@ -7,10 +7,11 @@
     aria-label="阅读与外观设置"
     @pointerdown.self="$emit('close')"
   >
-    <div class="dtc-rd-dialog">
+    <div ref="dialogRef" class="dtc-rd-dialog" :style="dialogStyle">
       <div class="dtc-rd-shine" aria-hidden="true"></div>
+      <DtcWindowHandles @resize="startResize" />
 
-      <header class="dtc-rd-head">
+      <header class="dtc-rd-head" @pointerdown="startDrag" @dblclick="resetGeometry">
         <div class="dtc-rd-brand">
           <span class="dtc-rd-crest"><DtcIcon name="sliders" :size="15" /></span>
           <div>
@@ -18,9 +19,14 @@
             <p>即时调节书页栏宽、字号行距、字体质感、对白高亮与天时主题</p>
           </div>
         </div>
-        <button id="dtc-rd-close" type="button" class="dtc-rd-close" aria-label="关闭阅读设置" @click="$emit('close')">
-          <DtcIcon name="close" :size="17" />
-        </button>
+        <div class="dtc-rd-hacts">
+          <button type="button" class="dtc-rd-close" :title="maximized ? '还原窗口' : '最大化'" @click="toggleMaximize">
+            <DtcIcon name="expand" :size="14" />
+          </button>
+          <button id="dtc-rd-close" type="button" class="dtc-rd-close" aria-label="关闭阅读设置" @click="$emit('close')">
+            <DtcIcon name="close" :size="17" />
+          </button>
+        </div>
       </header>
 
       <div class="dtc-rd-body">
@@ -193,8 +199,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import DtcIcon, { type DtcIconName } from './DtcIcon.vue';
+import DtcWindowHandles from './DtcWindowHandles.vue';
+import { useModalWindow } from '../lib/modal-window';
 import type { ThemePref } from '../lib/host-shell';
 import {
   DEFAULT_READING_PREFS,
@@ -218,6 +226,11 @@ const emit = defineEmits<{
 }>();
 
 const draft = reactive<ReadingPrefs>({ ...props.prefs });
+const dialogRef = ref<HTMLElement | null>(null);
+const { dialogStyle, maximized, startDrag, startResize, toggleMaximize, resetGeometry } = useModalWindow(dialogRef, {
+  minW: 460,
+  minH: 360,
+});
 
 watch(
   () => props.prefs,
@@ -316,7 +329,10 @@ function onReset() {
   padding: 16px 20px;
   border-bottom: 1px solid var(--dtc-line);
   background: linear-gradient(180deg, var(--dtc-gold-soft), transparent);
+  cursor: move;
+  user-select: none;
 }
+.dtc-rd-hacts { display: flex; align-items: center; gap: 6px; }
 .dtc-rd-brand { display: flex; align-items: center; gap: 11px; }
 .dtc-rd-crest {
   width: 34px;

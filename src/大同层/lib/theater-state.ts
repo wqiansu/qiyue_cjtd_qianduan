@@ -49,6 +49,7 @@ const ROLE_AVATAR_NAMES = new Set([
 const AVATAR_PALETTE = ['#ef6a80', '#a874f0', '#5a9ef0', '#3fae86', '#e08a3c', '#d95384'];
 
 import { pushDtcNotice } from './notice-bus';
+import { readCustomAvatarMap } from './mvu-editor';
 
 export type V1PanelAction =
   | 'main'
@@ -59,7 +60,16 @@ export type V1PanelAction =
   | 'gallery'
   | 'appearance'
   | 'calendar'
-  | 'assets';
+  | 'assets'
+  | 'events'
+  | 'dlcs'
+  | 'stash'
+  | 'summarize'
+  | 'activation'
+  | 'init'
+  | 'api'
+  | 'prompts'
+  | 'wb-inspector';
 
 export function worldField(snapshot: WorldSnapshot, label: string): string {
   return snapshot.world.find(w => w.label === label)?.value || '';
@@ -138,6 +148,8 @@ function readAvatarMap(statData: Record<string, any> | null): Record<string, str
   } catch {
     /* ignore */
   }
+  // 聊天级自定义上传头像（_th_avatar_images，与 V1 互通，优先覆盖默认图）
+  Object.assign(out, readCustomAvatarMap());
   if (!out['user']) {
     const lu = getLocalPrimaryAvatarUrl('user');
     if (lu) out['user'] = lu;
@@ -386,6 +398,35 @@ export function syncStandaloneEnginesOnUpdate(snapshot: WorldSnapshot): void {
   }
 }
 
+/** 按需懒加载并拉起 V1 全功能套件（世界平板 / 资产库 / 储物间 / AI 总结 / 激活监控 / 初始化 / 副 API / 提示词中心）。 */
+export async function openV1SuiteModule(
+  mod: import('./world-tablet-bootstrap').StandaloneV1SuiteModule,
+  onRefresh?: () => void,
+): Promise<void> {
+  const labels: Record<string, string> = {
+    world: '此间世界平板（20 应用）',
+    locations: '世界资产库 · 地点管理',
+    events: '世界资产库 · 事件簿管理',
+    dlcs: '世界资产库 · DLC 扩展管理',
+    stash: '跨存档储物间',
+    summarize: 'AI 剧情总结中心',
+    activation: '世界书实时激活监控',
+    init: '初始化体检与可视化编辑',
+    api: '独立副 API 设置',
+    prompts: '提示词模板中心',
+    'wb-inspector': '世界书深度检视器',
+  };
+  try {
+    pushDtcNotice({ kind: 'info', message: `正在打开：${labels[mod] || mod}…` });
+    const modPkg = await import(/* webpackChunkName: "world-tablet-engine" */ './world-tablet-bootstrap');
+    worldTabletDisposer = modPkg.disposeStandaloneWorldTablet;
+    modPkg.openStandaloneV1Module(mod, onRefresh);
+  } catch (err) {
+    console.error('[大同层] 独立套件模块启动失败：', mod, err);
+    pushDtcNotice({ kind: 'warn', message: `模块加载失败：${err instanceof Error ? err.message : String(err)}` });
+  }
+}
+
 /** 按需懒加载并拉起 20 应用「世界平板」（旧版 V1 开启时直接复用，关闭时 100% 独立拉起）。 */
 export async function openWorldTabletStandalone(onRefresh?: () => void): Promise<void> {
   const root = getRoot() as any;
@@ -393,15 +434,7 @@ export async function openWorldTabletStandalone(onRefresh?: () => void): Promise
     root.__th_world_app__.openWorldApp();
     return;
   }
-  try {
-    pushDtcNotice({ kind: 'info', message: '正在唤醒此间世界平板（20 应用）…' });
-    const mod = await import(/* webpackChunkName: "world-tablet-engine" */ './world-tablet-bootstrap');
-    worldTabletDisposer = mod.disposeStandaloneWorldTablet;
-    mod.openStandaloneWorldTablet(onRefresh);
-  } catch (err) {
-    console.error('[大同层] 独立世界平板启动失败：', err);
-    pushDtcNotice({ kind: 'warn', message: `世界平板加载失败：${err instanceof Error ? err.message : String(err)}` });
-  }
+  await openV1SuiteModule('world', onRefresh);
 }
 
 export function disposeStandaloneWorldTabletIfLoaded(): void {
@@ -426,7 +459,7 @@ export function triggerV1Panel(action: V1PanelAction): boolean {
     return true;
   }
 
-  const selectorMap: Record<V1PanelAction, string[]> = {
+  const selectorMap: Partial<Record<V1PanelAction, string[]>> = {
     main: ['.th-iqd-btn.th-iqd-primary', '.th-fab-ball'],
     world: ['.th-btn-world', '.th-iqd-btn[title*="世界"]'],
     map: ['.th-btn-locations', '.th-iqd-btn[title*="地图"]'],

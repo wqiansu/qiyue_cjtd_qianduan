@@ -438,6 +438,23 @@ html.dtc-theater-on.dtc-pure-reading #dtc-shrine-shell {
   pointer-events: none !important;
 }
 
+/* 窄屏 (<960px) 左侧神龛默认滑出，点击顶栏「人物」作为浮层抽屉滑入 */
+@media (max-width: 959px) {
+  html.dtc-theater-on #dtc-shrine-shell:not(.narrow-open) {
+    transform: translateX(calc(-100% - 24px)) !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+  html.dtc-theater-on #dtc-shrine-shell.narrow-open {
+    width: min(368px, 90vw) !important;
+    transform: translateX(0) !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    z-index: 2520 !important;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72) !important;
+  }
+}
+
 /* 静谧低动效模式：用户主动关闭装饰性流光与呼吸动效 */
 html[data-dtc-reduced-motion="1"] .dtc-root *,
 html[data-dtc-reduced-motion="1"] .dtc-root *::before,

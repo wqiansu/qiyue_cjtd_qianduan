@@ -2,7 +2,7 @@
   <aside
     id="dtc-shrine-shell"
     class="dtc-root dtc-dossier"
-    :class="'aura-' + shrineAuraTone"
+    :class="['aura-' + shrineAuraTone, { 'narrow-open': narrowOpen }]"
     aria-label="人物光锥殿堂与全量变量台"
   >
     <!-- 外缘 9 秒缓流玫瑰金星辉描边（Shine Border · 随角色主情绪变幻微光） -->
@@ -141,6 +141,15 @@
             <span v-else-if="activeEntry.isUser && userOverallRank" class="dtc-hs-badge user-rank">
               {{ userOverallRank.roman }}阶 · {{ userOverallRank.title }}
             </span>
+            <button
+              id="dtc-btn-hero-edit"
+              type="button"
+              class="dtc-hs-edit"
+              title="在线编辑当前角色属性、五维、衣物、物品与状态"
+              @click="openArchive('overview', true)"
+            >
+              <DtcIcon name="sliders" :size="11" />
+            </button>
           </div>
 
           <!-- ① NPC 身份：香槟金切角主封号绶带 + 悬停即展 / 点击锁定全量封号印章 -->
@@ -744,7 +753,9 @@
     :is-user="activeEntry.isUser"
     :portrait-url="displayedPortraitUrl"
     :initial-tab="archiveInitialTab"
+    :initial-edit-mode="archiveEditMode"
     @close="archiveOpen = false"
+    @changed="$emit('changed')"
     @open-lightbox="openGalleryStage"
   />
 
@@ -830,12 +841,14 @@ const props = defineProps<{
   selectedKey: string;
   localGallery: LocalGalleryState;
   pinned?: boolean;
+  narrowOpen?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: 'select-actor', key: string): void;
   (e: 'regrant-gallery'): void;
   (e: 'toggle-pin'): void;
+  (e: 'changed'): void;
 }>();
 
 const activeDeck = ref<DeckId>('emotion');
@@ -883,6 +896,7 @@ let peekTimer: ReturnType<typeof setTimeout> | null = null;
 
 const archiveOpen = ref(false);
 const archiveInitialTab = ref<ArchiveTab>('overview');
+const archiveEditMode = ref(false);
 
 const brokenUrl = ref('');
 const galleryStageUrl = ref('');
@@ -1359,8 +1373,9 @@ function deckToArchiveTab(d: DeckId): ArchiveTab {
   if (d === 'bag' || d === 'skills') return 'vault';
   return 'overview';
 }
-function openArchive(initial: ArchiveTab) {
+function openArchive(initial: ArchiveTab, edit = false) {
   archiveInitialTab.value = initial;
+  archiveEditMode.value = edit;
   archiveOpen.value = true;
 }
 
@@ -1705,7 +1720,25 @@ defineExpose({
   gap: 7px;
   justify-content: center;
 }
-.dtc-hs-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.dtc-hs-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.dtc-hs-edit {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid var(--dtc-gold-line);
+  background: var(--dtc-surface-2);
+  color: var(--dtc-gold);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: border-color 150ms, color 150ms, background 150ms;
+}
+.dtc-hs-edit:hover {
+  border-color: var(--dtc-accent);
+  background: var(--dtc-accent-soft);
+  color: var(--dtc-accent-ink);
+}
 .dtc-hs-name {
   margin: 0;
   font-family: var(--dtc-font-serif);

@@ -1,5 +1,18 @@
 <template>
   <header id="dtc-sky-header" class="dtc-root dtc-crest-bar" aria-label="当前天时地候">
+    <!-- 窄屏 (<960px) 左侧神龛抽屉唤起按钮 -->
+    <button
+      id="dtc-btn-narrow-shrine"
+      type="button"
+      class="dtc-narrow-shrine-btn"
+      :class="{ on: narrowRailOpen }"
+      title="展开/收起左侧人物光锥殿堂"
+      @click="$emit('toggle-narrow-rail')"
+    >
+      <DtcIcon name="star" :size="13" />
+      <span>人物</span>
+    </button>
+
     <!-- 卷首天时星仪横楣（悬停自然垂落完整天时地候与在场名录浮笺） -->
     <div
       id="dtc-sky-wrap"
@@ -126,6 +139,7 @@ const props = defineProps<{
   regionNotice: RegionAutoSwitchNotice | null;
   themePref: ThemePref;
   pureReading: boolean;
+  narrowRailOpen?: boolean;
 }>();
 
 const skyPeekOpen = ref(false);
@@ -136,6 +150,7 @@ defineEmits<{
   (e: 'dismiss-region'): void;
   (e: 'cycle-theme'): void;
   (e: 'toggle-pure-reading'): void;
+  (e: 'toggle-narrow-rail'): void;
   (e: 'select-actor', key: string): void;
   (e: 'return-native'): void;
 }>();
@@ -178,6 +193,31 @@ const themeLabel = computed(() =>
   background: linear-gradient(180deg, var(--dtc-bg) 0%, transparent 100%);
   pointer-events: none;
   transition: left var(--dtc-dur-base) var(--dtc-ease), top var(--dtc-dur-base) var(--dtc-ease);
+}
+
+.dtc-narrow-shrine-btn {
+  display: none;
+  pointer-events: auto;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--dtc-gold-line);
+  background: var(--dtc-panel-bg);
+  color: var(--dtc-gold-hi);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.dtc-narrow-shrine-btn.on {
+  border-color: var(--dtc-accent);
+  background: var(--dtc-accent-soft);
+  color: var(--dtc-accent-ink);
+}
+@media (max-width: 959px) {
+  .dtc-narrow-shrine-btn { display: inline-flex; }
 }
 
 .dtc-crest-wrap {

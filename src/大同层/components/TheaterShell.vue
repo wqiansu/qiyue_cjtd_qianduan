@@ -26,17 +26,26 @@
       @toggle-auto-enter="onToggleAutoEnter"
     />
 
-    <!-- 3. 统一精雕 Galgame RP 剧场（100% 独立运行，不依赖旧版 V1 悬浮球） -->
+    <!-- 3. 统一精雕 Galgame RP 剧场（100% 独立运行，完整承载原悬浮球 V1 全量功能） -->
     <template v-if="mode === 'theater'">
+      <div
+        v-if="narrowRailOpen"
+        class="dtc-narrow-mask"
+        aria-hidden="true"
+        @pointerdown="narrowRailOpen = false"
+      ></div>
+
       <PortraitRail
         ref="portraitRailRef"
         :snapshot="snapshot"
         :selected-key="effectiveActorKey"
         :local-gallery="localGallery"
         :pinned="actorPinned"
+        :narrow-open="narrowRailOpen"
         @select-actor="onSelectActor"
         @regrant-gallery="onRegrantGallery"
         @toggle-pin="onTogglePin"
+        @changed="refreshLiveState"
       />
 
       <AtmosphereHeader
@@ -45,11 +54,13 @@
         :region-notice="regionNotice"
         :theme-pref="themePref"
         :pure-reading="pureReading"
+        :narrow-rail-open="narrowRailOpen"
         @open-review="openStandaloneModal('review')"
         @undo-region="onUndoRegion"
         @dismiss-region="onDismissRegion"
         @cycle-theme="cycleTheme"
         @toggle-pure-reading="togglePureReading"
+        @toggle-narrow-rail="narrowRailOpen = !narrowRailOpen"
         @select-actor="onSelectActor"
         @return-native="returnNative"
       />
@@ -97,6 +108,15 @@
       </nav>
 
       <!-- 按需懒加载独立模态框群（全与主容器同级挂载，规避 backdrop-filter 包含块限制） -->
+      <DtcCastOverviewModal
+        v-if="activeModal === 'cast'"
+        :snapshot="snapshot"
+        @close="activeModal = null"
+        @changed="refreshLiveState"
+        @select-actor="onSelectActor"
+        @open-archive="onOpenActorArchive"
+      />
+
       <DtcReviewModal
         v-if="activeModal === 'review'"
         @close="activeModal = null"
@@ -148,7 +168,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import AmbientBackdrop from './AmbientBackdrop.vue';
 import DtcIcon from './DtcIcon.vue';
 import DtcNoticeCenter from './DtcNoticeCenter.vue';
@@ -160,6 +180,9 @@ import type { PaletteCommand } from './CommandPalette.vue';
 
 const CommandPalette = defineAsyncComponent(
   () => import(/* webpackChunkName: "command-palette" */ './CommandPalette.vue'),
+);
+const DtcCastOverviewModal = defineAsyncComponent(
+  () => import(/* webpackChunkName: "cast-overview" */ './DtcCastOverviewModal.vue'),
 );
 const DtcReviewModal = defineAsyncComponent(
   () => import(/* webpackChunkName: "review-modal" */ './DtcReviewModal.vue'),
@@ -200,6 +223,7 @@ import {
   getReviewPendingCount,
   initStandaloneEngines,
   listAllActors,
+  openV1SuiteModule,
   openWorldTabletStandalone,
   readTheaterSnapshot,
   refreshNsfwState,
@@ -214,8 +238,8 @@ import {
 import { disposeInjectV2Lifecycle, installInjectV2Lifecycle } from '../lib/inject-v2-store';
 import type { LocalGalleryState, NsfwStatusSnapshot, RegionAutoSwitchNotice, WorldSnapshot } from '../lib/v1-bridge';
 
-type StandaloneModalId = null | 'review' | 'gallery' | 'wb' | 'map' | 'reading';
-type WbTabId = 'locations' | 'events' | 'festivals' | 'nsfw' | 'other';
+type StandaloneModalId = null | 'cast' | 'review' | 'gallery' | 'wb' | 'map' | 'reading';
+type WbTabId = 'locations' | 'festivals' | 'events' | 'dlc' | 'chars';
 type DeckId = 'emotion' | 'attrs' | 'body' | 'wardrobe' | 'bag' | 'skills';
 
 const host: HostShellController = createHostShell();
@@ -225,6 +249,7 @@ const autoEnter = ref(host.getAutoEnter());
 const mode = ref<ShellMode>(autoEnter.value ? 'theater' : 'cover');
 const showStTopbar = ref(false);
 const pureReading = ref(host.getPureReading());
+const narrowRailOpen = ref(false);
 const themePref = ref<ThemePref>(host.getThemePref());
 const readingPrefs = ref<ReadingPrefs>(loadReadingPrefs());
 
@@ -277,7 +302,6 @@ function refreshLiveState() {
   localGallery.value = next.localGallery;
   if (next.autoFocusActorKey !== autoFocusKey.value) {
     autoFocusKey.value = next.autoFocusActorKey;
-    // 未锁定角色时，随新楼层最新发言角色自动流转视角
     if (!actorPinned.value) {
       manualActorKey.value = '';
     }
@@ -297,6 +321,7 @@ function enterTheater() {
 function openCover() {
   injectDrawerOpen.value = false;
   paletteOpen.value = false;
+  narrowRailOpen.value = false;
   activeModal.value = null;
   mode.value = 'cover';
   syncHost();
@@ -311,6 +336,7 @@ function openFromNative() {
 function returnNative() {
   injectDrawerOpen.value = false;
   paletteOpen.value = false;
+  narrowRailOpen.value = false;
   activeModal.value = null;
   mode.value = 'native';
   syncHost();
@@ -323,6 +349,13 @@ function onToggleAutoEnter(val: boolean) {
 
 function onSelectActor(key: string) {
   manualActorKey.value = key;
+}
+
+function onOpenActorArchive(key: string, openEdit: boolean) {
+  manualActorKey.value = key;
+  void nextTick(() => {
+    portraitRailRef.value?.openArchive('overview', openEdit);
+  });
 }
 
 function onTogglePin() {
@@ -400,43 +433,62 @@ function jumpShrineDeck(deck: DeckId) {
 }
 
 function onToolAction(action: V1PanelAction) {
-  if (action === 'world') {
-    void openWorldTabletStandalone(refreshLiveState);
-    return;
+  switch (action) {
+    case 'world':
+      void openWorldTabletStandalone(refreshLiveState);
+      return;
+    case 'main':
+      openStandaloneModal('cast');
+      return;
+    case 'review':
+      openStandaloneModal('review');
+      return;
+    case 'gallery':
+      openStandaloneModal('gallery');
+      return;
+    case 'wb':
+      openStandaloneModal('wb', 'locations');
+      return;
+    case 'calendar':
+      openStandaloneModal('wb', 'festivals');
+      return;
+    case 'map':
+      openStandaloneModal('map');
+      return;
+    case 'appearance':
+      openStandaloneModal('reading');
+      return;
+    case 'assets':
+      void openV1SuiteModule('locations', refreshLiveState);
+      return;
+    case 'events':
+      void openV1SuiteModule('events', refreshLiveState);
+      return;
+    case 'dlcs':
+      void openV1SuiteModule('dlcs', refreshLiveState);
+      return;
+    case 'stash':
+      void openV1SuiteModule('stash', refreshLiveState);
+      return;
+    case 'summarize':
+      void openV1SuiteModule('summarize', refreshLiveState);
+      return;
+    case 'activation':
+      void openV1SuiteModule('activation', refreshLiveState);
+      return;
+    case 'init':
+      void openV1SuiteModule('init', refreshLiveState);
+      return;
+    case 'api':
+      void openV1SuiteModule('api', refreshLiveState);
+      return;
+    case 'prompts':
+      void openV1SuiteModule('prompts', refreshLiveState);
+      return;
+    case 'wb-inspector':
+      void openV1SuiteModule('wb-inspector', refreshLiveState);
+      return;
   }
-  if (action === 'review') {
-    openStandaloneModal('review');
-    return;
-  }
-  if (action === 'gallery') {
-    openStandaloneModal('gallery');
-    return;
-  }
-  if (action === 'wb') {
-    openStandaloneModal('wb', 'locations');
-    return;
-  }
-  if (action === 'calendar') {
-    openStandaloneModal('wb', 'festivals');
-    return;
-  }
-  if (action === 'map') {
-    openStandaloneModal('map');
-    return;
-  }
-  if (action === 'appearance') {
-    openStandaloneModal('reading');
-    return;
-  }
-  if (action === 'main') {
-    if (pureReading.value) {
-      pureReading.value = false;
-      host.setPureReading(false);
-    }
-    portraitRailRef.value?.openArchive('overview');
-    return;
-  }
-  openStandaloneModal('wb', 'locations');
 }
 
 async function onToggleNsfw() {
@@ -470,13 +522,21 @@ const paletteCommands = computed<PaletteCommand[]>(() => {
   const cmds: PaletteCommand[] = [
     { id: 'act:inject', category: '工作台', icon: 'bolt', shortcut: '抽屉', label: '打开/收起注入台 V2', keywords: 'zhuru inject prompt', run: toggleInjectDrawer },
     { id: 'act:world', category: '工作台', icon: 'globe', shortcut: '20 应用', label: '打开世界平板（独立运行）', keywords: 'world phone wechat forum', run: () => onToolAction('world') },
+    { id: 'act:main', category: '工作台', icon: 'layers', shortcut: '群像', label: '打开群像角色总览与在场编排台', keywords: 'status cast overview main modal', run: () => onToolAction('main') },
     { id: 'act:map', category: '工作台', icon: 'map', shortcut: '九域', label: '打开云海名册与星图舆览', keywords: 'map roster location', run: () => onToolAction('map') },
     { id: 'act:wb', category: '工作台', icon: 'scroll', shortcut: '绿灯', label: '打开世界书触发与防爆控台', keywords: 'worldbook lorebook green', run: () => onToolAction('wb') },
     { id: 'act:calendar', category: '工作台', icon: 'sun', shortcut: '历法', label: '打开历法节日同步页', keywords: 'calendar festival date', run: () => onToolAction('calendar') },
     { id: 'act:review', category: '工作台', icon: 'bell', shortcut: reviewPending.value ? `${reviewPending.value} 待审` : 'MVU', label: '打开变量审核与快照中心', keywords: 'review mvu diff snapshot', run: () => onToolAction('review') },
     { id: 'act:gallery', category: '工作台', icon: 'gallery', shortcut: '图库', label: '打开本地角色图库管理', keywords: 'gallery image portrait', run: () => onToolAction('gallery') },
-    { id: 'act:main', category: '工作台', icon: 'layers', shortcut: '典藏', label: '打开当前角色典藏全览大面板', keywords: 'status main modal archive', run: () => onToolAction('main') },
     { id: 'act:reading', category: '工作台', icon: 'sliders', shortcut: '排版', label: '打开外观与阅读排版设置', keywords: 'theme appearance font reading', run: () => onToolAction('appearance') },
+    { id: 'suite:assets', category: '工坊', icon: 'map', shortcut: '资产', label: '打开世界资产库（地点 / 事件簿 / DLC）', keywords: 'assets locations events dlc managed', run: () => onToolAction('assets') },
+    { id: 'suite:stash', category: '工坊', icon: 'bag', shortcut: '收纳', label: '打开跨存档储物间与导入导出', keywords: 'stash vault import export', run: () => onToolAction('stash') },
+    { id: 'suite:summarize', category: '工坊', icon: 'spark', shortcut: 'AI', label: '打开 AI 剧情总结与记忆提炼中心', keywords: 'ai summarize summary memory refine', run: () => onToolAction('summarize') },
+    { id: 'suite:activation', category: '工坊', icon: 'eye', shortcut: '监控', label: '打开世界书实时激活监控', keywords: 'activation monitor token trigger', run: () => onToolAction('activation') },
+    { id: 'suite:init', category: '工坊', icon: 'status', shortcut: '体检', label: '打开初始化体检与可视化编辑器', keywords: 'init manager seed visual editor', run: () => onToolAction('init') },
+    { id: 'suite:api', category: '工坊', icon: 'bolt', shortcut: '接口', label: '打开独立副 API 设置与测速', keywords: 'api settings endpoint key', run: () => onToolAction('api') },
+    { id: 'suite:prompts', category: '工坊', icon: 'scroll', shortcut: '模板', label: '打开提示词模板设置中心', keywords: 'prompt settings template composer', run: () => onToolAction('prompts') },
+    { id: 'suite:wbi', category: '工坊', icon: 'diamond', shortcut: '检视', label: '打开世界书深度检视器', keywords: 'worldbook inspector detail', run: () => onToolAction('wb-inspector') },
     { id: 'deck:emotion', category: '殿堂', icon: 'heart', label: '切至左侧页签：心声 / 档案', keywords: 'tab heart dossier', run: () => jumpShrineDeck('emotion') },
     { id: 'deck:attrs', category: '殿堂', icon: 'star', label: '切至左侧页签：十维属性星盘', keywords: 'tab attrs radar', run: () => jumpShrineDeck('attrs') },
     { id: 'deck:body', category: '殿堂', icon: 'status', label: '切至左侧页签：状态与身姿体态', keywords: 'tab status body buff', run: () => jumpShrineDeck('body') },
@@ -534,6 +594,12 @@ function onKeydown(e: KeyboardEvent) {
       activeModal.value = null;
       return;
     }
+    if (narrowRailOpen.value) {
+      e.preventDefault();
+      e.stopPropagation();
+      narrowRailOpen.value = false;
+      return;
+    }
     if (injectDrawerOpen.value) {
       e.preventDefault();
       e.stopPropagation();
@@ -567,6 +633,13 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped lang="scss">
+.dtc-narrow-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 2510;
+  background: rgba(8, 5, 14, 0.56);
+}
+
 .dtc-floor-nav {
   position: fixed;
   right: 14px;

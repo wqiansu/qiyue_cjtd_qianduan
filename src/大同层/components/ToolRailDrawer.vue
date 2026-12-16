@@ -79,9 +79,9 @@
           <span>此间系统菜单</span>
         </div>
         <div class="dtc-more-grid">
-          <button type="button" class="dtc-more-item" @click="pickV1('main')"><DtcIcon name="layers" :size="13" /><span>角色总览</span></button>
+          <button type="button" class="dtc-more-item" @click="pickV1('main')"><DtcIcon name="layers" :size="13" /><span>群像总览</span></button>
           <button type="button" class="dtc-more-item" @click="pickV1('gallery')"><DtcIcon name="gallery" :size="13" /><span>本地图库</span></button>
-          <button type="button" class="dtc-more-item" @click="pickV1('appearance')"><DtcIcon name="sliders" :size="13" /><span>外观设置</span></button>
+          <button type="button" class="dtc-more-item" @click="pickV1('appearance')"><DtcIcon name="sliders" :size="13" /><span>阅读外观</span></button>
           <button type="button" class="dtc-more-item" @click="pickV1('calendar')"><DtcIcon name="sun" :size="13" /><span>日历同步</span></button>
           <button
             type="button"
@@ -94,6 +94,18 @@
             <span>{{ nsfwBusy ? '切换中…' : nsfwOn ? '成人：开启' : '成人：关闭' }}</span>
           </button>
           <button type="button" class="dtc-more-item" @click="openPaletteAndClose"><DtcIcon name="search" :size="13" /><span>指令速搜</span></button>
+        </div>
+
+        <div class="dtc-more-subhead">此间工坊 · 全量扩展套件</div>
+        <div class="dtc-more-grid">
+          <button type="button" class="dtc-more-item" @click="pickV1('assets')"><DtcIcon name="map" :size="13" /><span>世界资产库</span></button>
+          <button type="button" class="dtc-more-item" @click="pickV1('stash')"><DtcIcon name="bag" :size="13" /><span>储物间</span></button>
+          <button type="button" class="dtc-more-item" @click="pickV1('summarize')"><DtcIcon name="spark" :size="13" /><span>AI 剧情总结</span></button>
+          <button type="button" class="dtc-more-item" @click="pickV1('activation')"><DtcIcon name="eye" :size="13" /><span>激活监控</span></button>
+          <button type="button" class="dtc-more-item" @click="pickV1('init')"><DtcIcon name="status" :size="13" /><span>初始化体检</span></button>
+          <button type="button" class="dtc-more-item" @click="pickV1('api')"><DtcIcon name="bolt" :size="13" /><span>副 API 设置</span></button>
+          <button type="button" class="dtc-more-item" @click="pickV1('prompts')"><DtcIcon name="scroll" :size="13" /><span>提示词中心</span></button>
+          <button type="button" class="dtc-more-item" @click="pickV1('wb-inspector')"><DtcIcon name="diamond" :size="13" /><span>世界书检视</span></button>
         </div>
         <div class="dtc-more-sep"></div>
         <div class="dtc-more-foot">
@@ -346,6 +358,13 @@ onBeforeUnmount(() => onEnd());
   font-weight: 700;
   color: var(--dtc-gold-hi);
   letter-spacing: 0.1em;
+}
+.dtc-more-subhead {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--dtc-gold);
+  letter-spacing: 0.1em;
+  padding-top: 2px;
 }
 .dtc-more-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
 .dtc-more-item {

@@ -20,13 +20,13 @@ import 'https://wqiansu.github.io/qiyue_cjtd_qianduan/loader.js';
 若希望固定使用某一具体版本，可直接粘贴对应 tag 地址：
 
 ```js
-import 'https://testingcf.jsdelivr.net/gh/wqiansu/qiyue_cjtd_qianduan@v1.1.0/release/datongceng/fullscreen.mjs';
+import 'https://testingcf.jsdelivr.net/gh/wqiansu/qiyue_cjtd_qianduan@v1.2.0/release/datongceng/fullscreen.mjs';
 ```
 
 海外或备用节点：
 
 ```js
-import 'https://cdn.jsdelivr.net/gh/wqiansu/qiyue_cjtd_qianduan@v1.1.0/release/datongceng/fullscreen.mjs';
+import 'https://cdn.jsdelivr.net/gh/wqiansu/qiyue_cjtd_qianduan@v1.2.0/release/datongceng/fullscreen.mjs';
 ```
 
 ---
@@ -46,9 +46,9 @@ import 'https://cdn.jsdelivr.net/gh/wqiansu/qiyue_cjtd_qianduan@v1.1.0/release/d
    pnpm check:datongceng
    pnpm check:v1:release
    ```
-2. 修改根目录 `loader.js` 中的 `VERSION`（例如 `v1.1.0`），提交并打新 tag 推送：
+2. 修改根目录 `loader.js` 中的 `VERSION`（例如 `v1.2.0`），提交并打新 tag 推送：
    ```powershell
-   git tag v1.1.0
+   git tag v1.2.0
    git push origin main --tags
    ```
-3. **紧急回滚**：只需将根目录 `loader.js` 的 `VERSION` 改回上一可用 tag（如 `v1.0.1`）并推送到 `main`，玩家刷新酒馆即可回退，无需修改导入代码。
+3. **紧急回滚**：只需将根目录 `loader.js` 的 `VERSION` 改回上一可用 tag（如 `v1.1.0`）并推送到 `main`，玩家刷新酒馆即可回退，无需修改导入代码。

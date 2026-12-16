@@ -7,20 +7,26 @@
     aria-label="本地角色图库管理器"
     @pointerdown.self="$emit('close')"
   >
-    <div class="dtc-gl-dialog">
+    <div ref="dialogRef" class="dtc-gl-dialog" :style="dialogStyle">
       <div class="dtc-gl-shine" aria-hidden="true"></div>
+      <DtcWindowHandles @resize="startResize" />
 
-      <header class="dtc-gl-head">
+      <header class="dtc-gl-head" @pointerdown="startDrag" @dblclick="resetGeometry">
         <div class="dtc-gl-brand">
           <span class="dtc-gl-crest"><DtcIcon name="gallery" :size="15" /></span>
           <div>
             <h2>本地角色图库管理器</h2>
-            <p>IndexedDB WebP 零卡顿缩略图缓存 · 支持酒馆静态路径与本地硬盘目录直连</p>
+            <p>IndexedDB WebP 零卡顿缩略图缓存 · 支持酒馆静态路径、硬盘直连与自定义头像替换</p>
           </div>
         </div>
-        <button id="dtc-gl-close" type="button" class="dtc-gl-close" aria-label="关闭本地图库管理器" @click="$emit('close')">
-          <DtcIcon name="close" :size="17" />
-        </button>
+        <div class="dtc-gl-hacts">
+          <button type="button" class="dtc-gl-close" :title="maximized ? '还原窗口' : '最大化'" @click="toggleMaximize">
+            <DtcIcon name="expand" :size="14" />
+          </button>
+          <button id="dtc-gl-close" type="button" class="dtc-gl-close" aria-label="关闭本地图库管理器" @click="$emit('close')">
+            <DtcIcon name="close" :size="17" />
+          </button>
+        </div>
       </header>
 
       <div class="dtc-gl-body">
@@ -124,22 +130,49 @@
           </div>
         </section>
 
-        <!-- 3. 已扫描角色目录名录 -->
+        <!-- 3. 已扫描角色目录名录（点击展开可视化缩略图画廊 + 自定义立绘上传） -->
         <section class="dtc-gl-roster">
           <div class="dtc-gr-head">
-            <span>已识别角色文件夹（命名如 00user、01清惜；含「初始 / 登场 / 头像」优先作主图）</span>
+            <span>已识别角色文件夹（点击任一角色可预览缩略图或上传自定义头像）</span>
             <em>{{ scannedList.length }} 项</em>
           </div>
           <div v-if="!scannedList.length" class="dtc-gr-empty">
             尚未扫描到角色图片文件夹。可点击上方「选择本地硬盘目录」或「一键构建角色文件夹结构」。
           </div>
           <div v-else class="dtc-gr-grid">
-            <div v-for="ch in scannedList" :key="ch.targetKey" class="dtc-gr-chip">
+            <button
+              v-for="ch in scannedList"
+              :key="ch.targetKey"
+              type="button"
+              class="dtc-gr-chip"
+              :class="{ on: selectedCharKey === ch.targetKey }"
+              @click="selectChar(ch.targetKey)"
+            >
               <div class="dtc-gr-top">
                 <strong>{{ ch.folder }}</strong>
                 <em>{{ ch.count }} 张</em>
               </div>
               <span class="dtc-gr-file" :title="ch.primaryName">主图：{{ ch.primaryName }}</span>
+            </button>
+          </div>
+
+          <div v-if="selectedCharKey" class="dtc-gl-preview-box">
+            <div class="dtc-gp-head">
+              <strong>角色画廊预览：{{ selectedCharFolder }}</strong>
+              <label class="dtc-gl-btn sm">
+                <DtcIcon name="gallery" :size="12" />
+                <span>上传覆盖主立绘</span>
+                <input type="file" accept="image/*" hidden @change="onUploadForSelected" />
+              </label>
+              <button type="button" class="dtc-gl-btn sm" @click="onClearCustomForSelected">恢复目录主图</button>
+            </div>
+            <div v-if="!selectedThumbs.length" class="dtc-gr-empty">该目录暂无可预览缩略图</div>
+            <div v-else class="dtc-gp-grid">
+              <div v-for="(it, idx) in selectedThumbs" :key="it.fileName + ':' + idx" class="dtc-gp-card">
+                <img v-if="it.thumbUrl" :src="it.thumbUrl" :alt="it.fileName" loading="lazy" />
+                <span v-else class="dtc-gp-wait">载入中…</span>
+                <em>{{ it.fileName }}</em>
+              </div>
             </div>
           </div>
         </section>
@@ -151,10 +184,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import DtcIcon from './DtcIcon.vue';
+import DtcWindowHandles from './DtcWindowHandles.vue';
+import { useModalWindow } from '../lib/modal-window';
+import { saveCustomAvatarLive } from '../lib/mvu-editor';
 import {
   buildCharacterFolderStructure,
   clearLocalThumbCache,
   getLocalGalleryConfig,
+  getLocalGalleryPage,
   getLocalGalleryState,
   initLocalGallery,
   listScannedLocalCharacters,
@@ -163,6 +200,7 @@ import {
   saveLocalGalleryConfig,
   supportsDirectoryPicker,
   type LocalGalleryMode,
+  type LocalGalleryPageItem,
   type LocalGalleryState,
 } from '../lib/v1-bridge';
 import { pushDtcNotice } from '../lib/notice-bus';
@@ -184,6 +222,46 @@ const state = ref<LocalGalleryState>(getLocalGalleryState());
 const scannedList = ref(listScannedLocalCharacters());
 const busy = ref(false);
 const canPickDir = computed(() => supportsDirectoryPicker());
+const dialogRef = ref<HTMLElement | null>(null);
+const { dialogStyle, maximized, startDrag, startResize, toggleMaximize, resetGeometry } = useModalWindow(dialogRef, {
+  minW: 480,
+  minH: 380,
+});
+const selectedCharKey = ref('');
+const selectedThumbs = ref<LocalGalleryPageItem[]>([]);
+const selectedCharFolder = computed(
+  () => scannedList.value.find(c => c.targetKey === selectedCharKey.value)?.folder || selectedCharKey.value,
+);
+
+function selectChar(targetKey: string) {
+  selectedCharKey.value = selectedCharKey.value === targetKey ? '' : targetKey;
+  if (!selectedCharKey.value) {
+    selectedThumbs.value = [];
+    return;
+  }
+  try {
+    selectedThumbs.value = getLocalGalleryPage(targetKey, 0, 24).items;
+  } catch {
+    selectedThumbs.value = [];
+  }
+}
+
+function onUploadForSelected(e: Event) {
+  const file = (e.target as HTMLInputElement).files?.[0];
+  if (!file || !selectedCharKey.value) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    if (typeof reader.result === 'string' && saveCustomAvatarLive(selectedCharKey.value, reader.result)) {
+      emit('updated');
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+function onClearCustomForSelected() {
+  if (!selectedCharKey.value) return;
+  if (saveCustomAvatarLive(selectedCharKey.value, '')) emit('updated');
+}
 
 function syncView() {
   state.value = getLocalGalleryState();
@@ -311,7 +389,23 @@ onBeforeUnmount(() => {
 .dtc-gl-head {
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 14px 18px; border-bottom: 1px solid var(--dtc-gold-line); background: var(--dtc-card-bg);
+  cursor: move; user-select: none;
 }
+.dtc-gl-hacts { display: flex; align-items: center; gap: 6px; }
+.dtc-gr-chip { text-align: left; cursor: pointer; }
+.dtc-gr-chip.on { border-color: var(--dtc-accent); background: var(--dtc-accent-soft); }
+.dtc-gl-preview-box {
+  margin-top: 10px; padding: 12px; border-radius: 12px;
+  border: 1px solid var(--dtc-gold-line); background: var(--dtc-surface-2);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.dtc-gp-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dtc-gp-head strong { margin-right: auto; font-size: 12.5px; color: var(--dtc-gold-hi); }
+.dtc-gp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.dtc-gp-card { display: flex; flex-direction: column; gap: 4px; padding: 4px; border-radius: 8px; border: 1px solid var(--dtc-line); background: var(--dtc-card-bg); }
+.dtc-gp-card img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: center top; border-radius: 6px; }
+.dtc-gp-card em { font-style: normal; font-size: 10px; color: var(--dtc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dtc-gp-wait { height: 110px; display: grid; place-items: center; font-size: 10.5px; color: var(--dtc-muted); }
 .dtc-gl-brand { display: flex; align-items: center; gap: 10px; }
 .dtc-gl-crest {
   width: 34px; height: 34px;

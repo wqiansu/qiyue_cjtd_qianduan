@@ -1,10 +1,11 @@
 /**
- * 大同层独立「世界平板（20 应用）」按需启动宿主
+ * 大同层独立 V1 全套件按需启动宿主（世界平板 20 应用 + 世界资产库 + 储物间 + AI 剧情总结 + 激活监控 + 初始化体检 + 副 API / 提示词中心）
  *
- * 仅在用户点击「世界」时通过动态 import(/* webpackChunkName: "world-tablet-engine" *\/) 懒加载：
+ * 仅在用户点击对应高阶模块时通过动态 import(/* webpackChunkName: "world-tablet-engine" *\/) 懒加载：
  * - 首屏包体积零增长；
- * - 即使旧版「前端悬浮球V1」完全关闭，也能 100% 独立拉起完整 20 应用世界平板与后台推演能力；
- * - 严格遵守 G9 约束：承载 .th-modal-overlay-2 的宿主层不施加任何 transform / filter / backdrop-filter。
+ * - 即使旧版「前端悬浮球V1」完全关闭，也能 100% 独立拉起 V1 全部核心扩展套件；
+ * - 同时提供 modal1 (.th-modal-overlay) 与 modal2 (.th-modal-overlay-2) 双层宿主 + 8 方向自由拖拽缩放；
+ * - 严格遵守 G9 约束：承载世界平板的 .th-modal-overlay-2 不施加任何 transform / filter / backdrop-filter。
  */
 
 import cssTokens from '../../前端悬浮球V1/styles/02-tokens.css?raw';
@@ -19,19 +20,56 @@ import {
   __body,
   __doc,
   _wrapperId,
+  qs,
   qs2,
 } from '../../前端悬浮球V1/lib/dom-utils';
 import {
   registerStatusBarBridge,
+  type AddKind,
   type CenterNav,
   type OpenModal2Opts,
 } from '../../前端悬浮球V1/lib/status-bar-bridge';
 import { initUiKit, disposeUiKit } from '../../前端悬浮球V1/lib/world/ui-kit';
 import { applyPhoneDrag, stopPhoneDrag } from '../../前端悬浮球V1/lib/world/phone-shell';
+import { initModalResizeControls, resetModalGeometry, disposeModalResize } from '../../前端悬浮球V1/lib/modal-resize';
 import { worldRuntime } from '../../前端悬浮球V1/lib/runtime-scope';
 import { openWorldApp, disposeWorldAppBridge } from '../../前端悬浮球V1/modules/world/world-app';
-import { getMvu, getRoot, safeGetVariables, safeUpdateVariablesWith } from '../../前端悬浮球V1/lib/tavern-api';
+import { openLocationsModal, openEventsModal, openDlcsModal } from '../../前端悬浮球V1/modules/managed-modal';
+import { openStashModal } from '../../前端悬浮球V1/modules/stash-modal';
+import { openAiSummarize } from '../../前端悬浮球V1/modules/ai-summarize';
+import { openActivationMonitor, startActivationMonitor, stopActivationMonitor } from '../../前端悬浮球V1/modules/activation-monitor';
+import { openInitManager } from '../../前端悬浮球V1/modules/init-manager';
+import { openApiSettings } from '../../前端悬浮球V1/modules/api-settings';
+import { openPromptSettings } from '../../前端悬浮球V1/modules/prompt-settings';
+import { openWorldbookInspectorModal } from '../../前端悬浮球V1/modules/wb-inspector';
+import '../../前端悬浮球V1/modules/links-init';
+import { getRoot } from '../../前端悬浮球V1/lib/tavern-api';
 import { getLocalPrimaryAvatarUrl } from '../../前端悬浮球V1/lib/local-gallery';
+import {
+  addActorEntryLive,
+  deleteActorEntryLive,
+  getDefaultEditableEntry,
+  readCustomAvatarMap,
+  readRawStatData,
+  resolveStatUserKey,
+  saveCustomAvatarLive,
+  saveRawStatData,
+  toggleClothingFieldLive,
+  toggleNpcPresenceLive,
+} from './mvu-editor';
+
+export type StandaloneV1SuiteModule =
+  | 'world'
+  | 'locations'
+  | 'events'
+  | 'dlcs'
+  | 'stash'
+  | 'summarize'
+  | 'activation'
+  | 'init'
+  | 'api'
+  | 'prompts'
+  | 'wb-inspector';
 
 const ROLE_AVATAR_THUMB_BASE =
   'https://testingcf.jsdelivr.net/gh/wqiansu/qiyue_cjtd_qianduan@main/src/%E5%89%8D%E7%AB%AF%E6%82%AC%E6%B5%AE%E7%90%83V1/%E8%A7%92%E8%89%B2%E5%9B%BE%E7%BC%A9%E7%95%A5/';
@@ -47,96 +85,35 @@ const AVATAR_PALETTE = ['#ef6a80', '#a874f0', '#5a9ef0', '#3fae86', '#e08a3c', '
 
 let bootstrapped = false;
 let injectedStyleEl: HTMLStyleElement | null = null;
+let overlay1El: HTMLDivElement | null = null;
 let overlay2El: HTMLDivElement | null = null;
 let imgOverlayEl: HTMLDivElement | null = null;
 let keydownCleanup: (() => void) | null = null;
 let refreshCallback: (() => void) | null = null;
-let statDataScope: 'message' | 'chat' = 'message';
+let currentFilterTag: string | null = null;
+let currentlyCollapsed: Record<string, boolean> = {};
 
 type Modal2Frame = { revive?: () => void };
 let modal2Stack: Modal2Frame[] = [];
 let modal2CurrentRevive: (() => void) | undefined;
 let modal2Restoring = false;
 
-function readStatData(): Record<string, any> | null {
-  try {
-    const vars = safeGetVariables({ type: 'message', message_id: 'latest' });
-    const s = (vars as any)?.stat_data;
-    if (s && typeof s === 'object' && !Array.isArray(s)) {
-      statDataScope = 'message';
-      return s;
-    }
-  } catch {
-    /* ignore */
-  }
-  try {
-    const vars = safeGetVariables({ type: 'chat' });
-    const s = (vars as any)?.stat_data;
-    if (s && typeof s === 'object' && !Array.isArray(s)) {
-      statDataScope = 'chat';
-      return s;
-    }
-  } catch {
-    /* ignore */
-  }
-  try {
-    const mvu = getMvu();
-    const s = mvu?.getMvuData?.({ type: 'message', message_id: 'latest' })?.stat_data;
-    if (s && typeof s === 'object') return s;
-  } catch {
-    /* ignore */
-  }
-  return null;
-}
-
-function writeStatData(nextData: Record<string, any>): boolean {
-  const option: VariableOption = statDataScope === 'chat' ? { type: 'chat' } : { type: 'message', message_id: 'latest' };
-  try {
-    safeUpdateVariablesWith(v => {
-      (v as any).stat_data = nextData;
-      return v;
-    }, option);
-    refreshCallback?.();
-    return true;
-  } catch {
-    /* fallback to mvu */
-  }
-  try {
-    const mvu = getMvu();
-    if (mvu?.getMvuData && mvu?.replaceMvuData) {
-      const cur = mvu.getMvuData(option);
-      cur.stat_data = nextData;
-      void mvu.replaceMvuData(cur, option);
-      refreshCallback?.();
-      return true;
-    }
-  } catch {
-    /* ignore */
-  }
-  return false;
-}
-
-function resolveUserKey(d: Record<string, any>): string {
-  const reserved = new Set(['世界信息', 'NPC', '地点总览', '事件簿', '任务', '剧情', '$meta']);
-  for (const [k, v] of Object.entries(d || {})) {
-    if (k.startsWith('$') || k.startsWith('_') || reserved.has(k)) continue;
-    if (v && typeof v === 'object' && !Array.isArray(v)) return k;
-  }
-  return '主角';
-}
-
 function readAvatarImages(): Record<string, string> {
-  const out: Record<string, string> = {};
-  const lu = getLocalPrimaryAvatarUrl('user');
-  if (lu) out['user'] = lu;
-  const stat = readStatData();
+  const out: Record<string, string> = { ...readCustomAvatarMap() };
+  if (!out['user']) {
+    const lu = getLocalPrimaryAvatarUrl('user');
+    if (lu) out['user'] = lu;
+  }
+  const stat = readRawStatData();
   const npcNames = stat?.['NPC'] && typeof stat['NPC'] === 'object' ? Object.keys(stat['NPC']) : [];
   for (const n of new Set([...Array.from(ROLE_AVATAR_NAMES), ...npcNames])) {
     if (!n || n.startsWith('$') || n.startsWith('_')) continue;
     const key = 'npc:' + n;
-    const local = getLocalPrimaryAvatarUrl(key);
-    if (local) out[key] = local;
-    else if (ROLE_AVATAR_NAMES.has(n)) out[key] = ROLE_AVATAR_THUMB_BASE + encodeURIComponent(n) + '.jpg';
+    if (!out[key]) {
+      const local = getLocalPrimaryAvatarUrl(key);
+      if (local) out[key] = local;
+      else if (ROLE_AVATAR_NAMES.has(n)) out[key] = ROLE_AVATAR_THUMB_BASE + encodeURIComponent(n) + '.jpg';
+    }
   }
   return out;
 }
@@ -167,6 +144,15 @@ function ensureStylesInjected(): void {
     clean(cssAppearance),
     clean(cssSakura),
     `
+.th-modal-overlay[data-dtc-standalone-world="1"] {
+  position: fixed;
+  inset: 0;
+  z-index: 100200;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(12, 8, 20, 0.56);
+}
 .th-modal-overlay-2[data-dtc-standalone-world="1"] {
   position: fixed;
   inset: 0;
@@ -193,6 +179,12 @@ function ensureStylesInjected(): void {
   border-radius: 12px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
 }
+/* 绯夜星穹模式下给非手机外壳的独立套件弹窗加上鎏金外框与柔和暗景衬托 */
+html[data-dtc-dark="1"] .th-modal-overlay[data-dtc-standalone-world="1"] > .th-modal,
+html[data-dtc-dark="1"] .th-modal-overlay-2[data-dtc-standalone-world="1"] > .th-modal-2:not(.th-phone-host) {
+  border: 1.5px solid rgba(214, 168, 130, 0.48);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(244, 214, 184, 0.16);
+}
 `,
   ].join('\n');
   __doc.head.appendChild(style);
@@ -200,66 +192,137 @@ function ensureStylesInjected(): void {
 }
 
 function ensureModalHostDom(): void {
-  if (overlay2El?.isConnected) return;
-  const existing = __doc.querySelector<HTMLDivElement>('.th-modal-overlay-2[data-th-portal="1"]');
-  if (existing) {
-    overlay2El = existing;
-    return;
+  // 1. 一级弹窗宿主 (.th-modal-overlay)
+  if (!overlay1El?.isConnected) {
+    const existing1 = __doc.querySelector<HTMLDivElement>('.th-modal-overlay[data-th-portal="1"]');
+    if (existing1) {
+      overlay1El = existing1;
+    } else {
+      const ov1 = __doc.createElement('div');
+      ov1.className = 'th-modal-overlay';
+      ov1.setAttribute('data-th-portal', '1');
+      ov1.setAttribute('data-th-owner', _wrapperId);
+      ov1.setAttribute('data-dtc-standalone-world', '1');
+      ov1.style.display = 'none';
+      ov1.innerHTML =
+        '<div class="th-modal" role="dialog" aria-modal="true" tabindex="-1">' +
+        '<div class="th-modal-header">' +
+        '<div class="th-modal-title"></div>' +
+        '<button type="button" class="th-modal-close" aria-label="关闭">&times;</button>' +
+        '</div>' +
+        '<div class="th-modal-body"></div>' +
+        '</div>';
+      ov1.addEventListener('click', e => {
+        const target = e.target as HTMLElement | null;
+        if (target === ov1 || target?.closest('.th-modal-close')) {
+          closeModal1Standalone();
+        }
+      });
+      __body.appendChild(ov1);
+      overlay1El = ov1;
+    }
   }
 
-  const ov = __doc.createElement('div');
-  ov.className = 'th-modal-overlay-2';
-  ov.setAttribute('data-th-portal', '1');
-  ov.setAttribute('data-th-owner', _wrapperId);
-  ov.setAttribute('data-dtc-standalone-world', '1');
-  ov.style.display = 'none';
-  ov.innerHTML =
-    '<div class="th-modal th-modal-2" role="dialog" aria-modal="true" tabindex="-1">' +
-    '<div class="th-modal-header">' +
-    '<div class="th-modal-title-2"></div>' +
-    '<button type="button" class="th-modal-close-2" aria-label="关闭">&times;</button>' +
-    '</div>' +
-    '<div class="th-modal-body-2"></div>' +
-    '</div>';
-
-  ov.addEventListener('click', e => {
-    const target = e.target as HTMLElement | null;
-    if (target === ov && !ov.classList.contains('th-phone-overlay')) {
-      closeModal2Standalone();
-    } else if (target?.closest('.th-modal-close-2')) {
-      closeModal2Standalone();
+  // 2. 二级弹窗与世界平板宿主 (.th-modal-overlay-2)
+  if (!overlay2El?.isConnected) {
+    const existing2 = __doc.querySelector<HTMLDivElement>('.th-modal-overlay-2[data-th-portal="1"]');
+    if (existing2) {
+      overlay2El = existing2;
+    } else {
+      const ov2 = __doc.createElement('div');
+      ov2.className = 'th-modal-overlay-2';
+      ov2.setAttribute('data-th-portal', '1');
+      ov2.setAttribute('data-th-owner', _wrapperId);
+      ov2.setAttribute('data-dtc-standalone-world', '1');
+      ov2.style.display = 'none';
+      ov2.innerHTML =
+        '<div class="th-modal th-modal-2" role="dialog" aria-modal="true" tabindex="-1">' +
+        '<div class="th-modal-header">' +
+        '<div class="th-modal-title-2"></div>' +
+        '<button type="button" class="th-modal-close-2" aria-label="关闭">&times;</button>' +
+        '</div>' +
+        '<div class="th-modal-body-2"></div>' +
+        '</div>';
+      ov2.addEventListener('click', e => {
+        const target = e.target as HTMLElement | null;
+        if (target === ov2 && !ov2.classList.contains('th-phone-overlay')) {
+          closeModal2Standalone();
+        } else if (target?.closest('.th-modal-close-2')) {
+          closeModal2Standalone();
+        }
+      });
+      __body.appendChild(ov2);
+      overlay2El = ov2;
     }
-  });
-  __body.appendChild(ov);
-  overlay2El = ov;
+  }
 
-  const imgOv = __doc.createElement('div');
-  imgOv.className = 'th-image-overlay';
-  imgOv.setAttribute('data-th-portal', '1');
-  imgOv.setAttribute('data-th-owner', _wrapperId);
-  imgOv.setAttribute('data-dtc-standalone-world', '1');
-  imgOv.style.display = 'none';
-  imgOv.innerHTML = '<img class="th-image-full" alt="" />';
-  imgOv.addEventListener('click', () => {
-    imgOv.style.display = 'none';
-  });
-  __body.appendChild(imgOv);
-  imgOverlayEl = imgOv;
+  // 3. 图片灯箱宿主 (.th-image-overlay)
+  if (!imgOverlayEl?.isConnected) {
+    const existingImg = __doc.querySelector<HTMLDivElement>('.th-image-overlay[data-th-portal="1"]');
+    if (existingImg) {
+      imgOverlayEl = existingImg;
+    } else {
+      const imgOv = __doc.createElement('div');
+      imgOv.className = 'th-image-overlay';
+      imgOv.setAttribute('data-th-portal', '1');
+      imgOv.setAttribute('data-th-owner', _wrapperId);
+      imgOv.setAttribute('data-dtc-standalone-world', '1');
+      imgOv.style.display = 'none';
+      imgOv.innerHTML = '<img class="th-image-full" alt="" />';
+      imgOv.addEventListener('click', () => {
+        imgOv.style.display = 'none';
+      });
+      __body.appendChild(imgOv);
+      imgOverlayEl = imgOv;
+    }
+  }
 
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return;
-    if (imgOverlayEl && imgOverlayEl.style.display !== 'none') {
-      imgOverlayEl.style.display = 'none';
-      e.stopPropagation();
-      return;
-    }
-    if (overlay2El && overlay2El.style.display !== 'none') {
-      closeModal2Standalone();
-      e.stopPropagation();
-    }
-  };
-  __doc.addEventListener('keydown', onKey, true);
-  keydownCleanup = () => __doc.removeEventListener('keydown', onKey, true);
+  if (!keydownCleanup) {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (imgOverlayEl && imgOverlayEl.style.display !== 'none') {
+        imgOverlayEl.style.display = 'none';
+        e.stopPropagation();
+        return;
+      }
+      if (overlay2El && overlay2El.style.display !== 'none') {
+        closeModal2Standalone();
+        e.stopPropagation();
+        return;
+      }
+      if (overlay1El && overlay1El.style.display !== 'none') {
+        closeModal1Standalone();
+        e.stopPropagation();
+      }
+    };
+    __doc.addEventListener('keydown', onKey, true);
+    keydownCleanup = () => __doc.removeEventListener('keydown', onKey, true);
+  }
+}
+
+function openModal1Standalone(t: string, b: string): void {
+  ensureModalHostDom();
+  const overlay = qs<HTMLElement>('.th-modal-overlay') || overlay1El;
+  if (!overlay) return;
+  const titleEl = overlay.querySelector<HTMLElement>('.th-modal-title');
+  const bodyEl = overlay.querySelector<HTMLElement>('.th-modal-body');
+  const modal1 = overlay.querySelector<HTMLElement>('.th-modal');
+  if (titleEl) titleEl.innerHTML = t;
+  if (bodyEl) bodyEl.innerHTML = b;
+  if (modal1) resetModalGeometry(modal1);
+  overlay.style.display = 'flex';
+}
+
+function closeModal1Standalone(): void {
+  const overlay = qs<HTMLElement>('.th-modal-overlay') || overlay1El;
+  if (!overlay) return;
+  overlay.style.display = 'none';
+  const titleEl = overlay.querySelector<HTMLElement>('.th-modal-title');
+  const bodyEl = overlay.querySelector<HTMLElement>('.th-modal-body');
+  const modal1 = overlay.querySelector<HTMLElement>('.th-modal');
+  if (titleEl) titleEl.innerHTML = '';
+  if (bodyEl) bodyEl.innerHTML = '';
+  if (modal1) resetModalGeometry(modal1);
 }
 
 function syncCenterShell(modal2: HTMLElement | null, nav?: CenterNav): void {
@@ -326,6 +389,7 @@ function openModal2Standalone(t: string, b: string, opts?: OpenModal2Opts): void
   const modal2 = overlay.querySelector<HTMLElement>('.th-modal-2');
   if (titleEl) titleEl.innerHTML = t;
   if (bodyEl) bodyEl.innerHTML = b;
+  if (modal2 && !opts?.replace && !modal2Restoring) resetModalGeometry(modal2);
   syncCenterShell(modal2, opts?.nav);
   if (modal2) {
     modal2.style.maxWidth = opts?.nav ? '' : opts?.maxWidth || '';
@@ -387,6 +451,7 @@ function closeModal2Standalone(): void {
     if (titleEl) titleEl.innerHTML = '';
     if (bodyEl) bodyEl.innerHTML = '';
     if (modal2) {
+      resetModalGeometry(modal2);
       modal2.style.maxWidth = '';
       modal2.removeAttribute('data-wtheme');
       modal2.classList.remove('th-phone-host', 'th-center', 'th-map-host');
@@ -419,75 +484,178 @@ function showImageStandalone(u: string): void {
   imgOverlayEl.style.display = 'flex';
 }
 
+function parseOwnerPath(ownerPath: string): { name: string; isUser: boolean } {
+  if (ownerPath.startsWith('NPC.')) return { name: ownerPath.slice(4), isUser: false };
+  return { name: ownerPath, isUser: true };
+}
+
 function installStandaloneBridge(): void {
   if (isV1AlreadyMounted()) return;
   const root = getRoot() as any;
 
   registerStatusBarBridge({
-    openModal: (t, b) => openModal2Standalone(t, b),
-    closeModal: () => closeModal2Standalone(),
+    openModal: openModal1Standalone,
+    closeModal: closeModal1Standalone,
     openModal2: openModal2Standalone,
     closeModal2: closeModal2Standalone,
     closeAllModal2: closeAllModal2Standalone,
     showImage: showImageStandalone,
-    getCurrentStatusData: readStatData,
-    getUserKey: resolveUserKey,
-    getUN: resolveUserKey,
-    saveData: writeStatData,
+    getCurrentStatusData: readRawStatData,
+    getUserKey: resolveStatUserKey,
+    getUN: resolveStatUserKey,
+    saveData: d => {
+      const ok = saveRawStatData(d, 'v1-suite');
+      if (ok) refreshCallback?.();
+      return ok;
+    },
     renderCurrent: () => refreshCallback?.(),
     getStatusEditMode: () => false,
     toggleStatusEditMode: () => false,
-    deleteStatEntry: async () => false,
-    commitAdd: () => false,
-    toggleClothingField: () => {},
-    getDefaultEntry: () => ({}),
+    deleteStatEntry: async (editPath: string, displayName: string) => {
+      const parts = editPath.split('.');
+      const kindMap: Record<string, AddKind> = {
+        状态: 'status',
+        当前穿着衣物: 'clothing',
+        拥有物品: 'item',
+        拥有技能: 'skill',
+      };
+      const secIdx = parts.findIndex(p => p in kindMap);
+      if (secIdx < 0) return false;
+      const isNpc = parts[0] === 'NPC';
+      const actorName = isNpc ? parts[1] : parts[0];
+      const ok = deleteActorEntryLive(actorName, !isNpc, kindMap[parts[secIdx]], displayName || parts[parts.length - 1]);
+      if (ok) refreshCallback?.();
+      return ok;
+    },
+    commitAdd: (basePath: string, name: string, payload: Record<string, any>) => {
+      const parts = basePath.split('.');
+      const kindMap: Record<string, AddKind> = {
+        状态: 'status',
+        当前穿着衣物: 'clothing',
+        拥有物品: 'item',
+        拥有技能: 'skill',
+      };
+      const sec = parts[parts.length - 1];
+      if (!(sec in kindMap)) return false;
+      const isNpc = parts[0] === 'NPC';
+      const actorName = isNpc ? parts[1] : parts[0];
+      const ok = addActorEntryLive(actorName, !isNpc, kindMap[sec], name, payload);
+      if (ok) refreshCallback?.();
+      return ok;
+    },
+    toggleClothingField: (ownerPath: string, clothingName: string, field: '穿着情况' | '破损状态') => {
+      const { name, isUser } = parseOwnerPath(ownerPath);
+      if (toggleClothingFieldLive(name, isUser, clothingName, field)) refreshCallback?.();
+    },
+    getDefaultEntry: (kind: AddKind) => getDefaultEditableEntry(kind),
     getAvatarImages: readAvatarImages,
     getAvatarFullUrl: resolveFullUrl,
     getAvatarColor: (_name, idx) => AVATAR_PALETTE[Math.abs(idx) % AVATAR_PALETTE.length],
-    deleteAvatar: () => {},
+    deleteAvatar: (t: string) => {
+      if (saveCustomAvatarLive(t, '')) refreshCallback?.();
+    },
     setUploadingTarget: () => {},
     getNPCGallery: () => [],
     deleteNPCGalleryImage: () => {},
-    toggleNpcPresence: () => {},
+    toggleNpcPresence: (npcName: string) => {
+      if (toggleNpcPresenceLive(npcName)) refreshCallback?.();
+    },
     getDotCls: () => 'th-dot-neutral',
-    attrPct: v => Math.max(0, Math.min(100, Math.round((Number(v) || 0)))),
+    attrPct: v => Math.max(0, Math.min(100, Math.round(Number(v) || 0))),
     openClothingListModal: () => {},
     bindBlockHoverAndClick: () => {},
-    getCurrentFilterTag: () => null,
-    setCurrentFilterTag: () => {},
-    getCurrentlyCollapsed: () => ({}),
-    setCurrentlyCollapsed: () => {},
+    getCurrentFilterTag: () => currentFilterTag,
+    setCurrentFilterTag: v => {
+      currentFilterTag = v;
+    },
+    getCurrentlyCollapsed: () => currentlyCollapsed,
+    setCurrentlyCollapsed: v => {
+      currentlyCollapsed = v || {};
+    },
   });
 
   if (root && !root.__thStatusBarData) {
     root.__thStatusBarData = {
-      getCurrentData: readStatData,
-      getUser: (d: Record<string, any>) => d?.[resolveUserKey(d)] || {},
-      getUN: resolveUserKey,
+      getCurrentData: readRawStatData,
+      getUser: (d: Record<string, any>) => d?.[resolveStatUserKey(d)] || {},
+      getUN: resolveStatUserKey,
       getAvatarImages: readAvatarImages,
     };
   }
 }
 
-export function openStandaloneWorldTablet(onRefresh?: () => void): void {
+function ensureBootstrapped(onRefresh?: () => void): void {
   if (onRefresh) refreshCallback = onRefresh;
+  if (bootstrapped) return;
+  ensureStylesInjected();
+  ensureModalHostDom();
+  installStandaloneBridge();
+  try {
+    initUiKit();
+  } catch {
+    /* ignore */
+  }
+  try {
+    initModalResizeControls();
+  } catch {
+    /* ignore */
+  }
+  try {
+    startActivationMonitor();
+  } catch {
+    /* ignore */
+  }
+  bootstrapped = true;
+}
+
+export function openStandaloneWorldTablet(onRefresh?: () => void): void {
   const root = getRoot() as any;
   if (isV1AlreadyMounted() && typeof root?.__th_world_app__?.openWorldApp === 'function') {
     root.__th_world_app__.openWorldApp();
     return;
   }
-  if (!bootstrapped) {
-    ensureStylesInjected();
-    ensureModalHostDom();
-    installStandaloneBridge();
-    try {
-      initUiKit();
-    } catch {
-      /* ignore */
-    }
-    bootstrapped = true;
-  }
+  ensureBootstrapped(onRefresh);
   openWorldApp();
+}
+
+export function openStandaloneV1Module(mod: StandaloneV1SuiteModule, onRefresh?: () => void): void {
+  if (mod === 'world') {
+    openStandaloneWorldTablet(onRefresh);
+    return;
+  }
+  ensureBootstrapped(onRefresh);
+  switch (mod) {
+    case 'locations':
+      openLocationsModal();
+      break;
+    case 'events':
+      openEventsModal();
+      break;
+    case 'dlcs':
+      openDlcsModal();
+      break;
+    case 'stash':
+      void openStashModal();
+      break;
+    case 'summarize':
+      openAiSummarize();
+      break;
+    case 'activation':
+      openActivationMonitor();
+      break;
+    case 'init':
+      void openInitManager();
+      break;
+    case 'api':
+      openApiSettings();
+      break;
+    case 'prompts':
+      openPromptSettings();
+      break;
+    case 'wb-inspector':
+      void openWorldbookInspectorModal();
+      break;
+  }
 }
 
 export function disposeStandaloneWorldTablet(): void {
@@ -495,6 +663,17 @@ export function disposeStandaloneWorldTablet(): void {
   bootstrapped = false;
   try {
     closeAllModal2Standalone();
+    closeModal1Standalone();
+  } catch {
+    /* ignore */
+  }
+  try {
+    stopActivationMonitor();
+  } catch {
+    /* ignore */
+  }
+  try {
+    disposeModalResize();
   } catch {
     /* ignore */
   }
@@ -515,13 +694,11 @@ export function disposeStandaloneWorldTablet(): void {
   }
   keydownCleanup?.();
   keydownCleanup = null;
-  if (overlay2El?.getAttribute('data-dtc-standalone-world') === '1') {
-    overlay2El.remove();
-  }
-  if (imgOverlayEl?.getAttribute('data-dtc-standalone-world') === '1') {
-    imgOverlayEl.remove();
-  }
+  if (overlay1El?.getAttribute('data-dtc-standalone-world') === '1') overlay1El.remove();
+  if (overlay2El?.getAttribute('data-dtc-standalone-world') === '1') overlay2El.remove();
+  if (imgOverlayEl?.getAttribute('data-dtc-standalone-world') === '1') imgOverlayEl.remove();
   injectedStyleEl?.remove();
+  overlay1El = null;
   overlay2El = null;
   imgOverlayEl = null;
   injectedStyleEl = null;

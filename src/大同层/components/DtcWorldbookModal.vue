@@ -7,11 +7,12 @@
     aria-label="世界书触发与 NSFW 防爆控台"
     @pointerdown.self="$emit('close')"
   >
-    <div class="dtc-wb-dialog">
+    <div ref="dialogRef" class="dtc-wb-dialog" :style="dialogStyle">
       <div class="dtc-wb-shine" aria-hidden="true"></div>
+      <DtcWindowHandles @resize="startResize" />
 
       <!-- 顶栏 -->
-      <header class="dtc-wb-head">
+      <header class="dtc-wb-head" @pointerdown="startDrag" @dblclick="resetGeometry">
         <div class="dtc-wb-brand">
           <span class="dtc-wb-crest"><DtcIcon name="scroll" :size="15" /></span>
           <div>
@@ -37,6 +38,10 @@
           <button id="dtc-wb-refresh" type="button" class="dtc-wb-pill" :disabled="busy" @click="loadEntries">
             <DtcIcon name="reset" :size="13" />
             <span>刷新</span>
+          </button>
+
+          <button type="button" class="dtc-wb-close" :title="maximized ? '还原窗口' : '最大化'" @click="toggleMaximize">
+            <DtcIcon name="expand" :size="14" />
           </button>
 
           <button id="dtc-wb-close" type="button" class="dtc-wb-close" aria-label="关闭世界书控台" @click="$emit('close')">
@@ -142,31 +147,70 @@
         <div v-else-if="!visibleEntries.length" class="dtc-wb-empty">当前筛选条件下暂无匹配条目</div>
 
         <div v-else class="dtc-wb-grid">
-          <button
+          <div
             v-for="item in visibleEntries"
             :key="item.uid"
-            type="button"
             class="dtc-wb-card"
             :class="{ on: item.enabled, blue: item.isConstant, linked: item.linked }"
-            :disabled="busy"
-            @click="toggleSingleEntry(item)"
           >
-            <div class="dtc-wc-top">
-              <span class="dtc-wc-dot" :class="item.isConstant ? 'blue' : item.enabled ? 'green' : 'off'"></span>
-              <strong class="dtc-wc-name" :title="item.name">{{ item.shortName }}</strong>
-              <span v-if="item.linked" class="dtc-wc-tag">联动</span>
-              <span class="dtc-wc-state">{{ item.enabled ? '已开' : '已关' }}</span>
-            </div>
-            <div class="dtc-wc-meta">
-              <span v-if="item.keywords.length" class="dtc-wc-keys" :title="item.keywords.join('、')">
-                词：{{ item.keywords.slice(0, 3).join(' · ') }}
-              </span>
-              <span v-else class="dtc-wc-keys">{{ item.isConstant ? '蓝灯常驻策略' : '无触发词' }}</span>
-              <em>{{ item.chars }} 字</em>
-            </div>
-          </button>
+            <button
+              type="button"
+              class="dtc-wb-card-main"
+              :disabled="busy"
+              @click="toggleSingleEntry(item)"
+            >
+              <div class="dtc-wc-top">
+                <span class="dtc-wc-dot" :class="item.isConstant ? 'blue' : item.enabled ? 'green' : 'off'"></span>
+                <strong class="dtc-wc-name" :title="item.name">{{ item.shortName }}</strong>
+                <span v-if="item.linked" class="dtc-wc-tag">联动置顶</span>
+                <span class="dtc-wc-state">{{ item.enabled ? '已开' : '已关' }}</span>
+              </div>
+              <div class="dtc-wc-meta">
+                <span v-if="item.keywords.length" class="dtc-wc-keys" :title="item.keywords.join('、')">
+                  词：{{ item.keywords.slice(0, 3).join(' · ') }}
+                </span>
+                <span v-else class="dtc-wc-keys">{{ item.isConstant ? '蓝灯常驻策略' : '无触发词' }}</span>
+                <em>{{ item.chars }} 字</em>
+              </div>
+            </button>
+            <button
+              type="button"
+              class="dtc-wb-inspect-btn"
+              title="查看或编辑该条目正文与关键词"
+              @click.stop="openEntryEditor(item)"
+            >
+              <DtcIcon name="eye" :size="12" />
+            </button>
+          </div>
         </div>
       </section>
+
+      <!-- 行内条目正文检视与编辑弹层 -->
+      <div v-if="editingEntry" class="dtc-wb-edit-mask" @pointerdown.self="editingEntry = null">
+        <div class="dtc-wb-edit-box">
+          <header class="dtc-wbe-head">
+            <strong>{{ editingEntry.name }}</strong>
+            <span>{{ editingEntry.content.length }} 字</span>
+            <button type="button" class="dtc-wb-close" @click="editingEntry = null">
+              <DtcIcon name="close" :size="15" />
+            </button>
+          </header>
+          <div class="dtc-wbe-body">
+            <label class="dtc-wbe-lab">
+              <span>触发关键词（逗号分隔）</span>
+              <input v-model="editingEntry.keysText" type="text" />
+            </label>
+            <label class="dtc-wbe-lab grow">
+              <span>世界书正文内容</span>
+              <textarea v-model="editingEntry.content" rows="12"></textarea>
+            </label>
+          </div>
+          <footer class="dtc-wbe-foot">
+            <button type="button" class="dtc-wb-act" @click="editingEntry = null">取消</button>
+            <button type="button" class="dtc-wb-act primary" :disabled="busy" @click="saveEditedEntry">写回世界书</button>
+          </footer>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -174,6 +218,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DtcIcon from './DtcIcon.vue';
+import DtcWindowHandles from './DtcWindowHandles.vue';
+import { useModalWindow } from '../lib/modal-window';
 import {
   allRegionGeo,
   clearEntryCache,
@@ -223,6 +269,12 @@ const emit = defineEmits<{
 }>();
 
 const activeTab = ref<TabId>(props.initialTab || 'locations');
+const dialogRef = ref<HTMLElement | null>(null);
+const { dialogStyle, maximized, startDrag, startResize, toggleMaximize, resetGeometry } = useModalWindow(dialogRef, {
+  minW: 540,
+  minH: 400,
+});
+const editingEntry = ref<{ name: string; keysText: string; content: string } | null>(null);
 const query = ref('');
 const onlyEnabled = ref(false);
 const regionFilter = ref('all');
@@ -296,6 +348,9 @@ const enabledLocationCores = computed(() => {
     const nm = String(e.name || '');
     if (nm.startsWith('[地点]')) {
       const c = nm.replace(/^\[地点\]/, '').replace(/^[^_]+_/, '').trim();
+      if (c.length >= 2) cores.push(c);
+    } else if (/^\[历法\]\d{2}月_/.test(nm) || nm.startsWith('[事件]节日_')) {
+      const c = nm.replace(/^\[历法\]\d{2}月_/, '').replace(/^\[事件\]节日_/, '').trim();
       if (c.length >= 2) cores.push(c);
     }
   }
@@ -384,6 +439,40 @@ const visibleEntries = computed(() => {
     return a.shortName.localeCompare(b.shortName, 'zh-Hans-CN');
   });
 });
+
+function openEntryEditor(item: WbItemView) {
+  const raw = rawEntries.value.find(e => String(e.name || '') === item.name);
+  if (!raw) return;
+  editingEntry.value = {
+    name: item.name,
+    keysText: getKeywords(raw).join(', '),
+    content: String(raw.content || ''),
+  };
+}
+
+async function saveEditedEntry() {
+  if (!editingEntry.value) return;
+  const target = editingEntry.value;
+  const nextKeys = target.keysText
+    .split(/[,，、\n]/)
+    .map(s => s.trim())
+    .filter(Boolean);
+  await mutateEntries(
+    entries => {
+      const hit = entries.find(e => String(e.name || '') === target.name);
+      if (!hit) return 0;
+      hit.content = target.content;
+      if ((hit as any).strategy && typeof (hit as any).strategy === 'object') {
+        (hit as any).strategy.keys = nextKeys;
+      } else {
+        (hit as any).keys = nextKeys;
+      }
+      return 1;
+    },
+    () => `已保存世界书条目「${target.name}」`,
+  );
+  editingEntry.value = null;
+}
 
 function formatChars(n: number): string {
   return n >= 10000 ? `${(n / 10000).toFixed(1)}万` : String(n);
@@ -560,6 +649,47 @@ onBeforeUnmount(() => {
 .dtc-wb-head {
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 13px 18px; border-bottom: 1px solid var(--dtc-gold-line); background: var(--dtc-card-bg);
+  cursor: move; user-select: none;
+}
+.dtc-wb-card { display: flex; align-items: stretch; padding: 0; overflow: hidden; }
+.dtc-wb-card-main {
+  flex: 1; min-width: 0; border: none; background: transparent; color: inherit;
+  padding: 10px 11px; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 5px;
+}
+.dtc-wb-inspect-btn {
+  flex: none; width: 30px; border: none; border-left: 1px solid var(--dtc-line);
+  background: transparent; color: var(--dtc-muted); display: grid; place-items: center; cursor: pointer;
+}
+.dtc-wb-inspect-btn:hover { background: var(--dtc-gold-soft); color: var(--dtc-gold-hi); }
+
+.dtc-wb-edit-mask {
+  position: absolute; inset: 0; z-index: 25; background: rgba(8, 5, 14, 0.72);
+  display: grid; place-items: center; padding: 18px;
+}
+.dtc-wb-edit-box {
+  width: min(640px, 94%); max-height: 86%; border-radius: 14px;
+  border: 1px solid var(--dtc-gold-line); background: var(--dtc-surface);
+  display: flex; flex-direction: column; overflow: hidden; box-shadow: var(--dtc-shadow-lg);
+}
+.dtc-wbe-head {
+  display: flex; align-items: center; gap: 10px; padding: 12px 15px;
+  border-bottom: 1px solid var(--dtc-line); background: var(--dtc-card-bg);
+}
+.dtc-wbe-head strong { margin-right: auto; font-size: 13.5px; color: var(--dtc-gold-hi); }
+.dtc-wbe-head span { font-size: 11px; color: var(--dtc-muted); font-family: var(--dtc-font-num); }
+.dtc-wbe-body { flex: 1; min-height: 0; padding: 14px 15px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+.dtc-wbe-lab { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: var(--dtc-gold); }
+.dtc-wbe-lab.grow { flex: 1; }
+.dtc-wbe-lab input,
+.dtc-wbe-lab textarea {
+  width: 100%; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--dtc-gold-line); background: var(--dtc-surface-2);
+  color: var(--dtc-ink); font-size: 12.5px; font-family: inherit;
+}
+.dtc-wbe-lab textarea { flex: 1; min-height: 200px; line-height: 1.65; resize: vertical; }
+.dtc-wbe-foot {
+  display: flex; justify-content: flex-end; gap: 8px; padding: 10px 15px;
+  border-top: 1px solid var(--dtc-line); background: var(--dtc-surface-2);
 }
 .dtc-wb-brand { display: flex; align-items: center; gap: 10px; }
 .dtc-wb-crest {

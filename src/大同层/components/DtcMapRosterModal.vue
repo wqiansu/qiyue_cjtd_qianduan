@@ -7,11 +7,12 @@
     aria-label="云海名册与舆图总览"
     @pointerdown.self="$emit('close')"
   >
-    <div class="dtc-mp-dialog">
+    <div ref="dialogRef" class="dtc-mp-dialog" :style="dialogStyle">
       <div class="dtc-mp-shine" aria-hidden="true"></div>
+      <DtcWindowHandles @resize="startResize" />
 
       <!-- 顶栏 -->
-      <header class="dtc-mp-head">
+      <header class="dtc-mp-head" @pointerdown="startDrag" @dblclick="resetGeometry">
         <div class="dtc-mp-brand">
           <span class="dtc-mp-crest"><DtcIcon name="map" :size="15" /></span>
           <div>
@@ -47,9 +48,14 @@
           </button>
         </nav>
 
-        <button id="dtc-mp-close" type="button" class="dtc-mp-close" aria-label="关闭云海名册" @click="$emit('close')">
-          <DtcIcon name="close" :size="17" />
-        </button>
+        <div class="dtc-mp-hacts">
+          <button type="button" class="dtc-mp-close" :title="maximized ? '还原窗口' : '最大化'" @click="toggleMaximize">
+            <DtcIcon name="expand" :size="14" />
+          </button>
+          <button id="dtc-mp-close" type="button" class="dtc-mp-close" aria-label="关闭云海名册" @click="$emit('close')">
+            <DtcIcon name="close" :size="17" />
+          </button>
+        </div>
       </header>
 
       <!-- 视图 A：九域名册（默认） -->
@@ -163,6 +169,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DtcIcon from './DtcIcon.vue';
+import DtcWindowHandles from './DtcWindowHandles.vue';
+import { useModalWindow } from '../lib/modal-window';
 import {
   allRegionGeo,
   appendToInputDraft,
@@ -181,6 +189,12 @@ import { pushDtcNotice } from '../lib/notice-bus';
 
 const props = defineProps<{ snapshot: WorldSnapshot }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
+
+const dialogRef = ref<HTMLElement | null>(null);
+const { dialogStyle, maximized, startDrag, startResize, toggleMaximize, resetGeometry } = useModalWindow(dialogRef, {
+  minW: 520,
+  minH: 400,
+});
 
 const viewMode = ref<'roster' | 'atlas'>('roster');
 const selectedRegionId = ref<string>('all');
@@ -324,7 +338,9 @@ onBeforeUnmount(() => {
 .dtc-mp-head {
   flex: none; display: flex; align-items: center; gap: 14px;
   padding: 13px 18px; border-bottom: 1px solid var(--dtc-gold-line); background: var(--dtc-card-bg);
+  cursor: move; user-select: none;
 }
+.dtc-mp-hacts { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .dtc-mp-brand { display: flex; align-items: center; gap: 10px; }
 .dtc-mp-crest {
   width: 34px; height: 34px;

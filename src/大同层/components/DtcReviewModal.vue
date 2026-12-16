@@ -7,11 +7,12 @@
     aria-label="变量审核与历史快照中心"
     @pointerdown.self="$emit('close')"
   >
-    <div class="dtc-rv-dialog">
+    <div ref="dialogRef" class="dtc-rv-dialog" :style="dialogStyle">
       <div class="dtc-rv-shine" aria-hidden="true"></div>
+      <DtcWindowHandles @resize="startResize" />
 
       <!-- 顶栏 -->
-      <header class="dtc-rv-head">
+      <header class="dtc-rv-head" @pointerdown="startDrag" @dblclick="resetGeometry">
         <div class="dtc-rv-brand">
           <span class="dtc-rv-crest"><DtcIcon name="bell" :size="15" /></span>
           <div>
@@ -47,9 +48,14 @@
           </button>
         </nav>
 
-        <button id="dtc-rv-close" type="button" class="dtc-rv-close" aria-label="关闭变量审核中心" @click="$emit('close')">
-          <DtcIcon name="close" :size="17" />
-        </button>
+        <div class="dtc-rv-hacts">
+          <button type="button" class="dtc-rv-close" :title="maximized ? '还原窗口' : '最大化'" @click="toggleMaximize">
+            <DtcIcon name="expand" :size="14" />
+          </button>
+          <button id="dtc-rv-close" type="button" class="dtc-rv-close" aria-label="关闭变量审核中心" @click="$emit('close')">
+            <DtcIcon name="close" :size="17" />
+          </button>
+        </div>
       </header>
 
       <!-- 待审变更列表 -->
@@ -203,6 +209,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DtcIcon from './DtcIcon.vue';
+import DtcWindowHandles from './DtcWindowHandles.vue';
+import { useModalWindow } from '../lib/modal-window';
 import {
   applyReviewItem,
   approveAllPending,
@@ -222,6 +230,12 @@ const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'changed'): void;
 }>();
+
+const dialogRef = ref<HTMLElement | null>(null);
+const { dialogStyle, maximized, startDrag, startResize, toggleMaximize, resetGeometry } = useModalWindow(dialogRef, {
+  minW: 480,
+  minH: 360,
+});
 
 const activeTab = ref<'pending' | 'snapshots'>('pending');
 const query = ref('');
@@ -461,7 +475,10 @@ onBeforeUnmount(() => {
   padding: 14px 18px;
   border-bottom: 1px solid var(--dtc-gold-line);
   background: var(--dtc-card-bg);
+  cursor: move;
+  user-select: none;
 }
+.dtc-rv-hacts { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .dtc-rv-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .dtc-rv-crest {
   width: 34px; height: 34px;
