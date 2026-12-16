@@ -145,7 +145,7 @@ $(() => {
         if (!nodes.length) return;
         const targetStyle = ensureAsyncStyle();
         for (const node of nodes) {
-          const css = (node.textContent || '').replace(/\uFEFF/g, '');
+          const css = (node.textContent || '').split(String.fromCharCode(0xfeff)).join('');
           if (css.trim()) targetStyle.appendChild(parentDoc.createTextNode(`\n${css}`));
           try {
             node.remove();

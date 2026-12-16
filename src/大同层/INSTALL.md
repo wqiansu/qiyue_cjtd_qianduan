@@ -20,13 +20,13 @@ import 'https://wqiansu.github.io/qiyue_cjtd_qianduan/loader.js';
 若希望固定使用某一具体版本，可直接粘贴对应 tag 地址：
 
 ```js
-import 'https://testingcf.jsdelivr.net/gh/wqiansu/qiyue_cjtd_qianduan@v1.0.0/release/datongceng/fullscreen.mjs';
+import 'https://testingcf.jsdelivr.net/gh/wqiansu/qiyue_cjtd_qianduan@v1.0.1/release/datongceng/fullscreen.mjs';
 ```
 
 海外或备用节点：
 
 ```js
-import 'https://cdn.jsdelivr.net/gh/wqiansu/qiyue_cjtd_qianduan@v1.0.0/release/datongceng/fullscreen.mjs';
+import 'https://cdn.jsdelivr.net/gh/wqiansu/qiyue_cjtd_qianduan@v1.0.1/release/datongceng/fullscreen.mjs';
 ```
 
 ---

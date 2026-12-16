@@ -57,6 +57,14 @@ check(
 if (fs.existsSync(offlineBundle)) {
   const content = fs.readFileSync(offlineBundle, 'utf-8');
   check(!content.includes('\uFEFF'), 'dist/大同层/index.js 无 UTF-8 BOM', 'dist/大同层/index.js 含 UTF-8 BOM');
+  try {
+    execFileSync(process.execPath, ['--check', offlineBundle], { stdio: 'pipe' });
+    console.log('[PASS] dist/大同层/index.js Node 语法检查通过');
+  } catch (err) {
+    const msg = `dist/大同层/index.js 语法校验失败：${err.message}`;
+    console.error(`[FAIL] ${msg}`);
+    failures.push(msg);
+  }
 }
 
 // 2. 外链分包产物（纯英文路径 + ESM chunk 分包）
@@ -88,14 +96,27 @@ check(
 
 let cdnHasBom = false;
 let cdnHasLocalhost = false;
+const cdnSyntaxFails = [];
 for (const f of cdnFiles) {
   if (!/\.(m?js|css)$/.test(f)) continue;
   const txt = fs.readFileSync(f, 'utf-8');
   if (txt.includes('\uFEFF')) cdnHasBom = true;
   if (/localhost:5500|127\.0\.0\.1:5500/i.test(txt)) cdnHasLocalhost = true;
+  if (/\.m?js$/.test(f)) {
+    try {
+      execFileSync(process.execPath, ['--check', f], { stdio: 'pipe' });
+    } catch (err) {
+      cdnSyntaxFails.push(`${path.basename(f)}: ${err.message}`);
+    }
+  }
 }
 check(!cdnHasBom, 'release/datongceng/ 全部产物无 UTF-8 BOM', 'release/datongceng/ 产物包含 UTF-8 BOM');
 check(!cdnHasLocalhost, 'release/datongceng/ 无本地调试地址残留', 'release/datongceng/ 残留 localhost:5500 / 127.0.0.1:5500');
+check(
+  cdnSyntaxFails.length === 0,
+  `release/datongceng/ 全部 ${cdnFiles.filter(f => /\.m?js$/.test(f)).length} 个 JS/MJS 产物 Node 语法检查通过`,
+  `release/datongceng/ 存在语法错误：${cdnSyntaxFails.join('; ')}`,
+);
 
 // 3. 根目录 loader.js
 const loaderFile = path.join(root, 'loader.js');
