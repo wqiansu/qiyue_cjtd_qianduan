@@ -17,17 +17,22 @@ export type TimeOfDay = 'dawn' | 'day' | 'dusk' | 'night';
 
 const LS_AUTO_ENTER = 'dtc_auto_enter_theater_v1';
 const LS_THEME_PREF = 'dtc_theme_pref_v2';
+const LS_PURE_READING = 'dtc_pure_reading_v1';
 
 export type HostShellController = {
   parentWin: Window;
   parentDoc: Document;
   applyMode: (mode: ShellMode) => void;
   setShowStTopbar: (on: boolean) => void;
+  setPureReading: (on: boolean) => void;
+  getPureReading: () => boolean;
   setThemePref: (pref: ThemePref, timeOfDay?: TimeOfDay) => void;
   setTimeOfDay: (time: TimeOfDay) => void;
   getAutoEnter: () => boolean;
   setAutoEnter: (v: boolean) => void;
   getThemePref: () => ThemePref;
+  scrollChatToTop: () => void;
+  scrollChatToBottom: () => void;
   dispose: () => void;
 };
 
@@ -90,6 +95,7 @@ export function createHostShell(): HostShellController {
 
   let currentMode: ShellMode = 'native';
   let showStTopbar = false;
+  let pureReading = readPureReading();
   let currentTime: TimeOfDay = 'day';
   let themePref: ThemePref = readThemePref();
 
@@ -113,6 +119,14 @@ export function createHostShell(): HostShellController {
       /* ignore */
     }
     return 'dark';
+  }
+
+  function readPureReading(): boolean {
+    try {
+      return storage()?.getItem(LS_PURE_READING) === '1';
+    } catch {
+      return false;
+    }
   }
 
   function syncTopHeight(): void {
@@ -141,11 +155,13 @@ export function createHostShell(): HostShellController {
   function syncLayoutVars(): void {
     const vw = parentWin.innerWidth || 1280;
     const narrow = vw < 960;
-    const leftW = currentMode !== 'theater' || narrow ? 0 : Math.min(404, Math.max(336, Math.round(vw * 0.32)));
+    const collapseLeft = currentMode !== 'theater' || narrow || pureReading;
+    const leftW = collapseLeft ? 0 : Math.min(404, Math.max(336, Math.round(vw * 0.32)));
     const rightW = currentMode !== 'theater' ? 0 : narrow ? 48 : 64;
     html.style.setProperty('--dtc-left-w', `${leftW}px`);
     html.style.setProperty('--dtc-right-w', `${rightW}px`);
     html.classList.toggle('dtc-narrow', narrow);
+    html.classList.toggle('dtc-pure-reading', currentMode === 'theater' && pureReading);
     syncTopHeight();
   }
 
@@ -202,6 +218,26 @@ export function createHostShell(): HostShellController {
     showStTopbar = !!on;
     html.classList.toggle('dtc-show-st-topbar', currentMode === 'theater' && showStTopbar);
     syncTopHeight();
+  }
+
+  function setPureReading(on: boolean): void {
+    pureReading = !!on;
+    try {
+      storage()?.setItem(LS_PURE_READING, pureReading ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+    syncLayoutVars();
+  }
+
+  function scrollChatToTop(): void {
+    const chat = parentDoc.getElementById('chat');
+    if (chat) chat.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function scrollChatToBottom(): void {
+    const chat = parentDoc.getElementById('chat');
+    if (chat) chat.scrollTo({ top: chat.scrollHeight, behavior: 'smooth' });
   }
 
   function setThemePref(pref: ThemePref, timeOfDay?: TimeOfDay): void {
@@ -276,11 +312,15 @@ export function createHostShell(): HostShellController {
     parentDoc,
     applyMode,
     setShowStTopbar,
+    setPureReading,
+    getPureReading: () => pureReading,
     setThemePref,
     setTimeOfDay,
     getAutoEnter,
     setAutoEnter,
     getThemePref: () => themePref,
+    scrollChatToTop,
+    scrollChatToBottom,
     dispose,
   };
 }

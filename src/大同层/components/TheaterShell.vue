@@ -26,14 +26,17 @@
       @toggle-auto-enter="onToggleAutoEnter"
     />
 
-    <!-- 3. 统一精雕 Galgame RP 剧场（零繁杂模式切换） -->
+    <!-- 3. 统一精雕 Galgame RP 剧场（100% 独立运行，不依赖旧版 V1 悬浮球） -->
     <template v-if="mode === 'theater'">
       <PortraitRail
+        ref="portraitRailRef"
         :snapshot="snapshot"
         :selected-key="effectiveActorKey"
         :local-gallery="localGallery"
+        :pinned="actorPinned"
         @select-actor="onSelectActor"
         @regrant-gallery="onRegrantGallery"
+        @toggle-pin="onTogglePin"
       />
 
       <AtmosphereHeader
@@ -41,10 +44,13 @@
         :review-pending="reviewPending"
         :region-notice="regionNotice"
         :theme-pref="themePref"
-        @open-review="onV1Action('review')"
+        :pure-reading="pureReading"
+        @open-review="openStandaloneModal('review')"
         @undo-region="onUndoRegion"
         @dismiss-region="onDismissRegion"
         @cycle-theme="cycleTheme"
+        @toggle-pure-reading="togglePureReading"
+        @select-actor="onSelectActor"
         @return-native="returnNative"
       />
 
@@ -59,13 +65,74 @@
         @toggle-inject="toggleInjectDrawer"
         @close-drawer="closeInjectDrawer"
         @resize-drawer="onResizeDrawer"
-        @v1-action="onV1Action"
+        @v1-action="onToolAction"
         @toggle-nsfw="onToggleNsfw"
         @toggle-st-topbar="toggleStTopbar"
         @cycle-theme="cycleTheme"
         @open-palette="paletteOpen = true"
         @open-cover="openCover"
         @return-native="returnNative"
+      />
+
+      <!-- 长对话快速楼层导航（轻盈悬浮于右侧浮翼下方） -->
+      <nav id="dtc-floor-nav" class="dtc-floor-nav" aria-label="剧情楼层快捷跳转">
+        <button
+          id="dtc-nav-top"
+          type="button"
+          class="dtc-fnav-btn"
+          title="回到首楼开篇"
+          @click="host.scrollChatToTop()"
+        >
+          <DtcIcon name="arrow-up" :size="14" />
+        </button>
+        <button
+          id="dtc-nav-bottom"
+          type="button"
+          class="dtc-fnav-btn"
+          title="直达最新楼层"
+          @click="host.scrollChatToBottom()"
+        >
+          <DtcIcon name="arrow-down" :size="14" />
+        </button>
+      </nav>
+
+      <!-- 按需懒加载独立模态框群（全与主容器同级挂载，规避 backdrop-filter 包含块限制） -->
+      <DtcReviewModal
+        v-if="activeModal === 'review'"
+        @close="activeModal = null"
+        @changed="refreshLiveState"
+      />
+
+      <DtcGalleryModal
+        v-if="activeModal === 'gallery'"
+        :extra-npc-names="allNpcNames"
+        @close="activeModal = null"
+        @updated="refreshLiveState"
+      />
+
+      <DtcWorldbookModal
+        v-if="activeModal === 'wb'"
+        :snapshot="snapshot"
+        :initial-tab="wbInitialTab"
+        @close="activeModal = null"
+        @nsfw-changed="nsfw = $event"
+      />
+
+      <DtcMapRosterModal
+        v-if="activeModal === 'map'"
+        :snapshot="snapshot"
+        @close="activeModal = null"
+      />
+
+      <DtcReadingSettingsModal
+        v-if="activeModal === 'reading'"
+        :prefs="readingPrefs"
+        :theme-pref="themePref"
+        :pure-reading="pureReading"
+        @close="activeModal = null"
+        @update-prefs="onUpdateReadingPrefs"
+        @set-theme="setThemeDirect"
+        @toggle-pure-reading="togglePureReading"
       />
 
       <CommandPalette
@@ -94,6 +161,22 @@ import type { PaletteCommand } from './CommandPalette.vue';
 const CommandPalette = defineAsyncComponent(
   () => import(/* webpackChunkName: "command-palette" */ './CommandPalette.vue'),
 );
+const DtcReviewModal = defineAsyncComponent(
+  () => import(/* webpackChunkName: "review-modal" */ './DtcReviewModal.vue'),
+);
+const DtcGalleryModal = defineAsyncComponent(
+  () => import(/* webpackChunkName: "gallery-modal" */ './DtcGalleryModal.vue'),
+);
+const DtcWorldbookModal = defineAsyncComponent(
+  () => import(/* webpackChunkName: "wb-console-modal" */ './DtcWorldbookModal.vue'),
+);
+const DtcMapRosterModal = defineAsyncComponent(
+  () => import(/* webpackChunkName: "map-roster-modal" */ './DtcMapRosterModal.vue'),
+);
+const DtcReadingSettingsModal = defineAsyncComponent(
+  () => import(/* webpackChunkName: "reading-settings" */ './DtcReadingSettingsModal.vue'),
+);
+
 import { pushDtcNotice } from '../lib/notice-bus';
 import {
   createHostShell,
@@ -103,17 +186,27 @@ import {
   type ThemePref,
 } from '../lib/host-shell';
 import {
+  applyReadingPrefs,
+  clearReadingPrefsFromDoc,
+  loadReadingPrefs,
+  saveReadingPrefs,
+  type ReadingPrefs,
+} from '../lib/reading-prefs';
+import {
   actorKey,
   dismissRegionNotice,
+  disposeStandaloneWorldTabletIfLoaded,
   getRegionNotice,
   getReviewPendingCount,
+  initStandaloneEngines,
   listAllActors,
+  openWorldTabletStandalone,
   readTheaterSnapshot,
   refreshNsfwState,
   regrantLocalPortraitPermission,
   subscribeTheaterUpdates,
+  syncStandaloneEnginesOnUpdate,
   toggleNsfwQuick,
-  triggerV1Panel,
   undoRegionNotice,
   worldField,
   type V1PanelAction,
@@ -121,18 +214,26 @@ import {
 import { disposeInjectV2Lifecycle, installInjectV2Lifecycle } from '../lib/inject-v2-store';
 import type { LocalGalleryState, NsfwStatusSnapshot, RegionAutoSwitchNotice, WorldSnapshot } from '../lib/v1-bridge';
 
+type StandaloneModalId = null | 'review' | 'gallery' | 'wb' | 'map' | 'reading';
+type WbTabId = 'locations' | 'events' | 'festivals' | 'nsfw' | 'other';
+type DeckId = 'emotion' | 'attrs' | 'body' | 'wardrobe' | 'bag' | 'skills';
+
 const host: HostShellController = createHostShell();
+const portraitRailRef = ref<InstanceType<typeof PortraitRail> | null>(null);
 
 const autoEnter = ref(host.getAutoEnter());
 const mode = ref<ShellMode>(autoEnter.value ? 'theater' : 'cover');
 const showStTopbar = ref(false);
+const pureReading = ref(host.getPureReading());
 const themePref = ref<ThemePref>(host.getThemePref());
+const readingPrefs = ref<ReadingPrefs>(loadReadingPrefs());
 
 const initialRead = readTheaterSnapshot();
 const snapshot = ref<WorldSnapshot>(initialRead.snapshot);
 const localGallery = ref<LocalGalleryState>(initialRead.localGallery);
 const autoFocusKey = ref<string>(initialRead.autoFocusActorKey);
 const manualActorKey = ref<string>('');
+const actorPinned = ref<boolean>(false);
 
 const reviewPending = ref<number>(getReviewPendingCount());
 const regionNotice = ref<RegionAutoSwitchNotice | null>(getRegionNotice());
@@ -142,8 +243,17 @@ const nsfwBusy = ref(false);
 const injectDrawerOpen = ref(false);
 const injectDrawerWidth = ref(680);
 const paletteOpen = ref(false);
+const activeModal = ref<StandaloneModalId>(null);
+const wbInitialTab = ref<WbTabId>('locations');
 
-const effectiveActorKey = computed(() => manualActorKey.value || autoFocusKey.value || '__user__');
+const effectiveActorKey = computed(() => {
+  if (actorPinned.value && manualActorKey.value) return manualActorKey.value;
+  return manualActorKey.value || autoFocusKey.value || '__user__';
+});
+
+const allNpcNames = computed(() =>
+  [...snapshot.value.present, ...snapshot.value.absent].map(a => a.name).filter(Boolean),
+);
 
 const backdropUrl = computed(() => {
   const key = effectiveActorKey.value;
@@ -156,6 +266,8 @@ function syncHost() {
   host.setTimeOfDay(inferTimeOfDay(worldField(snapshot.value, '时间')));
   host.setThemePref(themePref.value);
   host.setShowStTopbar(showStTopbar.value);
+  host.setPureReading(pureReading.value);
+  applyReadingPrefs(host.parentDoc, readingPrefs.value);
   host.applyMode(mode.value);
 }
 
@@ -163,7 +275,14 @@ function refreshLiveState() {
   const next = readTheaterSnapshot();
   snapshot.value = next.snapshot;
   localGallery.value = next.localGallery;
-  autoFocusKey.value = next.autoFocusActorKey;
+  if (next.autoFocusActorKey !== autoFocusKey.value) {
+    autoFocusKey.value = next.autoFocusActorKey;
+    // 未锁定角色时，随新楼层最新发言角色自动流转视角
+    if (!actorPinned.value) {
+      manualActorKey.value = '';
+    }
+  }
+  syncStandaloneEnginesOnUpdate(next.snapshot);
   reviewPending.value = getReviewPendingCount();
   regionNotice.value = getRegionNotice();
   host.setTimeOfDay(inferTimeOfDay(worldField(next.snapshot, '时间')));
@@ -178,6 +297,7 @@ function enterTheater() {
 function openCover() {
   injectDrawerOpen.value = false;
   paletteOpen.value = false;
+  activeModal.value = null;
   mode.value = 'cover';
   syncHost();
 }
@@ -191,6 +311,7 @@ function openFromNative() {
 function returnNative() {
   injectDrawerOpen.value = false;
   paletteOpen.value = false;
+  activeModal.value = null;
   mode.value = 'native';
   syncHost();
 }
@@ -204,6 +325,17 @@ function onSelectActor(key: string) {
   manualActorKey.value = key;
 }
 
+function onTogglePin() {
+  actorPinned.value = !actorPinned.value;
+  if (actorPinned.value) {
+    manualActorKey.value = effectiveActorKey.value;
+    pushDtcNotice({ kind: 'info', message: '已锁定当前人物视角，新楼层将保持聚焦此角色' });
+  } else {
+    manualActorKey.value = '';
+    pushDtcNotice({ kind: 'info', message: '已恢复自动跟随最新发言角色' });
+  }
+}
+
 async function onRegrantGallery() {
   const ok = await regrantLocalPortraitPermission(snapshot.value);
   if (ok) refreshLiveState();
@@ -214,13 +346,32 @@ function toggleStTopbar() {
   host.setShowStTopbar(showStTopbar.value);
 }
 
-function cycleTheme() {
-  const order: ThemePref[] = ['dark', 'light', 'auto'];
-  const next = order[(order.indexOf(themePref.value) + 1) % order.length];
+function togglePureReading() {
+  pureReading.value = !pureReading.value;
+  host.setPureReading(pureReading.value);
+  pushDtcNotice({
+    kind: 'info',
+    message: pureReading.value ? '已进入专注阅读模式（左栏已收起）' : '已展开左侧人物光锥殿堂',
+  });
+}
+
+function setThemeDirect(next: ThemePref) {
   themePref.value = next;
   host.setThemePref(next);
   const label = next === 'dark' ? '绯夜星穹（暗金歌剧院）' : next === 'light' ? '暖瓷鎏金（昼瓷画册）' : '随天时自动切换';
   pushDtcNotice({ kind: 'info', message: `已切换至：${label}` });
+}
+
+function cycleTheme() {
+  const order: ThemePref[] = ['dark', 'light', 'auto'];
+  const next = order[(order.indexOf(themePref.value) + 1) % order.length];
+  setThemeDirect(next);
+}
+
+function onUpdateReadingPrefs(next: ReadingPrefs) {
+  readingPrefs.value = next;
+  saveReadingPrefs(next);
+  applyReadingPrefs(host.parentDoc, next);
 }
 
 function toggleInjectDrawer() {
@@ -235,8 +386,57 @@ function onResizeDrawer(px: number) {
   injectDrawerWidth.value = px;
 }
 
-function onV1Action(action: V1PanelAction) {
-  triggerV1Panel(action);
+function openStandaloneModal(id: Exclude<StandaloneModalId, null>, wbTab?: WbTabId) {
+  if (id === 'wb') wbInitialTab.value = wbTab || 'locations';
+  activeModal.value = id;
+}
+
+function jumpShrineDeck(deck: DeckId) {
+  if (pureReading.value) {
+    pureReading.value = false;
+    host.setPureReading(false);
+  }
+  portraitRailRef.value?.setDeck(deck);
+}
+
+function onToolAction(action: V1PanelAction) {
+  if (action === 'world') {
+    void openWorldTabletStandalone(refreshLiveState);
+    return;
+  }
+  if (action === 'review') {
+    openStandaloneModal('review');
+    return;
+  }
+  if (action === 'gallery') {
+    openStandaloneModal('gallery');
+    return;
+  }
+  if (action === 'wb') {
+    openStandaloneModal('wb', 'locations');
+    return;
+  }
+  if (action === 'calendar') {
+    openStandaloneModal('wb', 'festivals');
+    return;
+  }
+  if (action === 'map') {
+    openStandaloneModal('map');
+    return;
+  }
+  if (action === 'appearance') {
+    openStandaloneModal('reading');
+    return;
+  }
+  if (action === 'main') {
+    if (pureReading.value) {
+      pureReading.value = false;
+      host.setPureReading(false);
+    }
+    portraitRailRef.value?.openArchive('overview');
+    return;
+  }
+  openStandaloneModal('wb', 'locations');
 }
 
 async function onToggleNsfw() {
@@ -268,18 +468,29 @@ function onDismissRegion() {
 
 const paletteCommands = computed<PaletteCommand[]>(() => {
   const cmds: PaletteCommand[] = [
-    { id: 'act:inject', category: '工作台', label: '打开/收起注入台 V2', keywords: 'zhuru inject prompt', run: toggleInjectDrawer },
-    { id: 'act:world', category: '工作台', label: '打开世界平板（20 应用）', keywords: 'world phone wechat forum', run: () => onV1Action('world') },
-    { id: 'act:map', category: '工作台', label: '打开地点名册与舆图', keywords: 'map roster location', run: () => onV1Action('map') },
-    { id: 'act:wb', category: '工作台', label: '打开世界书绿灯触发控制台', keywords: 'worldbook lorebook green', run: () => onV1Action('wb') },
-    { id: 'act:review', category: '工作台', label: '打开变量审核中心', keywords: 'review mvu diff snapshot', run: () => onV1Action('review') },
-    { id: 'act:gallery', category: '工作台', label: '打开本地图库管理', keywords: 'gallery image portrait', run: () => onV1Action('gallery') },
-    { id: 'act:main', category: '工作台', label: '打开角色总览主面板', keywords: 'status main modal', run: () => onV1Action('main') },
-    { id: 'act:appearance', category: '工作台', label: '打开外观设置', keywords: 'theme appearance color', run: () => onV1Action('appearance') },
-    { id: 'view:topbar', category: '系统', label: showStTopbar.value ? '隐藏酒馆原生顶栏' : '显出酒馆原生顶栏', keywords: 'topbar settings api preset', run: toggleStTopbar },
-    { id: 'view:theme', category: '系统', label: '切换粉白釉瓷 / 夜瓷暗调 / 随天时', keywords: 'dark light night theme', run: cycleTheme },
-    { id: 'view:cover', category: '系统', label: '重看爱心情书封面', keywords: 'cover letter envelope', run: openCover },
-    { id: 'view:native', category: '系统', label: '返回酒馆原生聊天界面', keywords: 'native exit return chat', run: returnNative },
+    { id: 'act:inject', category: '工作台', icon: 'bolt', shortcut: '抽屉', label: '打开/收起注入台 V2', keywords: 'zhuru inject prompt', run: toggleInjectDrawer },
+    { id: 'act:world', category: '工作台', icon: 'globe', shortcut: '20 应用', label: '打开世界平板（独立运行）', keywords: 'world phone wechat forum', run: () => onToolAction('world') },
+    { id: 'act:map', category: '工作台', icon: 'map', shortcut: '九域', label: '打开云海名册与星图舆览', keywords: 'map roster location', run: () => onToolAction('map') },
+    { id: 'act:wb', category: '工作台', icon: 'scroll', shortcut: '绿灯', label: '打开世界书触发与防爆控台', keywords: 'worldbook lorebook green', run: () => onToolAction('wb') },
+    { id: 'act:calendar', category: '工作台', icon: 'sun', shortcut: '历法', label: '打开历法节日同步页', keywords: 'calendar festival date', run: () => onToolAction('calendar') },
+    { id: 'act:review', category: '工作台', icon: 'bell', shortcut: reviewPending.value ? `${reviewPending.value} 待审` : 'MVU', label: '打开变量审核与快照中心', keywords: 'review mvu diff snapshot', run: () => onToolAction('review') },
+    { id: 'act:gallery', category: '工作台', icon: 'gallery', shortcut: '图库', label: '打开本地角色图库管理', keywords: 'gallery image portrait', run: () => onToolAction('gallery') },
+    { id: 'act:main', category: '工作台', icon: 'layers', shortcut: '典藏', label: '打开当前角色典藏全览大面板', keywords: 'status main modal archive', run: () => onToolAction('main') },
+    { id: 'act:reading', category: '工作台', icon: 'sliders', shortcut: '排版', label: '打开外观与阅读排版设置', keywords: 'theme appearance font reading', run: () => onToolAction('appearance') },
+    { id: 'deck:emotion', category: '殿堂', icon: 'heart', label: '切至左侧页签：心声 / 档案', keywords: 'tab heart dossier', run: () => jumpShrineDeck('emotion') },
+    { id: 'deck:attrs', category: '殿堂', icon: 'star', label: '切至左侧页签：十维属性星盘', keywords: 'tab attrs radar', run: () => jumpShrineDeck('attrs') },
+    { id: 'deck:body', category: '殿堂', icon: 'status', label: '切至左侧页签：状态与身姿体态', keywords: 'tab status body buff', run: () => jumpShrineDeck('body') },
+    { id: 'deck:wardrobe', category: '殿堂', icon: 'top', label: '切至左侧页签：衣橱图鉴', keywords: 'tab wardrobe clothes', run: () => jumpShrineDeck('wardrobe') },
+    { id: 'deck:bag', category: '殿堂', icon: 'bag', label: '切至左侧页签：随身行囊', keywords: 'tab bag inventory', run: () => jumpShrineDeck('bag') },
+    { id: 'deck:skills', category: '殿堂', icon: 'skills', label: '切至左侧页签：修为技艺', keywords: 'tab skills grimoire', run: () => jumpShrineDeck('skills') },
+    { id: 'view:focus', category: '阅读', icon: 'eye', shortcut: 'Alt+F', label: pureReading.value ? '展开左侧角色殿堂' : '切换专注阅读模式（收起左栏）', keywords: 'focus pure reading collapse', run: togglePureReading },
+    { id: 'view:pin', category: '阅读', icon: 'pin', label: actorPinned.value ? '解除角色视角锁定（恢复自动跟随）' : '锁定当前画境角色（不随新回复切换）', keywords: 'pin lock actor', run: onTogglePin },
+    { id: 'view:top', category: '阅读', icon: 'arrow-up', label: '滚动至首楼开篇', keywords: 'scroll top first floor', run: () => host.scrollChatToTop() },
+    { id: 'view:bottom', category: '阅读', icon: 'arrow-down', label: '直达最新楼层底部', keywords: 'scroll bottom latest floor', run: () => host.scrollChatToBottom() },
+    { id: 'view:topbar', category: '系统', icon: 'sliders', label: showStTopbar.value ? '隐藏酒馆原生顶栏' : '显出酒馆原生顶栏', keywords: 'topbar settings api preset', run: toggleStTopbar },
+    { id: 'view:theme', category: '系统', icon: 'moon', label: '切换绯夜星穹 / 暖瓷鎏金 / 随天时', keywords: 'dark light night theme', run: cycleTheme },
+    { id: 'view:cover', category: '系统', icon: 'envelope', label: '重看爱心情书封面', keywords: 'cover letter envelope', run: openCover },
+    { id: 'view:native', category: '系统', icon: 'return', label: '返回酒馆原生聊天界面', keywords: 'native exit return chat', run: returnNative },
   ];
   for (const item of listAllActors(snapshot.value)) {
     const a = item.actor;
@@ -287,6 +498,7 @@ const paletteCommands = computed<PaletteCommand[]>(() => {
     cmds.push({
       id: `actor:${item.key}`,
       category: item.isUser ? '主角' : a.present ? '在场' : '离场',
+      icon: item.isUser ? 'crown' : 'star',
       label: `切换画境人物：${a.name}`,
       hint,
       keywords: `${a.name} ${hint}`,
@@ -303,11 +515,23 @@ function onKeydown(e: KeyboardEvent) {
     paletteOpen.value = !paletteOpen.value;
     return;
   }
+  if (mode.value === 'theater' && e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    e.stopPropagation();
+    togglePureReading();
+    return;
+  }
   if (e.key === 'Escape') {
     if (paletteOpen.value) {
       e.preventDefault();
       e.stopPropagation();
       paletteOpen.value = false;
+      return;
+    }
+    if (activeModal.value) {
+      e.preventDefault();
+      e.stopPropagation();
+      activeModal.value = null;
       return;
     }
     if (injectDrawerOpen.value) {
@@ -322,6 +546,7 @@ let unsubUpdates: (() => void) | null = null;
 
 onMounted(() => {
   installInjectV2Lifecycle();
+  initStandaloneEngines(snapshot.value, refreshLiveState);
   syncHost();
   refreshLiveState();
   void refreshNsfwState().then(res => {
@@ -335,6 +560,46 @@ onBeforeUnmount(() => {
   unsubUpdates?.();
   host.parentDoc.removeEventListener('keydown', onKeydown, true);
   disposeInjectV2Lifecycle();
+  disposeStandaloneWorldTabletIfLoaded();
+  clearReadingPrefsFromDoc(host.parentDoc);
   host.dispose();
 });
 </script>
+
+<style scoped lang="scss">
+.dtc-floor-nav {
+  position: fixed;
+  right: 14px;
+  bottom: 24px;
+  z-index: 2440;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 5px;
+  border-radius: 14px;
+  background: var(--dtc-panel-bg);
+  -webkit-backdrop-filter: blur(18px) saturate(1.16);
+  backdrop-filter: blur(18px) saturate(1.16);
+  border: 1px solid var(--dtc-gold-line);
+  box-shadow: var(--dtc-shadow-md);
+}
+
+.dtc-fnav-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dtc-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 150ms, color 150ms, border-color 150ms, transform 140ms;
+}
+.dtc-fnav-btn:hover {
+  background: var(--dtc-accent-soft);
+  border-color: var(--dtc-gold-line);
+  color: var(--dtc-accent-ink);
+  transform: translateY(-1px);
+}
+</style>

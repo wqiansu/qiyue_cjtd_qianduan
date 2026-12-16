@@ -62,6 +62,8 @@
           role="button"
           tabindex="0"
           :aria-label="displayAxes[i].label + ' ' + displayAxes[i].val"
+          @mouseenter="$emit('hover', i)"
+          @mouseleave="$emit('hover', -1)"
           @click="$emit('select', i)"
           @keydown.enter.prevent="$emit('select', i)"
           @keydown.space.prevent="$emit('select', i)"
@@ -93,6 +95,8 @@
           role="button"
           tabindex="0"
           :aria-label="'查看 ' + lbl.label + ' ' + lbl.val"
+          @mouseenter="$emit('hover', i)"
+          @mouseleave="$emit('hover', -1)"
           @click="$emit('select', i)"
           @keydown.enter.prevent="$emit('select', i)"
           @keydown.space.prevent="$emit('select', i)"
@@ -121,6 +125,8 @@
         type="button"
         class="dtc-rf-row"
         :class="{ active: i === safeSelected }"
+        @mouseenter="$emit('hover', i)"
+        @mouseleave="$emit('hover', -1)"
         @click="$emit('select', i)"
       >
         <div class="dtc-rf-top">
@@ -139,13 +145,16 @@ import { computed } from 'vue';
 export type RadarAxis = { label: string; val: number; pct: number };
 
 const props = withDefaults(defineProps<{ axes: RadarAxis[]; selectedIndex?: number }>(), { selectedIndex: 0 });
-defineEmits<{ (e: 'select', index: number): void }>();
+defineEmits<{
+  (e: 'select', index: number): void;
+  (e: 'hover', index: number): void;
+}>();
 
 const CX = 130;
 const CY = 110;
 const R = 68;
 
-const displayAxes = computed(() => props.axes.slice(0, 6));
+const displayAxes = computed(() => props.axes.slice(0, 8));
 const safeSelected = computed(() => {
   const len = displayAxes.value.length;
   if (!len) return -1;

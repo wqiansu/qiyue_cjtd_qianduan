@@ -214,6 +214,27 @@
       <path d="M3.5 17.5L5.2 7.5L10 11.8L12 5.5L14 11.8L18.8 7.5L20.5 17.5H3.5Z" />
       <line x1="4.5" y1="20" x2="19.5" y2="20" />
     </template>
+    <template v-else-if="name === 'pin'">
+      <path d="M12 17v5" />
+      <path d="M8.5 4h7l-1 5.5L17 12v1.5H7V12l2.5-2.5L8.5 4z" />
+    </template>
+    <template v-else-if="name === 'pin-off'">
+      <path d="M3 3l18 18" />
+      <path d="M12 17v5" />
+      <path d="M9.5 4h6l-1 5.5L17 12v1.5h-2.5M7 13.5V12l2.2-2.2" />
+    </template>
+    <template v-else-if="name === 'arrow-up'">
+      <line x1="12" y1="19" x2="12" y2="5" />
+      <polyline points="6.5 10.5 12 5 17.5 10.5" />
+    </template>
+    <template v-else-if="name === 'arrow-down'">
+      <line x1="12" y1="5" x2="12" y2="19" />
+      <polyline points="6.5 13.5 12 19 17.5 13.5" />
+    </template>
+    <template v-else-if="name === 'spark'">
+      <path d="M12 2.5L14 8.5L20 10.5L14 12.5L12 18.5L10 12.5L4 10.5L10 8.5L12 2.5Z" />
+      <path d="M18.5 16L19.4 18.6L22 19.5L19.4 20.4L18.5 23L17.6 20.4L15 19.5L17.6 18.6L18.5 16Z" />
+    </template>
     <!-- 兜底菱星 -->
     <polygon v-else points="12 3 19 12 12 21 5 12 12 3" />
   </svg>
@@ -229,7 +250,8 @@ export type DtcIconName =
   | 'sun' | 'moon' | 'globe' | 'map' | 'sliders' | 'bell' | 'menu'
   | 'expand' | 'close' | 'return' | 'search' | 'gallery' | 'envelope' | 'layers'
   | 'chevron-down' | 'chevron-up' | 'chevron-right' | 'chevron-left' | 'check'
-  | 'zoom-in' | 'zoom-out' | 'reset' | 'eye-off' | 'crown';
+  | 'zoom-in' | 'zoom-out' | 'reset' | 'eye-off' | 'crown'
+  | 'pin' | 'pin-off' | 'arrow-up' | 'arrow-down' | 'spark';
 
 withDefaults(
   defineProps<{

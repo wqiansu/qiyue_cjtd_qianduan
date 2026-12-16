@@ -9,6 +9,9 @@ export {
   getRoot,
   getTavernChatId,
   safeGetVariables,
+  safeUpdateVariablesWith,
+  safeGetWorldbook,
+  safeUpdateWorldbookWith,
   getMvu,
 } from '../../前端悬浮球V1/lib/tavern-api';
 
@@ -36,32 +39,74 @@ export {
 
 export {
   getLocalGalleryState,
+  getLocalGalleryConfig,
+  saveLocalGalleryConfig,
+  initLocalGallery,
+  supportsDirectoryPicker,
+  pickLocalGalleryDirectory,
+  regrantPickedDirectoryPermission,
+  buildCharacterFolderStructure,
+  clearLocalThumbCache,
+  listScannedLocalCharacters,
   getLocalPrimaryAvatarUrl,
   getLocalGalleryCount,
   getLocalGalleryPage,
-  regrantPickedDirectoryPermission,
   resolveLocalFullImageUrl,
+  type LocalGalleryMode,
+  type LocalGalleryConfig,
   type LocalGalleryState,
   type LocalGalleryPageItem,
 } from '../../前端悬浮球V1/lib/local-gallery';
 
 export {
+  configureReview,
+  collectStatDataChange,
   getPendingCount,
+  getReviewQueue,
+  getPendingItems,
+  approveAllPending,
+  rejectAllPending,
+  applyReviewItem,
+  getSnapshots,
+  restoreSnapshot,
+  deleteSnapshot,
+  clearAll as clearAllReviewData,
   subscribeReview,
+  type ReviewItem,
+  type SnapshotItem,
 } from '../../前端悬浮球V1/lib/variable-review';
 
 export {
+  resolveActiveBoundWorldbook,
   inspectNsfwStatus,
   toggleNsfwMode,
   type NsfwStatusSnapshot,
 } from '../../前端悬浮球V1/modules/nsfw-toggle';
 
 export {
+  getLocationWbSyncConfig,
+  saveLocationWbSyncConfig,
   getActiveRegionSwitchNotice,
   undoLastRegionAutoSwitch,
   dismissRegionSwitchNotice,
+  syncLocationWorldbookForPlace,
+  type LocationWbSyncConfig,
   type RegionAutoSwitchNotice,
 } from '../../前端悬浮球V1/lib/world/location-wb-sync';
+
+export {
+  syncCalendarWorldbookForDate,
+  type CalendarWbSyncResult,
+} from '../../前端悬浮球V1/lib/world/calendar-wb-sync';
+
+export {
+  allRegionGeo,
+  mapNodes,
+  type MapRegionGeo,
+  type MapNode,
+} from '../../前端悬浮球V1/lib/world/map-geo';
+
+export { clearEntryCache } from '../../前端悬浮球V1/lib/world/worldbook';
 
 export {
   listInjectPlans,

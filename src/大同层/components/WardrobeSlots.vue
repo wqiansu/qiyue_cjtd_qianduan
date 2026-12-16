@@ -52,17 +52,24 @@
         </div>
       </div>
 
-      <!-- 2. 切角 RPG 衣饰装备槽格网 -->
-      <div id="dtc-wardrobe-slots" class="dtc-slot-grid" role="listbox" aria-label="衣饰装备槽位">
+      <!-- 2. 切角 RPG 衣饰装备槽格网（滑览即显 · 点击锁定） -->
+      <div
+        id="dtc-wardrobe-slots"
+        class="dtc-slot-grid"
+        role="listbox"
+        aria-label="衣饰装备槽位"
+        @mouseleave="clearPreview"
+      >
         <button
           v-for="(s, idx) in filteredSlots"
           :key="s.item.name + ':' + idx"
           type="button"
           role="option"
           class="dtc-slot-tile"
-          :class="[s.tone, { active: idx === safeSelectedIdx }]"
+          :class="[s.tone, { active: idx === displayIdx, pinned: idx === safeSelectedIdx }]"
           :aria-selected="idx === safeSelectedIdx"
-          @click="selectedIdx = idx"
+          @mouseenter="schedulePreview(idx)"
+          @click="pinSlot(idx)"
         >
           <span class="dtc-slot-rail" aria-hidden="true"></span>
           <span class="dtc-slot-ico" aria-hidden="true">
@@ -104,6 +111,7 @@
               </span>
             </div>
             <div class="dtc-gi-badges">
+              <span v-if="isPreviewing" class="dtc-gi-badge preview">滑览中 · 点击锁定</span>
               <span class="dtc-gi-badge wear" :class="activeSlot.item.wear === '脱下' ? 'off' : 'on'">
                 {{ activeSlot.item.wear || '穿着' }}
               </span>
@@ -138,7 +146,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import DtcIcon, { type DtcIconName } from './DtcIcon.vue';
 import { GROUP_ORDER, type SnapActor } from '../lib/v1-bridge';
 import { classifyGarment, type GarmentSlotKind } from '../lib/dossier-actions';
@@ -147,6 +155,8 @@ const props = defineProps<{ actor: SnapActor }>();
 
 const activeFilter = ref<string>('__all');
 const selectedIdx = ref(0);
+const previewIdx = ref<number | null>(null);
+let previewTimer: ReturnType<typeof setTimeout> | null = null;
 
 const allSlots = computed(() => props.actor.clothing.map(classifyGarment));
 const counts = computed(() => {
@@ -178,12 +188,38 @@ const safeSelectedIdx = computed(() => {
   if (!filteredSlots.value.length) return -1;
   return Math.max(0, Math.min(filteredSlots.value.length - 1, selectedIdx.value));
 });
-const activeSlot = computed(() => (safeSelectedIdx.value >= 0 ? filteredSlots.value[safeSelectedIdx.value] : null));
+const displayIdx = computed(() => {
+  if (previewIdx.value !== null && previewIdx.value >= 0 && previewIdx.value < filteredSlots.value.length) {
+    return previewIdx.value;
+  }
+  return safeSelectedIdx.value;
+});
+const isPreviewing = computed(() => previewIdx.value !== null && previewIdx.value !== safeSelectedIdx.value);
+const activeSlot = computed(() => (displayIdx.value >= 0 ? filteredSlots.value[displayIdx.value] : null));
+
+function schedulePreview(idx: number) {
+  if (previewTimer) clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => {
+    previewIdx.value = idx;
+    previewTimer = null;
+  }, 65);
+}
+function clearPreview() {
+  if (previewTimer) { clearTimeout(previewTimer); previewTimer = null; }
+  previewIdx.value = null;
+}
+function pinSlot(idx: number) {
+  clearPreview();
+  selectedIdx.value = idx;
+}
 
 function selectFilter(key: string) {
+  clearPreview();
   activeFilter.value = key;
   selectedIdx.value = 0;
 }
+
+onBeforeUnmount(() => clearPreview());
 
 function jumpToSlot(name: string) {
   activeFilter.value = '__all';
@@ -474,6 +510,7 @@ watch(
 .dtc-gi-badge.lav { background: var(--dtc-lav-soft); color: var(--dtc-lav); }
 .dtc-gi-badge.warn { background: var(--dtc-amber-soft); color: var(--dtc-amber); }
 .dtc-gi-badge.bad { background: var(--dtc-danger-soft); color: var(--dtc-danger); }
+.dtc-gi-badge.preview { background: var(--dtc-gold-soft); color: var(--dtc-gold-hi); border: 1px solid var(--dtc-gold-line); }
 
 .dtc-gi-k {
   display: block;

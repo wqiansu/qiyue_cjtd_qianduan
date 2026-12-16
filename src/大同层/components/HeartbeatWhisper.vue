@@ -3,10 +3,12 @@
     v-if="hasThought || hasDesire"
     id="dtc-heartbeat-whisper"
     class="dtc-hw-card"
-    :class="{ intense: pulseLevel >= 70, desire: activeTab === 'desire' }"
+    :class="{ intense: pulseLevel >= 70, desire: activeTab === 'desire', auto: autoPlay && !showFull && beats.length > 1 }"
     aria-label="角色心声与渴望剧场"
+    @mouseenter="hoverPaused = true"
+    @mouseleave="hoverPaused = false"
   >
-    <!-- 1. 顶部标签与逐句/全文切换 -->
+    <!-- 1. 顶部标签与自动演播 / 逐句全文切换 -->
     <header class="dtc-hw-head">
       <div class="dtc-hw-tabs" role="tablist" aria-label="切换心声频道">
         <button
@@ -37,17 +39,29 @@
         </button>
       </div>
 
-      <button
-        v-if="beats.length > 1"
-        id="dtc-hw-mode-toggle"
-        type="button"
-        class="dtc-hw-mode"
-        :title="showFull ? '切回 Galgame 逐句模式' : '展开全部心声全文'"
-        @click="showFull = !showFull"
-      >
-        <DtcIcon :name="showFull ? 'layers' : 'scroll'" :size="11" />
-        <span>{{ showFull ? '逐句' : '全文' }}</span>
-      </button>
+      <div v-if="beats.length > 1" class="dtc-hw-ctrls">
+        <button
+          v-if="!showFull"
+          id="dtc-hw-autoplay"
+          type="button"
+          class="dtc-hw-mode"
+          :class="{ on: autoPlay }"
+          :title="autoPlay ? '暂停自动演播（悬停时也会自动暂停）' : '开启 Galgame 自动轮播心声'"
+          @click="autoPlay = !autoPlay"
+        >
+          <span>{{ autoPlay ? (hoverPaused ? '悬停暂停' : '演播中') : '自动' }}</span>
+        </button>
+        <button
+          id="dtc-hw-mode-toggle"
+          type="button"
+          class="dtc-hw-mode"
+          :title="showFull ? '切回 Galgame 逐句模式' : '展开全部心声全文'"
+          @click="showFull = !showFull"
+        >
+          <DtcIcon :name="showFull ? 'layers' : 'scroll'" :size="11" />
+          <span>{{ showFull ? '逐句' : '全文' }}</span>
+        </button>
+      </div>
     </header>
 
     <!-- 2. 联动心动/兴奋值的 SVG 心跳脉动波形 -->
@@ -70,7 +84,7 @@
       </span>
     </div>
 
-    <!-- 3. 逐句演出舞台（点击文本推进下一句） -->
+    <!-- 3. 逐句演出舞台（点击或轻滑滚轮皆可切句） -->
     <div
       v-if="!showFull"
       id="dtc-hw-stage"
@@ -78,8 +92,9 @@
       :class="{ clickable: beats.length > 1 }"
       role="button"
       tabindex="0"
-      :aria-label="beats.length > 1 ? '点击阅读下一句心声' : '当前心声'"
+      :aria-label="beats.length > 1 ? '点击或滚轮切换下一句心声' : '当前心声'"
       @click="nextBeat"
+      @wheel="onStageWheel"
       @keydown.enter.prevent="nextBeat"
       @keydown.space.prevent="nextBeat"
     >
@@ -91,6 +106,10 @@
           {{ currentBeat }}
         </p>
       </Transition>
+
+      <div v-if="autoPlay && beats.length > 1" class="dtc-hw-auto-bar" :class="{ paused: hoverPaused }" aria-hidden="true">
+        <i :key="activeTab + ':' + beatIndex + ':' + autoTick"></i>
+      </div>
     </div>
 
     <!-- 全文舒展模式 -->
@@ -126,7 +145,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import DtcIcon from './DtcIcon.vue';
 import { splitHeartbeatBeats } from '../lib/dossier-actions';
 
@@ -140,6 +159,11 @@ const props = defineProps<{
 const activeTab = ref<'thought' | 'desire'>('thought');
 const showFull = ref(false);
 const beatIndex = ref(0);
+const autoPlay = ref(false);
+const hoverPaused = ref(false);
+const autoTick = ref(0);
+let autoTimer: ReturnType<typeof setInterval> | null = null;
+let lastWheelAt = 0;
 
 const hasThought = computed(() => !!(props.thought || '').trim());
 const hasDesire = computed(() => !!(props.desire || '').trim());
@@ -190,6 +214,35 @@ function prevBeat() {
   if (beats.value.length <= 1) return;
   beatIndex.value = (beatIndex.value - 1 + beats.value.length) % beats.value.length;
 }
+
+function onStageWheel(e: WheelEvent) {
+  if (beats.value.length <= 1 || showFull.value) return;
+  if (Math.abs(e.deltaY) < 8) return;
+  e.preventDefault();
+  const now = Date.now();
+  if (now - lastWheelAt < 220) return;
+  lastWheelAt = now;
+  if (e.deltaY > 0) nextBeat();
+  else prevBeat();
+}
+
+function syncAutoTimer() {
+  if (autoTimer) {
+    clearInterval(autoTimer);
+    autoTimer = null;
+  }
+  if (!autoPlay.value || showFull.value || beats.value.length <= 1) return;
+  autoTimer = setInterval(() => {
+    if (hoverPaused.value) return;
+    nextBeat();
+    autoTick.value++;
+  }, 4500);
+}
+
+watch([autoPlay, showFull, () => beats.value.length], () => syncAutoTimer(), { immediate: true });
+onBeforeUnmount(() => {
+  if (autoTimer) clearInterval(autoTimer);
+});
 
 watch(
   () => [props.actorName, props.thought, props.desire] as const,
@@ -256,6 +309,11 @@ watch(
   box-shadow: 0 3px 10px rgba(201, 88, 116, 0.32);
 }
 
+.dtc-hw-ctrls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 .dtc-hw-mode {
   display: inline-flex;
   align-items: center;
@@ -269,9 +327,39 @@ watch(
   font-size: 10.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: border-color 150ms, color 150ms;
+  transition: border-color 150ms, color 150ms, background 150ms;
 }
 .dtc-hw-mode:hover { border-color: var(--dtc-accent); color: var(--dtc-accent-ink); }
+.dtc-hw-mode.on {
+  border-color: var(--dtc-accent);
+  background: var(--dtc-accent-soft);
+  color: var(--dtc-accent-ink);
+}
+
+.dtc-hw-auto-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(214, 168, 130, 0.14);
+  overflow: hidden;
+  pointer-events: none;
+}
+.dtc-hw-auto-bar i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  transform-origin: left;
+  background: var(--dtc-signature);
+  animation: dtcAutoBeat 4.5s linear forwards;
+}
+.dtc-hw-auto-bar.paused i { animation-play-state: paused; }
+@keyframes dtcAutoBeat {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@media (prefers-reduced-motion: reduce) { .dtc-hw-auto-bar i { animation: none; } }
 
 /* 波形带 */
 .dtc-hw-wave-wrap {

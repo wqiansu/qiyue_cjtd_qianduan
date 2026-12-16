@@ -41,6 +41,12 @@
 
               <h1 class="dtc-letter-title">此间天地</h1>
               <p class="dtc-letter-meta" :title="archiveFull">{{ archiveLine }}</p>
+              <div v-if="presentMedallions.length" class="dtc-letter-cast" aria-label="此刻身畔角色">
+                <span v-for="npc in presentMedallions" :key="npc.name" class="dtc-lc-medal" :title="npc.name">
+                  <img v-if="npc.avatar" :src="npc.avatar" :alt="npc.name" />
+                  <em v-else>{{ npc.name.slice(0, 1) }}</em>
+                </span>
+              </div>
               <p class="dtc-letter-sub">{{ presenceLine }}</p>
               <span class="dtc-letter-cta">
                 <DtcIcon name="heart" :size="13" />
@@ -49,41 +55,41 @@
             </div>
           </div>
 
-          <!-- 暗金丝绒 / 象牙瓷双境 SVG 折面 -->
+          <!-- 暗金丝绒 / 象牙瓷双境 SVG 折面（通过 CSS 变量自动适配暗金与暖瓷双主题） -->
           <svg class="dtc-env-svg" viewBox="0 0 600 375" preserveAspectRatio="none" aria-hidden="true">
             <defs>
-              <linearGradient id="dtcEnvSideDarkL" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stop-color="#2a1c36" />
-                <stop offset="100%" stop-color="#191022" />
+              <linearGradient id="dtcEnvSideL" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" style="stop-color: var(--env-side-l-0, #2a1c36)" />
+                <stop offset="100%" style="stop-color: var(--env-side-l-1, #191022)" />
               </linearGradient>
-              <linearGradient id="dtcEnvSideDarkR" x1="1" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#2b1c37" />
-                <stop offset="100%" stop-color="#170f20" />
+              <linearGradient id="dtcEnvSideR" x1="1" y1="0" x2="0" y2="1">
+                <stop offset="0%" style="stop-color: var(--env-side-r-0, #2b1c37)" />
+                <stop offset="100%" style="stop-color: var(--env-side-r-1, #170f20)" />
               </linearGradient>
-              <linearGradient id="dtcEnvBotDark" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#251832" />
-                <stop offset="100%" stop-color="#140c1d" />
+              <linearGradient id="dtcEnvBot" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" style="stop-color: var(--env-bot-0, #251832)" />
+                <stop offset="100%" style="stop-color: var(--env-bot-1, #140c1d)" />
               </linearGradient>
             </defs>
-            <polygon points="0,0 306,204 0,375" fill="url(#dtcEnvSideDarkL)" />
-            <polygon points="600,0 294,204 600,375" fill="url(#dtcEnvSideDarkR)" />
-            <path d="M0,375 L268,186 Q300,164 332,186 L600,375 Z" fill="url(#dtcEnvBotDark)" stroke="rgba(214,168,130,0.42)" stroke-width="1.2" />
-            <line x1="0" y1="0" x2="268" y2="186" stroke="rgba(214,168,130,0.34)" stroke-width="1" />
-            <line x1="600" y1="0" x2="332" y2="186" stroke="rgba(214,168,130,0.34)" stroke-width="1" />
+            <polygon points="0,0 306,204 0,375" fill="url(#dtcEnvSideL)" />
+            <polygon points="600,0 294,204 600,375" fill="url(#dtcEnvSideR)" />
+            <path d="M0,375 L268,186 Q300,164 332,186 L600,375 Z" fill="url(#dtcEnvBot)" stroke="var(--env-stroke, rgba(214,168,130,0.42))" stroke-width="1.2" />
+            <line x1="0" y1="0" x2="268" y2="186" stroke="var(--env-stroke-soft, rgba(214,168,130,0.34))" stroke-width="1" />
+            <line x1="600" y1="0" x2="332" y2="186" stroke="var(--env-stroke-soft, rgba(214,168,130,0.34))" stroke-width="1" />
           </svg>
 
           <!-- 3D 可翻开顶盖 -->
           <div class="dtc-env-flap-wrap" aria-hidden="true">
             <svg class="dtc-env-flap-svg" viewBox="0 0 600 220" preserveAspectRatio="none">
               <defs>
-                <linearGradient id="dtcFlapDark" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#322142" />
-                  <stop offset="68%" stop-color="#221630" />
-                  <stop offset="100%" stop-color="#1a1026" />
+                <linearGradient id="dtcFlapGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" style="stop-color: var(--env-flap-0, #322142)" />
+                  <stop offset="68%" style="stop-color: var(--env-flap-1, #221630)" />
+                  <stop offset="100%" style="stop-color: var(--env-flap-2, #1a1026)" />
                 </linearGradient>
               </defs>
-              <path d="M0,0 L600,0 L330,196 Q300,218 270,196 Z" fill="url(#dtcFlapDark)" stroke="rgba(214,168,130,0.52)" stroke-width="1.4" />
-              <path d="M28,12 L572,12 L326,184 Q300,202 274,184 Z" fill="none" stroke="rgba(244,214,184,0.42)" stroke-width="1" stroke-dasharray="4 4" />
+              <path d="M0,0 L600,0 L330,196 Q300,218 270,196 Z" fill="url(#dtcFlapGrad)" stroke="var(--env-stroke, rgba(214,168,130,0.52))" stroke-width="1.4" />
+              <path d="M28,12 L572,12 L326,184 Q300,202 274,184 Z" fill="none" stroke="var(--env-dash, rgba(244,214,184,0.42))" stroke-width="1" stroke-dasharray="4 4" />
             </svg>
           </div>
 
@@ -147,6 +153,8 @@ const archiveLine = computed(() => {
   const parts = [worldField(props.snapshot, '日期'), worldField(props.snapshot, '时间'), shortWeather, worldField(props.snapshot, '具体位置') || worldField(props.snapshot, '所处区域')].filter(Boolean);
   return parts.length ? parts.join(' · ') : '星河初度 · 静待君来';
 });
+const presentMedallions = computed(() => props.snapshot.present.slice(0, 5));
+
 const presenceLine = computed(() => {
   const present = props.snapshot.present.map(n => n.name);
   if (present.length) {
@@ -396,6 +404,63 @@ onBeforeUnmount(() => { if (openTimer) clearTimeout(openTimer); });
   text-overflow: ellipsis;
 }
 .dtc-envelope-btn.opened .dtc-env-front-plate { opacity: 0; transform: translateY(8px); }
+
+.dtc-letter-cast {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 2px 0;
+}
+.dtc-lc-medal {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1.5px solid var(--dtc-gold);
+  background: var(--dtc-gold-soft);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+}
+.dtc-lc-medal img { width: 100%; height: 100%; object-fit: cover; object-position: center top; }
+.dtc-lc-medal em { font-style: normal; font-size: 11px; font-weight: 700; color: var(--dtc-gold-hi); }
+
+/* 暖瓷鎏金浅色主题信封自适应 */
+:root:not([data-dtc-dark="1"]) .dtc-env-shell {
+  --env-side-l-0: #fff7f4;
+  --env-side-l-1: #f5e5e2;
+  --env-side-r-0: #fff8f6;
+  --env-side-r-1: #f2e0dd;
+  --env-bot-0: #fdf2ef;
+  --env-bot-1: #efdbd8;
+  --env-flap-0: #fffbfa;
+  --env-flap-1: #f7e9e6;
+  --env-flap-2: #efdad7;
+  --env-stroke: rgba(196, 145, 114, 0.56);
+  --env-stroke-soft: rgba(196, 145, 114, 0.42);
+  --env-dash: rgba(196, 145, 114, 0.54);
+  background: linear-gradient(155deg, #fffbfa 0%, #f6e7e4 65%, #eed9d6 100%);
+  border-color: rgba(196, 145, 114, 0.55);
+  box-shadow: 0 24px 58px rgba(108, 48, 66, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+:root:not([data-dtc-dark="1"]) .dtc-letter-card {
+  background: linear-gradient(180deg, #fffefd 0%, #faf1ee 100%);
+  border-color: rgba(196, 145, 114, 0.5);
+  box-shadow: 0 10px 26px rgba(112, 54, 72, 0.14);
+}
+:root:not([data-dtc-dark="1"]) .dtc-letter-title {
+  color: #4b2333;
+  text-shadow: 0 2px 12px rgba(201, 88, 116, 0.16);
+}
+:root:not([data-dtc-dark="1"]) .dtc-letter-meta { color: #7a4c5a; }
+:root:not([data-dtc-dark="1"]) .dtc-letter-sub { color: #9c7482; }
+:root:not([data-dtc-dark="1"]) .dtc-efp-title {
+  color: #6b3848;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+:root:not([data-dtc-dark="1"]) .dtc-efp-sub { color: rgba(107, 56, 72, 0.78); }
+:root:not([data-dtc-dark="1"]) .dtc-filigree { color: rgba(188, 134, 102, 0.72); }
 
 .dtc-cover-foot { display: flex; align-items: center; justify-content: center; gap: 18px; flex-wrap: wrap; }
 .dtc-cover-auto { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--dtc-ink-2); cursor: pointer; }

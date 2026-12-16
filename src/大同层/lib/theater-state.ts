@@ -7,6 +7,8 @@
 
 import {
   buildFullWorldSnapshot,
+  collectStatDataChange,
+  configureReview,
   dismissRegionSwitchNotice,
   emptySnapshot,
   getActiveRegionSwitchNotice,
@@ -16,11 +18,15 @@ import {
   getPendingCount,
   getRoot,
   getTavernChatId,
+  initLocalGallery,
   inspectNsfwStatus,
   regrantPickedDirectoryPermission,
   resolveLocalFullImageUrl,
   safeGetVariables,
+  safeUpdateVariablesWith,
   subscribeReview,
+  syncCalendarWorldbookForDate,
+  syncLocationWorldbookForPlace,
   toggleNsfwMode,
   undoLastRegionAutoSwitch,
   type LocalGalleryState,
@@ -269,24 +275,155 @@ export function dismissRegionNotice(): void {
   dismissRegionSwitchNotice();
 }
 
-/** 零拷贝触发当前宿主页已挂载的 V1 功能面板（世界平板 / 地图 / 世界书控台 / 审核 / 图库 / 外观等）。 */
+function isLegacyV1Active(): boolean {
+  try {
+    const root = getRoot() as any;
+    const doc: Document = root?.document || document;
+    return !!doc.querySelector('.th-status-wrapper');
+  } catch {
+    return false;
+  }
+}
+
+function writeLatestStatData(nextStatData: Record<string, any>): boolean {
+  try {
+    safeUpdateVariablesWith(
+      v => {
+        (v as any).stat_data = nextStatData;
+        return v;
+      },
+      { type: 'message', message_id: 'latest' },
+    );
+    return true;
+  } catch {
+    /* fallback to MVU */
+  }
+  try {
+    const mvu = getMvu();
+    if (mvu?.getMvuData && mvu?.replaceMvuData) {
+      const option = { type: 'message' as const, message_id: 'latest' as const };
+      const cur = mvu.getMvuData(option);
+      cur.stat_data = nextStatData;
+      void mvu.replaceMvuData(cur, option);
+      return true;
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
+let standaloneEnginesReady = false;
+let lastSyncedDate = '';
+let lastSyncedPlaceKey = '';
+let worldTabletDisposer: (() => void) | null = null;
+
+/** 独立模式引擎初始化：即便旧版悬浮球 V1 已关闭，也由大同层自主驱动变量审核采集、本地图库与世界书时空联动。 */
+export function initStandaloneEngines(snapshot: WorldSnapshot, onWriteback: () => void): void {
+  if (standaloneEnginesReady) return;
+  standaloneEnginesReady = true;
+
+  const npcNames = [...snapshot.present, ...snapshot.absent].map(a => a.name).filter(Boolean);
+  if (!isLegacyV1Active()) {
+    try {
+      configureReview({
+        getMvu,
+        getCurrentMessageId: () => {
+          try {
+            const root = getRoot() as any;
+            const fn = (window as any).getLastMessageId || root?.getLastMessageId || root?.TavernHelper?.getLastMessageId;
+            return typeof fn === 'function' ? Number(fn()) : -1;
+          } catch {
+            return -1;
+          }
+        },
+        getChatId: getTavernChatId,
+        readStatData: readLatestStatData,
+        writeStatData: writeLatestStatData,
+        onWriteback,
+      });
+    } catch {
+      /* ignore */
+    }
+    try {
+      void initLocalGallery(npcNames);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** MVU 刷新时，在独立模式下同步采集变量变化、按日期开关节日、按地点同步区域世界书。 */
+export function syncStandaloneEnginesOnUpdate(snapshot: WorldSnapshot): void {
+  if (isLegacyV1Active()) return;
+  try {
+    const latest = readLatestStatData();
+    if (latest) {
+      collectStatDataChange(latest, { snapshot: true, label: 'dtc-update' });
+    }
+  } catch {
+    /* ignore */
+  }
+  const dateStr = worldField(snapshot, '日期');
+  if (dateStr && dateStr !== lastSyncedDate) {
+    lastSyncedDate = dateStr;
+    try {
+      void syncCalendarWorldbookForDate(dateStr);
+    } catch {
+      /* ignore */
+    }
+  }
+  const region = worldField(snapshot, '当前所处区域名称') || worldField(snapshot, '区域');
+  const place = worldField(snapshot, '具体位置') || worldField(snapshot, '地点');
+  const placeKey = `${region}|${place}`;
+  if ((region || place) && placeKey !== lastSyncedPlaceKey) {
+    lastSyncedPlaceKey = placeKey;
+    try {
+      void syncLocationWorldbookForPlace(region, place);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** 按需懒加载并拉起 20 应用「世界平板」（旧版 V1 开启时直接复用，关闭时 100% 独立拉起）。 */
+export async function openWorldTabletStandalone(onRefresh?: () => void): Promise<void> {
+  const root = getRoot() as any;
+  if (isLegacyV1Active() && typeof root?.__th_world_app__?.openWorldApp === 'function') {
+    root.__th_world_app__.openWorldApp();
+    return;
+  }
+  try {
+    pushDtcNotice({ kind: 'info', message: '正在唤醒此间世界平板（20 应用）…' });
+    const mod = await import(/* webpackChunkName: "world-tablet-engine" */ './world-tablet-bootstrap');
+    worldTabletDisposer = mod.disposeStandaloneWorldTablet;
+    mod.openStandaloneWorldTablet(onRefresh);
+  } catch (err) {
+    console.error('[大同层] 独立世界平板启动失败：', err);
+    pushDtcNotice({ kind: 'warn', message: `世界平板加载失败：${err instanceof Error ? err.message : String(err)}` });
+  }
+}
+
+export function disposeStandaloneWorldTabletIfLoaded(): void {
+  try {
+    worldTabletDisposer?.();
+  } catch {
+    /* ignore */
+  }
+  worldTabletDisposer = null;
+  standaloneEnginesReady = false;
+  lastSyncedDate = '';
+  lastSyncedPlaceKey = '';
+}
+
+/** 兜底触发既有 V1 面板（所有核心面板均已由大同层原生独立接管，此处仅保留向下兼容钩子）。 */
 export function triggerV1Panel(action: V1PanelAction): boolean {
   const root = getRoot() as any;
   const doc: Document = root?.document || document;
 
   if (action === 'world') {
-    try {
-      if (typeof root?.__th_world_app__?.openWorldApp === 'function') {
-        root.__th_world_app__.openWorldApp();
-        return true;
-      }
-      if (typeof (window as any).__th_world_app__?.openWorldApp === 'function') {
-        (window as any).__th_world_app__.openWorldApp();
-        return true;
-      }
-    } catch {
-      /* fallback to DOM click */
-    }
+    void openWorldTabletStandalone();
+    return true;
   }
 
   const selectorMap: Record<V1PanelAction, string[]> = {
@@ -308,16 +445,6 @@ export function triggerV1Panel(action: V1PanelAction): boolean {
       return true;
     }
   }
-
-  if (action === 'main') {
-    const panel = doc.querySelector<HTMLElement>('.th-fab-panel');
-    if (panel) {
-      panel.classList.remove('collapsed');
-      return true;
-    }
-  }
-
-  pushDtcNotice({ kind: 'warn', message: '请先确认角色脚本「本地前端」处于开启状态，以调用该扩展模块' });
   return false;
 }
 

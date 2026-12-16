@@ -1,31 +1,49 @@
 <template>
-  <div id="dtc-deck-body-panel" class="dtc-mind" aria-label="身姿心体星轨检视盘">
-    <!-- 顶部：状态印记宝石条 -->
-    <div v-if="actor.status.length" class="dtc-seal-bar">
-      <button
-        v-for="st in actor.status"
-        :key="st.name"
-        type="button"
-        class="dtc-seal-pill"
-        :class="[statusTone(st.effect), { active: selectedKind === 'status' && selectedKey === st.name }]"
-        @click="pickStatus(st.name)"
-      >
-        <DtcIcon name="status" :size="12" class="dtc-seal-ico" />
-        <span>{{ st.name }}</span>
-        <em v-if="st.duration">{{ st.duration }}</em>
-      </button>
-    </div>
-    <div v-else class="dtc-calm-line">
-      <span class="dtc-cl-rule"></span>
-      <DtcIcon name="star" :size="11" />
-      <span>气韵平和 · 当前无异常状态</span>
-      <DtcIcon name="star" :size="11" />
-      <span class="dtc-cl-rule"></span>
-    </div>
+  <div id="dtc-deck-body-panel" class="dtc-mind" aria-label="角色活跃状态与身姿体态星轨盘">
+    <!-- 1. 活跃状态符文区（增益/减益/中性显性陈列，不再隐没） -->
+    <section id="dtc-status-deck" class="dtc-status-section" aria-label="当前活跃状态印记">
+      <div class="dtc-st-head">
+        <span class="dtc-st-title">
+          <DtcIcon name="status" :size="12" />
+          <span>当前状态印记</span>
+        </span>
+        <em class="dtc-st-cnt">{{ actor.status.length ? actor.status.length + ' 项生效中' : '气韵澄明' }}</em>
+      </div>
 
-    <!-- 华丽双环星穹身形热区盘 -->
-    <div class="dtc-const-stage">
-      <svg class="dtc-const-svg" viewBox="0 0 300 154" role="img" aria-label="心体五维星轨热区图">
+      <div v-if="actor.status.length" class="dtc-seal-grid" role="listbox" aria-label="生效中的状态列表" @mouseleave="clearPreview">
+        <button
+          v-for="st in actor.status"
+          :key="st.name"
+          type="button"
+          role="option"
+          class="dtc-seal-card"
+          :class="[statusTone(st.effect), { active: isStatusActive(st.name) }]"
+          :aria-selected="selectedKind === 'status' && selectedKey === st.name"
+          @mouseenter="previewTarget('status', st.name)"
+          @click="pickStatus(st.name)"
+        >
+          <span class="dtc-sc-socket" aria-hidden="true">
+            <DtcIcon name="status" :size="13" />
+          </span>
+          <div class="dtc-sc-main">
+            <div class="dtc-sc-top">
+              <strong>{{ st.name }}</strong>
+              <em v-if="st.duration" class="dtc-sc-dur">{{ st.duration }}</em>
+            </div>
+            <span v-if="st.effect" class="dtc-sc-sub">{{ st.effect }}</span>
+          </div>
+        </button>
+      </div>
+
+      <div v-else class="dtc-calm-banner">
+        <span class="dtc-cb-dot" aria-hidden="true"></span>
+        <span>当前未附着任何增益 / 异常状态（状态变量为空）</span>
+      </div>
+    </section>
+
+    <!-- 2. 星穹身姿热区盘（悬停星标即刻预览，点击锁定） -->
+    <div v-if="visibleNodes.length" class="dtc-const-stage" @mouseleave="clearPreview">
+      <svg class="dtc-const-svg" viewBox="0 0 300 154" role="img" aria-label="心体身姿星轨热区图">
         <defs>
           <radialGradient id="dtcObsidianAura" cx="50%" cy="48%" r="48%">
             <stop offset="0%" stop-color="#e57a95" stop-opacity="0.24" />
@@ -54,7 +72,7 @@
           <line x1="150" y1="82" x2="150" y2="124" stroke-width="0.75" stroke-dasharray="2 3" opacity="0.65" />
         </g>
 
-        <g v-for="node in nodes" :key="'ln:' + node.id">
+        <g v-for="node in visibleNodes" :key="'ln:' + node.id">
           <polyline
             :points="node.linePoints"
             fill="none"
@@ -73,13 +91,14 @@
         </g>
 
         <g
-          v-for="node in nodes"
+          v-for="node in visibleNodes"
           :key="'nd:' + node.id"
           class="dtc-const-node"
           :class="{ active: isNodeActive(node.id), empty: !node.hasValue }"
           role="button"
           tabindex="0"
           :aria-label="node.fullLabel"
+          @mouseenter="node.hasValue && previewTarget('field', node.id)"
           @click="node.hasValue && pickField(node.id)"
           @keydown.enter.prevent="node.hasValue && pickField(node.id)"
           @keydown.space.prevent="node.hasValue && pickField(node.id)"
@@ -92,21 +111,23 @@
       </svg>
     </div>
 
-    <!-- 单点变量鉴赏匣（巡游光束边框） -->
-    <div v-if="activeDetail" class="dtc-inspect-card" :class="activeDetail.isKai ? 'kai' : ''">
-      <div class="dtc-beam-ring" aria-hidden="true"><div class="dtc-beam-light"></div></div>
-      <div class="dtc-ic-head">
-        <span class="dtc-ic-badge">
-          <DtcIcon :name="activeDetail.icon" :size="11" />
-          <span>{{ activeDetail.badge }}</span>
-        </span>
-        <strong class="dtc-ic-title">{{ activeDetail.title }}</strong>
-        <span v-if="activeDetail.meta" class="dtc-ic-meta">{{ activeDetail.meta }}</span>
+    <!-- 3. 单点变量 / 状态详匣（巡游光束边框） -->
+    <Transition name="dtc-swap" mode="out-in">
+      <div v-if="activeDetail" :key="selectedKind + ':' + selectedKey" class="dtc-inspect-card" :class="activeDetail.isKai ? 'kai' : ''">
+        <div class="dtc-beam-ring" aria-hidden="true"><div class="dtc-beam-light"></div></div>
+        <div class="dtc-ic-head">
+          <span class="dtc-ic-badge" :class="activeDetail.tone">
+            <DtcIcon :name="activeDetail.icon" :size="11" />
+            <span>{{ activeDetail.badge }}</span>
+          </span>
+          <strong class="dtc-ic-title">{{ activeDetail.title }}</strong>
+          <span v-if="activeDetail.meta" class="dtc-ic-meta">{{ activeDetail.meta }}</span>
+        </div>
+        <p class="dtc-ic-body">{{ activeDetail.body }}</p>
+        <p v-if="activeDetail.sub" class="dtc-ic-sub">{{ activeDetail.sub }}</p>
       </div>
-      <p class="dtc-ic-body">{{ activeDetail.body }}</p>
-      <p v-if="activeDetail.sub" class="dtc-ic-sub">{{ activeDetail.sub }}</p>
-    </div>
-    <div v-else class="dtc-mind-empty">轻点上方星标或状态印记，检视完整变量细描</div>
+      <div v-else class="dtc-mind-empty">轻点上方状态符文或身姿星标，检视完整变量细描</div>
+    </Transition>
   </div>
 </template>
 
@@ -117,7 +138,9 @@ import type { SnapActor } from '../lib/v1-bridge';
 
 const props = defineProps<{
   actor: SnapActor;
+  isUser?: boolean;
   defaultNode?: 'pose' | 'thought' | 'body' | 'look' | 'desire';
+  focusStatusName?: string;
 }>();
 
 type NodeSlot = {
@@ -142,8 +165,21 @@ const NODE_DEFS: NodeSlot[] = [
   { id: 'body', matchLabels: ['身体状态'], shortLabel: '体态', fullLabel: '身体状态', icon: 'body', bx: 218, by: 114, anchorX: 154, anchorY: 105, linePoints: '218,128 184,128 154,105', isKai: false },
 ];
 
-const selectedKind = ref<'field' | 'status'>('field');
-const selectedKey = ref<string>(props.defaultNode || 'pose');
+const USER_NODE_DEFS: NodeSlot[] = [
+  { id: 'pose', matchLabels: ['姿态动作'], shortLabel: '姿态', fullLabel: '姿态动作', icon: 'feather', bx: 6, by: 63, anchorX: 132, anchorY: 69, linePoints: '82,77 112,77 132,69', isKai: false },
+  { id: 'body', matchLabels: ['身体状态'], shortLabel: '体态', fullLabel: '身体状态', icon: 'body', bx: 218, by: 63, anchorX: 168, anchorY: 72, linePoints: '218,77 188,77 168,72', isKai: false },
+  { id: 'look', matchLabels: ['基础外貌', '外貌'], shortLabel: '容貌', fullLabel: '基础外貌', icon: 'eye', bx: 218, by: 14, anchorX: 160, anchorY: 42, linePoints: '218,28 186,28 160,42', isKai: false },
+  { id: 'thought', matchLabels: ['内心想法'], shortLabel: '心念', fullLabel: '内心想法', icon: 'mind', bx: 6, by: 14, anchorX: 150, anchorY: 36, linePoints: '82,28 118,28 150,36', isKai: true },
+  { id: 'desire', matchLabels: ['本能渴望', '当前本能渴望'], shortLabel: '渴望', fullLabel: '当前本能渴望', icon: 'heart', bx: 6, by: 112, anchorX: 150, anchorY: 96, linePoints: '82,126 116,126 150,96', isKai: true },
+];
+
+const selectedKind = ref<'field' | 'status'>('status');
+const selectedKey = ref<string>(props.focusStatusName || props.defaultNode || 'pose');
+const hoveredKind = ref<'field' | 'status' | null>(null);
+const hoveredKey = ref<string>('');
+
+const displayKind = computed<'field' | 'status'>(() => hoveredKind.value || selectedKind.value);
+const displayKey = computed<string>(() => (hoveredKind.value ? hoveredKey.value : selectedKey.value));
 
 const fieldByNodeId = computed(() => {
   const map: Record<string, string> = {};
@@ -154,66 +190,91 @@ const fieldByNodeId = computed(() => {
   return map;
 });
 
-const nodes = computed(() =>
-  NODE_DEFS.map(def => ({
+const visibleNodes = computed(() => {
+  const defs = props.isUser ? USER_NODE_DEFS : NODE_DEFS;
+  const mapped = defs.map(def => ({
     ...def,
     value: fieldByNodeId.value[def.id] || '',
     hasValue: !!fieldByNodeId.value[def.id],
-  })),
-);
+  }));
+  if (!props.isUser) return mapped;
+  // 主角隐藏无值的 NPC 专属节点，始终保留核心「姿态」与「体态」对称呈现
+  return mapped.filter(n => n.hasValue || n.id === 'pose' || n.id === 'body');
+});
 
 function ensureValidSelection() {
+  if (props.focusStatusName && props.actor.status.some(s => s.name === props.focusStatusName)) {
+    selectedKind.value = 'status';
+    selectedKey.value = props.focusStatusName;
+    return;
+  }
   if (selectedKind.value === 'status' && props.actor.status.some(s => s.name === selectedKey.value)) return;
   if (selectedKind.value === 'field' && fieldByNodeId.value[selectedKey.value]) return;
+
+  // 有活跃状态时优先聚焦首条状态印记，让 Buff/Debuff 第一眼可见
+  if (props.actor.status.length) {
+    selectedKind.value = 'status';
+    selectedKey.value = props.actor.status[0].name;
+    return;
+  }
   const preferred = props.defaultNode && fieldByNodeId.value[props.defaultNode] ? props.defaultNode : '';
   if (preferred) {
     selectedKind.value = 'field';
     selectedKey.value = preferred;
     return;
   }
-  const firstValid = nodes.value.find(n => n.hasValue);
+  const firstValid = visibleNodes.value.find(n => n.hasValue);
   if (firstValid) {
     selectedKind.value = 'field';
     selectedKey.value = firstValid.id;
-    return;
-  }
-  if (props.actor.status.length) {
-    selectedKind.value = 'status';
-    selectedKey.value = props.actor.status[0].name;
   }
 }
 
 watch(
-  () => [props.actor.name, props.actor.fields.length, props.actor.status.length],
+  () => [props.actor.name, props.actor.fields.length, props.actor.status.length, props.focusStatusName],
   () => ensureValidSelection(),
   { immediate: true },
 );
 
 function isNodeActive(id: string): boolean {
-  return selectedKind.value === 'field' && selectedKey.value === id;
+  return displayKind.value === 'field' && displayKey.value === id;
+}
+function isStatusActive(name: string): boolean {
+  return displayKind.value === 'status' && displayKey.value === name;
+}
+function previewTarget(kind: 'field' | 'status', key: string) {
+  hoveredKind.value = kind;
+  hoveredKey.value = key;
+}
+function clearPreview() {
+  hoveredKind.value = null;
+  hoveredKey.value = '';
 }
 function pickField(id: string) {
+  clearPreview();
   selectedKind.value = 'field';
   selectedKey.value = id;
 }
 function pickStatus(name: string) {
+  clearPreview();
   selectedKind.value = 'status';
   selectedKey.value = name;
 }
 function statusTone(effect: string): string {
   const s = (effect || '').toLowerCase();
-  if (/负面|debuff|虚弱|痛|损|羞|乱/.test(s)) return 'warn';
-  if (/增益|buff|愉|喜|护/.test(s)) return 'good';
+  if (/负面|debuff|虚弱|痛|损|羞|乱|寒|毒|疲|倦|失/.test(s)) return 'warn';
+  if (/增益|buff|愉|喜|护|暖|明|盛|愈|福/.test(s)) return 'good';
   return 'lav';
 }
 
 const activeDetail = computed(() => {
-  if (selectedKind.value === 'status') {
-    const st = props.actor.status.find(s => s.name === selectedKey.value);
+  if (displayKind.value === 'status') {
+    const st = props.actor.status.find(s => s.name === displayKey.value);
     if (!st) return null;
     return {
       icon: 'status' as DtcIconName,
-      badge: '状态印记',
+      badge: hoveredKind.value ? '滑览状态' : '状态印记',
+      tone: statusTone(st.effect),
       title: st.name,
       meta: st.duration || '长期',
       body: st.effect || '当前处于该特殊状态影响之中。',
@@ -221,11 +282,12 @@ const activeDetail = computed(() => {
       isKai: false,
     };
   }
-  const node = nodes.value.find(n => n.id === selectedKey.value && n.hasValue);
+  const node = visibleNodes.value.find(n => n.id === displayKey.value && n.hasValue);
   if (!node) return null;
   return {
     icon: node.icon,
-    badge: node.shortLabel,
+    badge: hoveredKind.value ? '滑览 · ' + node.shortLabel : node.shortLabel,
+    tone: 'default',
     title: node.fullLabel,
     meta: '',
     body: node.value,
@@ -238,47 +300,105 @@ const activeDetail = computed(() => {
 <style scoped lang="scss">
 .dtc-mind { display: flex; flex-direction: column; gap: 10px; }
 
-.dtc-seal-bar { display: flex; flex-wrap: wrap; gap: 6px; }
-.dtc-seal-pill {
-  display: inline-flex;
+/* 1. 活跃状态符文区 */
+.dtc-status-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.dtc-st-head {
+  display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 999px;
+  justify-content: space-between;
+  font-family: var(--dtc-font-serif);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--dtc-gold-hi);
+}
+.dtc-st-title { display: inline-flex; align-items: center; gap: 5px; }
+.dtc-st-cnt { font-style: normal; font-size: 10px; color: var(--dtc-muted); letter-spacing: 0.04em; }
+
+.dtc-seal-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dtc-seal-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
   border: 1px solid var(--dtc-gold-line);
   background: var(--dtc-card-bg);
-  box-shadow: var(--dtc-shadow-sm);
-  color: var(--dtc-ink);
-  font-size: 11px;
-  font-weight: 600;
+  text-align: left;
   cursor: pointer;
-  transition: border-color 160ms, transform 140ms;
+  transition: border-color 160ms, transform 140ms, background 160ms;
 }
-.dtc-seal-pill:hover { transform: translateY(-1px); border-color: var(--dtc-accent); }
-.dtc-seal-pill.active {
-  background: var(--dtc-accent-soft);
-  border-color: var(--dtc-accent);
-  color: var(--dtc-accent-ink);
+.dtc-seal-card:hover { transform: translateY(-1px); border-color: var(--dtc-gold-hi); }
+.dtc-seal-card.active {
+  border-color: var(--dtc-gold-hi);
+  background: linear-gradient(135deg, var(--dtc-accent-soft), rgba(185, 146, 242, 0.14));
+  box-shadow: inset 0 0 0 1px rgba(244, 214, 184, 0.22);
 }
-.dtc-seal-pill.warn .dtc-seal-ico { color: var(--dtc-danger); }
-.dtc-seal-pill.good .dtc-seal-ico { color: var(--dtc-mint); }
-.dtc-seal-pill.lav .dtc-seal-ico { color: var(--dtc-lav); }
-.dtc-seal-pill em { font-style: normal; font-size: 10px; color: var(--dtc-muted); }
 
-.dtc-calm-line {
+.dtc-sc-socket {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  background: var(--dtc-lav-soft);
+  color: var(--dtc-lav);
+  display: grid;
+  place-items: center;
+}
+.dtc-seal-card.warn .dtc-sc-socket { background: var(--dtc-danger-soft); color: var(--dtc-danger); }
+.dtc-seal-card.good .dtc-sc-socket { background: var(--dtc-mint-soft); color: var(--dtc-mint); }
+.dtc-seal-card.active .dtc-sc-socket { background: linear-gradient(135deg, var(--dtc-accent), var(--dtc-accent-2)); color: #fff; }
+
+.dtc-sc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dtc-sc-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.dtc-sc-top strong { font-family: var(--dtc-font-serif); font-size: 12px; color: var(--dtc-ink); }
+.dtc-sc-dur {
+  flex: none;
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--dtc-gold-hi);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dtc-gold-soft);
+}
+.dtc-sc-sub {
+  font-size: 10.5px;
+  color: var(--dtc-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dtc-calm-banner {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 10.5px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--dtc-gold-line);
+  background: var(--dtc-surface-2);
+  font-size: 11px;
   color: var(--dtc-muted);
-  letter-spacing: 0.1em;
 }
-.dtc-cl-rule {
-  flex: 1;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--dtc-gold-line), transparent);
+.dtc-cb-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dtc-mint);
+  box-shadow: 0 0 8px var(--dtc-mint);
 }
 
+/* 2. 星穹身姿热区盘 */
 .dtc-const-stage {
   border-radius: 12px;
   background: var(--dtc-card-bg);
@@ -328,6 +448,7 @@ const activeDetail = computed(() => {
 }
 .dtc-const-node.active .dtc-cn-txt { fill: #fff; }
 
+/* 3. 单点变量详匣 */
 .dtc-inspect-card {
   position: relative;
   border-radius: 12px;
@@ -380,8 +501,10 @@ const activeDetail = computed(() => {
   border-radius: 999px;
   background: linear-gradient(90deg, var(--dtc-accent), var(--dtc-accent-2));
 }
+.dtc-ic-badge.good { background: linear-gradient(90deg, #3fae86, #6fd8b4); color: #0e1a16; }
+.dtc-ic-badge.warn { background: linear-gradient(90deg, #cf4c60, #ee7d8d); }
 .dtc-ic-title { font-family: var(--dtc-font-serif); font-size: 13px; color: var(--dtc-ink); letter-spacing: 0.06em; }
-.dtc-ic-meta { margin-left: auto; font-size: 10.5px; color: var(--dtc-accent-ink); font-weight: 600; }
+.dtc-ic-meta { margin-left: auto; font-size: 10.5px; color: var(--dtc-gold-hi); font-weight: 600; }
 
 .dtc-ic-body {
   margin: 0;
@@ -393,6 +516,11 @@ const activeDetail = computed(() => {
   padding-right: 3px;
 }
 .dtc-inspect-card.kai .dtc-ic-body { font-family: var(--dtc-font-kai); font-size: 13px; color: var(--dtc-ink); }
-.dtc-ic-sub { margin: 0; font-size: 11px; color: var(--dtc-muted); }
+.dtc-ic-sub { margin: 0; font-size: 11px; color: var(--dtc-gold); }
 .dtc-mind-empty { text-align: center; font-size: 12px; color: var(--dtc-faint); padding: 14px 6px; }
+
+.dtc-swap-enter-active,
+.dtc-swap-leave-active { transition: opacity 150ms var(--dtc-ease), transform 150ms var(--dtc-ease); }
+.dtc-swap-enter-from { opacity: 0; transform: translateY(4px); }
+.dtc-swap-leave-to { opacity: 0; transform: translateY(-3px); }
 </style>

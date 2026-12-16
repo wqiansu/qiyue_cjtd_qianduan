@@ -1,10 +1,15 @@
 <template>
-  <aside id="dtc-shrine-shell" class="dtc-root dtc-dossier" aria-label="人物光锥殿堂与全量变量台">
-    <!-- 外缘 9 秒缓流玫瑰金星辉描边（Shine Border） -->
+  <aside
+    id="dtc-shrine-shell"
+    class="dtc-root dtc-dossier"
+    :class="'aura-' + shrineAuraTone"
+    aria-label="人物光锥殿堂与全量变量台"
+  >
+    <!-- 外缘 9 秒缓流玫瑰金星辉描边（Shine Border · 随角色主情绪变幻微光） -->
     <div class="dtc-shine-rim" aria-hidden="true"></div>
 
-    <!-- 1. 顶部卡司切换带 -->
-    <div id="dtc-cast-strip" class="dtc-cast-strip">
+    <!-- 1. 顶部卡司切换带（悬停其他角色立现暗金速览浮卡，点击切换） -->
+    <div id="dtc-cast-strip" class="dtc-cast-strip" @mouseleave="hideHoverPeek">
       <div class="dtc-cast-list" role="tablist" aria-label="切换画境角色">
         <button
           id="dtc-cast-user"
@@ -13,7 +18,8 @@
           class="dtc-cast-ava"
           :class="{ on: activeEntry.isUser }"
           :aria-selected="activeEntry.isUser"
-          :title="snapshot.user.name || '主角'"
+          @mouseenter="!activeEntry.isUser && showActorPeek(snapshot.user, true, $event)"
+          @mouseleave="hideHoverPeek"
           @click="selectManual('__user__')"
         >
           <span class="dtc-ava-ring">
@@ -31,7 +37,8 @@
           class="dtc-cast-ava"
           :class="{ on: activeEntry.key === actorKey(npc.name, false) }"
           :aria-selected="activeEntry.key === actorKey(npc.name, false)"
-          :title="npc.name + '（此刻在场）'"
+          @mouseenter="activeEntry.key !== actorKey(npc.name, false) && showActorPeek(npc, false, $event)"
+          @mouseleave="hideHoverPeek"
           @click="selectManual(actorKey(npc.name, false))"
         >
           <span class="dtc-ava-ring">
@@ -56,19 +63,35 @@
           {{ npc.name }}
         </option>
       </select>
+
+      <button
+        id="dtc-cast-pin"
+        type="button"
+        class="dtc-cast-pin"
+        :class="{ on: pinned }"
+        :title="pinned ? '已锁定当前角色（新回复不自动切换），点击恢复自动跟随发言者' : '当前自动跟随最新发言角色，点击锁定此角色'"
+        @click="$emit('toggle-pin')"
+      >
+        <DtcIcon :name="pinned ? 'pin' : 'pin-off'" :size="12" />
+      </button>
     </div>
 
     <!-- 2. 光锥英雄殿堂（左收藏光锥 × 右名帖封号/心绪晶石 + 底部五维星环仪） -->
     <section id="dtc-hero-card" class="dtc-hero-card" aria-label="角色实时概览">
       <div class="dtc-hero-top">
-        <!-- 切角光锥立绘卡（点击直入立绘鉴赏剧场，悬停浮现鎏金放大宝石钮） -->
+        <!-- 3D 陀螺视差切角光锥立绘卡（随光标倾斜 + 全息星辉反光 + 滚轮切图 + 点击直入鉴赏剧场） -->
         <div
           id="dtc-hero-portrait"
           class="dtc-lightcone-frame"
-          :class="{ clickable: hasAvatar }"
-          :title="hasAvatar ? '点击进入立绘鉴赏剧场' : '点击打开人物典藏全览'"
+          :class="{ clickable: hasAvatar, tilting: portraitTilting }"
+          :style="portraitTiltStyle"
+          :title="hasAvatar ? (galleryTotal > 1 ? '悬停滚轮切图 · 点击进入高清立绘剧场' : '点击进入高清立绘剧场') : '点击打开人物典藏全览'"
+          @pointermove="onPortraitMove"
+          @pointerleave="onPortraitLeave"
+          @wheel="onPortraitWheel"
           @click="hasAvatar ? openGalleryStage(displayedPortraitUrl) : openArchive('overview')"
         >
+          <div class="dtc-lc-holo" aria-hidden="true"></div>
           <img
             v-if="hasAvatar"
             :key="activeEntry.key + ':' + displayedPortraitUrl"
@@ -110,44 +133,51 @@
           </div>
         </div>
 
-        <!-- 右侧名帖、鎏金封号绶带、三枚心绪晶石与双计数 -->
+        <!-- 右侧名帖、鎏金封号/坐标、心绪晶石与活跃状态印记 -->
         <div class="dtc-hero-side">
           <div class="dtc-hs-head">
             <h2 class="dtc-hs-name">{{ activeActor.name }}</h2>
-            <span v-if="heroSubBadge" class="dtc-hs-badge">{{ heroSubBadge }}</span>
+            <span v-if="!activeEntry.isUser && heroSubBadge" class="dtc-hs-badge">{{ heroSubBadge }}</span>
+            <span v-else-if="activeEntry.isUser && userOverallRank" class="dtc-hs-badge user-rank">
+              {{ userOverallRank.roman }}阶 · {{ userOverallRank.title }}
+            </span>
           </div>
 
-          <!-- ① 身份：香槟金切角主封号绶带 + 可展开全量封号印章（NPC/主角统一鎏金规格） -->
-          <div v-if="parsedIdentity.primary || activeEntry.isUser" class="dtc-identity-wrap">
+          <!-- ① NPC 身份：香槟金切角主封号绶带 + 悬停即展 / 点击锁定全量封号印章 -->
+          <div
+            v-if="!activeEntry.isUser && parsedIdentity.primary"
+            class="dtc-identity-wrap"
+            @mouseenter="parsedIdentity.extras.length && (identityHovered = true)"
+            @mouseleave="identityHovered = false"
+          >
             <div class="dtc-identity-row">
-              <span class="dtc-title-ribbon" :class="{ user: activeEntry.isUser }" :title="parsedIdentity.primary || '此间行者'">
-                <DtcIcon :name="activeEntry.isUser ? 'star' : 'crown'" :size="11" class="dtc-tr-ico" />
-                <span class="dtc-tr-txt">{{ parsedIdentity.primary || '此间行者' }}</span>
+              <span class="dtc-title-ribbon" :title="parsedIdentity.primary">
+                <DtcIcon name="crown" :size="11" class="dtc-tr-ico" />
+                <span class="dtc-tr-txt">{{ parsedIdentity.primary }}</span>
               </span>
               <button
                 v-if="parsedIdentity.extras.length"
                 id="dtc-identity-toggle"
                 type="button"
                 class="dtc-title-seal"
-                :class="{ open: identityExpanded }"
-                :aria-expanded="identityExpanded"
-                title="点击展开全部身份封号"
+                :class="{ open: identityExpanded || identityHovered }"
+                :aria-expanded="identityExpanded || identityHovered"
+                title="悬停速览 · 点击锁定展开全部封号"
                 @click="identityExpanded = !identityExpanded"
               >
                 <span>+{{ parsedIdentity.extras.length }} 封号</span>
-                <DtcIcon :name="identityExpanded ? 'chevron-up' : 'chevron-down'" :size="11" />
+                <DtcIcon :name="identityExpanded || identityHovered ? 'chevron-up' : 'chevron-down'" :size="11" />
               </button>
-              <span v-else-if="activeEntry.isUser && userOverallRank" class="dtc-user-rank-tag">
-                修为 {{ userOverallRank.roman }} 阶
-              </span>
             </div>
 
-            <div v-if="identityExpanded && parsedIdentity.extras.length" id="dtc-identity-roster" class="dtc-title-roster">
-              <span v-for="extra in parsedIdentity.extras" :key="extra" class="dtc-tr-extra">
-                <DtcIcon name="diamond" :size="10" />
-                <span>{{ extra }}</span>
-              </span>
-            </div>
+            <Transition name="dtc-fold">
+              <div v-if="(identityExpanded || identityHovered) && parsedIdentity.extras.length" id="dtc-identity-roster" class="dtc-title-roster">
+                <span v-for="extra in parsedIdentity.extras" :key="extra" class="dtc-tr-extra">
+                  <DtcIcon name="diamond" :size="10" />
+                  <span>{{ extra }}</span>
+                </span>
+              </div>
+            </Transition>
           </div>
 
           <!-- ② NPC：三枚发光心绪共鸣晶石 + 单行释义语 -->
@@ -175,41 +205,75 @@
             </p>
           </div>
 
-          <!-- ② 主角专属：鎏金财帛印匣 + 快捷资产脉冲条 -->
+          <!-- ②-B NPC：活跃状态 Buff/Debuff 快捷符文条（悬停立现暗金详卡，点击直达状态页签） -->
+          <div v-if="!activeEntry.isUser && activeActor.status.length" class="dtc-hero-status-strip">
+            <button
+              v-for="st in activeActor.status.slice(0, 3)"
+              :key="st.name"
+              type="button"
+              class="dtc-hs-status-chip"
+              :class="heroStatusTone(st.effect)"
+              @mouseenter="showStatusPeek(st, $event)"
+              @mouseleave="hideHoverPeek"
+              @click="jumpToStatus(st.name)"
+            >
+              <DtcIcon name="status" :size="10" />
+              <span>{{ st.name }}</span>
+              <em v-if="st.duration">{{ st.duration }}</em>
+            </button>
+          </div>
+
+          <!-- 主角专属 Hero：所在坐标绶带 + 鎏金财帛匣 + 活跃状态符文条（零重复下栏页签） -->
           <template v-if="activeEntry.isUser">
+            <div class="dtc-user-loc-ribbon" :title="userLocationFull">
+              <DtcIcon name="map" :size="12" class="dtc-ul-ico" />
+              <span class="dtc-ul-txt">{{ userLocationFull }}</span>
+            </div>
+
             <button
               v-if="activeActor.currencies.length"
               id="dtc-user-treasury"
               type="button"
               class="dtc-user-treasury"
-              title="点击展开随身行囊与财帛明细"
+              title="点击查看完整财帛与行囊"
               @click="activeDeck = 'bag'"
             >
               <span class="dtc-ut-gem"><DtcIcon name="coin" :size="14" /></span>
-              <span class="dtc-ut-k">{{ activeActor.currencies[0].label }}</span>
-              <strong class="dtc-ut-v">{{ activeActor.currencies[0].value }}</strong>
+              <div class="dtc-ut-list">
+                <div v-for="cur in activeActor.currencies.slice(0, 2)" :key="cur.label" class="dtc-ut-item">
+                  <span class="dtc-ut-k">{{ cur.label }}</span>
+                  <strong class="dtc-ut-v">{{ cur.value }}</strong>
+                </div>
+              </div>
             </button>
 
-            <div id="dtc-user-pulse" class="dtc-user-pulse" role="group" aria-label="主角实时资产脉搏">
-              <button type="button" class="dtc-up-chip" @click="activeDeck = 'body'">
-                <DtcIcon name="status" :size="11" />
-                <span>状态</span>
-                <strong>{{ activeActor.status.length }}</strong>
-              </button>
-              <button type="button" class="dtc-up-chip" @click="activeDeck = 'wardrobe'">
-                <DtcIcon name="top" :size="11" />
-                <span>霓裳</span>
-                <strong>{{ activeActor.clothing.length }}</strong>
-              </button>
-              <button type="button" class="dtc-up-chip" @click="activeDeck = 'bag'">
-                <DtcIcon name="bag" :size="11" />
-                <span>行囊</span>
-                <strong>{{ activeActor.items.length }}</strong>
-              </button>
-              <button type="button" class="dtc-up-chip" @click="activeDeck = 'skills'">
-                <DtcIcon name="skills" :size="11" />
-                <span>技艺</span>
-                <strong>{{ activeActor.skills.length }}</strong>
+            <div id="dtc-user-status-bar" class="dtc-user-status-bar">
+              <template v-if="activeActor.status.length">
+                <button
+                  v-for="st in activeActor.status.slice(0, 3)"
+                  :key="st.name"
+                  type="button"
+                  class="dtc-hs-status-chip"
+                  :class="heroStatusTone(st.effect)"
+                  @mouseenter="showStatusPeek(st, $event)"
+                  @mouseleave="hideHoverPeek"
+                  @click="jumpToStatus(st.name)"
+                >
+                  <DtcIcon name="status" :size="10" />
+                  <span>{{ st.name }}</span>
+                  <em v-if="st.duration">{{ st.duration }}</em>
+                </button>
+              </template>
+              <button
+                v-else
+                type="button"
+                class="dtc-user-calm-chip"
+                title="点击检视主角状态与身姿体态"
+                @click="activeDeck = 'body'"
+              >
+                <i class="dtc-uc-dot" aria-hidden="true"></i>
+                <span>气韵澄明 · 无异常状态</span>
+                <DtcIcon name="chevron-right" :size="11" />
               </button>
             </div>
           </template>
@@ -232,8 +296,15 @@
         </div>
       </div>
 
-      <!-- ③ 全宽五维星环仪（NPC 五维情绪 / 主角核心五维属性，SVG 发光圆环 + >=80 高亮脉冲） -->
-      <div v-if="arcaneRings.length" id="dtc-arcane-rings" class="dtc-arcane-strip" role="group" :aria-label="activeEntry.isUser ? '主角核心五维星环' : '角色五维情绪星环'">
+      <!-- ③ 全宽五维星环仪（悬停即时联动下方星盘预演，点击锁定） -->
+      <div
+        v-if="arcaneRings.length"
+        id="dtc-arcane-rings"
+        class="dtc-arcane-strip"
+        role="group"
+        :aria-label="activeEntry.isUser ? '主角核心五维星环' : '角色五维情绪星环'"
+        @mouseleave="clearAxisHover"
+      >
         <button
           v-for="(ring, ri) in arcaneRings"
           :key="ring.key"
@@ -242,7 +313,8 @@
           class="dtc-ring-btn"
           :class="{ on: ring.active, high: ring.pct >= 80 }"
           :style="{ '--ring-c': ring.color, '--ring-glow': ring.glow }"
-          :title="ring.label + '：' + ring.display + '（点击联动星盘详情）'"
+          :title="ring.label + '：' + ring.display + '（悬停预演 · 点击锁定）'"
+          @mouseenter="onHoverRing(ring, ri)"
           @click="onClickRing(ring, ri)"
         >
           <span class="dtc-ring-dial">
@@ -326,8 +398,9 @@
               <EmotionRadar
                 v-if="emotionRadarAxes.length"
                 :axes="emotionRadarAxes"
-                :selected-index="selectedEmotionIdx"
-                @select="selectedEmotionIdx = $event"
+                :selected-index="displayEmotionIdx"
+                @hover="onEmotionRadarHover"
+                @select="selectedEmotionIdx = $event; hoveredEmotionIdx = -1"
               />
               <div v-if="activeEmotionAxis && activeEmotionStage" class="dtc-stage-inline">
                 <span class="dtc-sp-roman">{{ activeEmotionStage.roman }}</span>
@@ -343,15 +416,16 @@
           </template>
 
           <template v-else>
-            <!-- 主角专属：此间行者典籍名帖总览 -->
+            <!-- 主角专属：此间行者·命途总览殿堂 -->
             <div id="dtc-user-dossier" class="dtc-user-dossier">
+              <!-- A. 综合修为星枢匣（总分/均分 + 双绝擅长 + 待精进项） -->
               <div v-if="userOverallRank" class="dtc-beam-box dtc-ud-crest">
                 <div class="dtc-beam-ring" aria-hidden="true"><div class="dtc-beam-light"></div></div>
                 <div class="dtc-ud-crest-top">
                   <span class="dtc-ud-roman">{{ userOverallRank.roman }}</span>
                   <div class="dtc-ud-cmeta">
-                    <strong>综合修为 · {{ userOverallRank.title }}</strong>
-                    <span>{{ activeActor.attrs.length }} 项属性总计 {{ userOverallRank.total }} · 均分 {{ userOverallRank.avg }}</span>
+                    <strong>行者星枢 · {{ userOverallRank.title }}</strong>
+                    <span>{{ activeActor.attrs.length }} 项修为总计 {{ userOverallRank.total }} · 均分 {{ userOverallRank.avg }}</span>
                   </div>
                   <button type="button" class="dtc-ud-link" @click="activeDeck = 'attrs'">
                     <span>星盘</span>
@@ -371,33 +445,93 @@
                     <span>擅长 · {{ pk.name }}</span>
                     <strong>{{ pk.value }}</strong>
                   </button>
+                  <button
+                    v-if="userWeakestAttr"
+                    type="button"
+                    class="dtc-ud-peak weak"
+                    @click="jumpToAttr(userWeakestAttr.name)"
+                  >
+                    <DtcIcon name="star" :size="11" />
+                    <span>精进 · {{ userWeakestAttr.name }}</span>
+                    <strong>{{ userWeakestAttr.value }}</strong>
+                  </button>
                 </div>
               </div>
 
-              <!-- 典藏名帖印记网格 -->
-              <div v-if="activeActor.headline.length" class="dtc-ud-seals">
-                <div v-for="h in activeActor.headline" :key="h.label" class="dtc-ud-seal">
-                  <span class="dtc-uds-k">
-                    <DtcIcon :name="headlineIcon(h.label)" :size="11" />
-                    <span>{{ h.label }}</span>
-                  </span>
-                  <strong class="dtc-uds-v">{{ h.value }}</strong>
+              <!-- B. 主角此刻活跃状态直显卡（增益/减益零埋藏） -->
+              <section v-if="activeActor.status.length" class="dtc-ud-status-box" aria-label="主角活跃状态">
+                <div class="dtc-ud-sec-head">
+                  <span><DtcIcon name="status" :size="11" /> 生效中的状态</span>
+                  <button type="button" class="dtc-ud-more" @click="activeDeck = 'body'">全部详情</button>
                 </div>
-              </div>
+                <div class="dtc-ud-status-list">
+                  <button
+                    v-for="st in activeActor.status"
+                    :key="st.name"
+                    type="button"
+                    class="dtc-ud-st-card"
+                    :class="heroStatusTone(st.effect)"
+                    @click="jumpToStatus(st.name)"
+                  >
+                    <div class="dtc-ud-st-top">
+                      <strong>{{ st.name }}</strong>
+                      <em v-if="st.duration">{{ st.duration }}</em>
+                    </div>
+                    <p v-if="st.effect">{{ st.effect }}</p>
+                    <span v-if="st.source">来源：{{ st.source }}</span>
+                  </button>
+                </div>
+              </section>
 
-              <!-- 行者此刻身姿/状态速写 -->
-              <button
-                v-if="userLivePosePreview"
-                type="button"
-                class="dtc-ud-snapshot"
-                @click="activeDeck = 'body'"
-              >
-                <div class="dtc-ud-sn-head">
-                  <span><DtcIcon name="feather" :size="11" /> {{ userLivePosePreview.label }}</span>
-                  <em>查看身姿体态 <DtcIcon name="chevron-right" :size="10" /></em>
+              <!-- C. 天时地候 · 此间全卷（完整展示全部世界信息，包含未截断长天气文案与扩展字段） -->
+              <section v-if="snapshot.world.length" id="dtc-user-world-scroll" class="dtc-ud-world" aria-label="当前天时地候全卷">
+                <div class="dtc-ud-sec-head">
+                  <span><DtcIcon name="globe" :size="11" /> 天时地候 · 此间全卷</span>
+                  <em>在场 {{ snapshot.present.length }} 人</em>
                 </div>
-                <p>{{ userLivePosePreview.value }}</p>
-              </button>
+                <div class="dtc-ud-world-grid">
+                  <div
+                    v-for="w in snapshot.world"
+                    :key="w.label"
+                    class="dtc-ud-wcell"
+                    :class="{ wide: w.value.length > 12 || w.label === '天气' }"
+                  >
+                    <span>{{ w.label }}</span>
+                    <strong>{{ w.value }}</strong>
+                  </div>
+                </div>
+              </section>
+
+              <!-- D. 此刻身姿 · 体态双签（直接切看主角姿态动作 / 身体状态） -->
+              <section v-if="userPoseField || userBodyField" class="dtc-ud-body-card" aria-label="主角当前姿态与体态">
+                <div class="dtc-ud-btabs" role="tablist">
+                  <button
+                    v-if="userPoseField"
+                    type="button"
+                    role="tab"
+                    class="dtc-ud-btab"
+                    :class="{ on: userBodyTab === 'pose' }"
+                    @click="userBodyTab = 'pose'"
+                  >
+                    <DtcIcon name="feather" :size="11" />
+                    <span>此刻姿态</span>
+                  </button>
+                  <button
+                    v-if="userBodyField"
+                    type="button"
+                    role="tab"
+                    class="dtc-ud-btab"
+                    :class="{ on: userBodyTab === 'body' }"
+                    @click="userBodyTab = 'body'"
+                  >
+                    <DtcIcon name="body" :size="11" />
+                    <span>身体状态</span>
+                  </button>
+                </div>
+                <p class="dtc-ud-btext">
+                  {{ userBodyTab === 'body' && userBodyField ? userBodyField.value : (userPoseField?.value || userBodyField?.value) }}
+                </p>
+              </section>
 
               <HeartbeatWhisper
                 v-if="npcThoughtText || npcDesireText"
@@ -407,9 +541,17 @@
                 :pulse-level="45"
               />
 
-              <div v-if="!activeActor.headline.length && !userOverallRank && !npcThoughtText" class="dtc-deck-empty">
-                主角基础档案已尽数呈现于上方名帖与十维星盘
-              </div>
+              <!-- E. 主角扩展隐藏变量提示（若有） -->
+              <section v-if="activeActor.extra.length" class="dtc-ud-extra-box">
+                <div class="dtc-ud-sec-head">
+                  <span><DtcIcon name="seal" :size="11" /> 隐藏扩展变量</span>
+                  <em>{{ activeActor.extra.length }} 项</em>
+                </div>
+                <div v-for="ex in activeActor.extra" :key="ex.label" class="dtc-ud-ex-row">
+                  <span>{{ ex.label }}</span>
+                  <strong>{{ ex.value }}</strong>
+                </div>
+              </section>
             </div>
           </template>
         </div>
@@ -439,8 +581,9 @@
               <EmotionRadar
                 v-if="currentAttrAxes.length"
                 :axes="currentAttrAxes"
-                :selected-index="selectedAttrIdx"
-                @select="selectedAttrIdx = $event"
+                :selected-index="displayAttrIdx"
+                @hover="onAttrRadarHover"
+                @select="selectedAttrIdx = $event; hoveredAttrIdx = -1"
               />
               <div v-if="activeAttrAxis && activeAttrStage" class="dtc-stage-inline">
                 <span class="dtc-sp-roman">{{ activeAttrStage.roman }}</span>
@@ -460,13 +603,14 @@
                 <DtcIcon name="crown" :size="11" />
                 <span>固有特技 · 专属天赋</span>
               </div>
-              <div class="dtc-special-list">
+              <div class="dtc-special-list" @mouseleave="clearAttrHover">
                 <button
                   v-for="sp in specialAttrItems"
                   :key="sp.name"
                   type="button"
                   class="dtc-special-card"
                   :class="{ on: activeAttrAxis?.label === sp.name }"
+                  @mouseenter="hoverAttrByName(sp.name)"
                   @click="focusAttrByName(sp.name)"
                 >
                   <span class="dtc-spc-rank">{{ sp.stage.roman }}</span>
@@ -483,8 +627,8 @@
               </div>
             </div>
 
-            <!-- 标准十维星阶晶石铭牌矩阵 -->
-            <div id="dtc-stat-plaques" class="dtc-all-attrs-grid">
+            <!-- 标准十维星阶晶石铭牌矩阵（滑览即显 · 点击锁定） -->
+            <div id="dtc-stat-plaques" class="dtc-all-attrs-grid" @mouseleave="clearAttrHover">
               <button
                 v-for="st in standardAttrItems"
                 :key="st.name"
@@ -492,6 +636,7 @@
                 class="dtc-stat-plaque"
                 :class="['tier-' + st.stage.tier, { on: activeAttrAxis?.label === st.name }]"
                 :title="st.name + ' · ' + st.stage.title + '（' + st.value + ' / 300）'"
+                @mouseenter="hoverAttrByName(st.name)"
                 @click="focusAttrByName(st.name)"
               >
                 <div class="dtc-sq-head">
@@ -516,8 +661,14 @@
           </template>
         </div>
 
-        <!-- 分幕 C：身姿体态 -->
-        <MindConstellation v-else-if="activeDeck === 'body'" :actor="activeActor" default-node="pose" />
+        <!-- 分幕 C：状态与身姿 -->
+        <MindConstellation
+          v-else-if="activeDeck === 'body'"
+          :actor="activeActor"
+          :is-user="activeEntry.isUser"
+          :focus-status-name="focusedStatusName"
+          default-node="pose"
+        />
 
         <!-- 分幕 D：衣橱图鉴 -->
         <WardrobeSlots v-else-if="activeDeck === 'wardrobe'" :actor="activeActor" />
@@ -530,6 +681,61 @@
       </div>
     </section>
   </aside>
+
+  <!-- ⑥ 越界免裁切暗金悬浮速览浮卡（卡司头像悬停偷看 / 活跃状态悬停详卡） -->
+  <Transition name="dtc-peek">
+    <aside
+      v-if="hoverPeek"
+      id="dtc-hover-peek"
+      class="dtc-root dtc-hover-peek"
+      :style="hoverPeekStyle"
+      role="tooltip"
+      aria-hidden="true"
+    >
+      <!-- 角色悬停速览 -->
+      <template v-if="hoverPeek.kind === 'actor'">
+        <div class="dtc-pk-head">
+          <span class="dtc-pk-ava">
+            <img v-if="hoverPeek.actor.avatar" :src="hoverPeek.actor.avatar" :alt="hoverPeek.actor.name" />
+            <em v-else>{{ (hoverPeek.actor.name || '此').slice(0, 1) }}</em>
+          </span>
+          <div class="dtc-pk-hmeta">
+            <div class="dtc-pk-row">
+              <strong>{{ hoverPeek.actor.name }}</strong>
+              <span class="dtc-pk-role">{{ hoverPeek.isUser ? '主角' : hoverPeek.actor.present ? '在场' : '离场' }}</span>
+            </div>
+            <span v-if="hoverPeek.primaryTitle" class="dtc-pk-title">{{ hoverPeek.primaryTitle }}</span>
+          </div>
+        </div>
+
+        <div v-if="hoverPeek.crystals.length" class="dtc-pk-crystals">
+          <span v-for="c in hoverPeek.crystals" :key="c.full" class="dtc-pk-gem" :class="'tone-' + c.tone">{{ c.core }}</span>
+        </div>
+
+        <div v-if="hoverPeek.highlights.length" class="dtc-pk-stats">
+          <div v-for="h in hoverPeek.highlights" :key="h.label" class="dtc-pk-stat">
+            <span>{{ h.label }}</span>
+            <strong>{{ h.value }}</strong>
+          </div>
+        </div>
+
+        <p v-if="hoverPeek.quote" class="dtc-pk-quote">「{{ hoverPeek.quote }}」</p>
+        <div class="dtc-pk-foot">点击头像切换至该角色殿堂</div>
+      </template>
+
+      <!-- 状态符文悬停详卡 -->
+      <template v-else>
+        <div class="dtc-pk-st-head" :class="heroStatusTone(hoverPeek.status.effect)">
+          <DtcIcon name="status" :size="13" />
+          <strong>{{ hoverPeek.status.name }}</strong>
+          <em v-if="hoverPeek.status.duration">{{ hoverPeek.status.duration }}</em>
+        </div>
+        <p class="dtc-pk-st-body">{{ hoverPeek.status.effect || '当前处于该特殊状态影响之中。' }}</p>
+        <div v-if="hoverPeek.status.source" class="dtc-pk-st-src">来源：{{ hoverPeek.status.source }}</div>
+        <div class="dtc-pk-foot">点击符文跳转至「状态」页签</div>
+      </template>
+    </aside>
+  </Transition>
 
   <!-- 居中典藏全览大模态框（与左侧栏同级挂载，规避 backdrop-filter 固定定位包含块限制） -->
   <CharacterArchiveModal
@@ -555,7 +761,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue';
 import DtcIcon, { type DtcIconName } from './DtcIcon.vue';
 import EmotionRadar, { type RadarAxis } from './EmotionRadar.vue';
 import MindConstellation from './MindConstellation.vue';
@@ -574,6 +780,7 @@ import {
   getLocalGalleryPage,
   type LocalGalleryState,
   type SnapActor,
+  type SnapStatus,
   type WorldSnapshot,
 } from '../lib/v1-bridge';
 import { actorKey } from '../lib/theater-state';
@@ -582,6 +789,8 @@ import {
   evaluateAxisStage,
   parseIdentityTitles,
   parseMoodCrystals,
+  splitHeartbeatBeats,
+  type MoodCrystal,
 } from '../lib/dossier-actions';
 
 type DeckId = 'emotion' | 'attrs' | 'body' | 'wardrobe' | 'bag' | 'skills';
@@ -620,19 +829,57 @@ const props = defineProps<{
   snapshot: WorldSnapshot;
   selectedKey: string;
   localGallery: LocalGalleryState;
+  pinned?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: 'select-actor', key: string): void;
   (e: 'regrant-gallery'): void;
+  (e: 'toggle-pin'): void;
 }>();
 
 const activeDeck = ref<DeckId>('emotion');
 const attrRadarPage = ref(0);
 const selectedEmotionIdx = ref(0);
+const hoveredEmotionIdx = ref(-1);
 const selectedAttrIdx = ref(0);
+const hoveredAttrIdx = ref(-1);
 const identityExpanded = ref(false);
+const identityHovered = ref(false);
 const activeMoodIdx = ref(0);
+const focusedStatusName = ref('');
+const userBodyTab = ref<'pose' | 'body'>('pose');
+
+// 3D 光锥立绘视差倾角与全息高光坐标
+const portraitTilting = ref(false);
+const tiltX = ref(0);
+const tiltY = ref(0);
+const holoX = ref(50);
+const holoY = ref(35);
+let lastPortraitWheelAt = 0;
+
+// 越界免裁切悬浮速览浮卡（卡司头像偷看 / 活跃状态详卡）
+type HoverPeekState =
+  | {
+      kind: 'actor';
+      actor: SnapActor;
+      isUser: boolean;
+      primaryTitle: string;
+      crystals: MoodCrystal[];
+      highlights: Array<{ label: string; value: string }>;
+      quote: string;
+      x: number;
+      y: number;
+    }
+  | {
+      kind: 'status';
+      status: SnapStatus;
+      x: number;
+      y: number;
+    };
+
+const hoverPeek = ref<HoverPeekState | null>(null);
+let peekTimer: ReturnType<typeof setTimeout> | null = null;
 
 const archiveOpen = ref(false);
 const archiveInitialTab = ref<ArchiveTab>('overview');
@@ -737,27 +984,69 @@ const heartbeatPulse = computed(() => {
   return Math.round(Math.max(heart, excite, shame * 0.85));
 });
 
-const deckItems = computed<Array<{ id: DeckId; icon: DtcIconName; label: string; badge: string | number }>>(() => {
+const deckItems = computed<Array<{ id: DeckId; icon: DtcIconName; label: string; title: string; badge: string | number }>>(() => {
   const a = activeActor.value;
   return [
-    { id: 'emotion', icon: activeEntry.value.isUser ? 'scroll' : 'heart', label: activeEntry.value.isUser ? '名帖档案' : '情绪心声', badge: activeEntry.value.isUser ? a.headline.length : a.metrics.length },
-    { id: 'attrs', icon: 'star', label: '十维属性', badge: a.attrs.length },
-    { id: 'body', icon: 'body', label: '身姿体态', badge: a.status.length ? `${a.status.length}态` : a.fields.length },
-    { id: 'wardrobe', icon: 'top', label: '衣橱图鉴', badge: a.clothing.length },
-    { id: 'bag', icon: 'bag', label: '随身行囊', badge: a.items.length },
-    { id: 'skills', icon: 'skills', label: '技艺密录', badge: a.skills.length + a.extra.length },
+    {
+      id: 'emotion',
+      icon: activeEntry.value.isUser ? 'scroll' : 'heart',
+      label: activeEntry.value.isUser ? '档案' : '心声',
+      title: activeEntry.value.isUser ? '此间行者 · 命途档案' : '情绪心声 · 五维星盘',
+      badge: activeEntry.value.isUser ? props.snapshot.world.length : a.metrics.length,
+    },
+    { id: 'attrs', icon: 'star', label: '属性', title: '十维属性 · 星阶铭刻', badge: a.attrs.length },
+    {
+      id: 'body',
+      icon: 'status',
+      label: '状态',
+      title: '活跃状态 · 身姿体态',
+      badge: a.status.length ? `${a.status.length}态` : a.fields.length,
+    },
+    { id: 'wardrobe', icon: 'top', label: '衣橱', title: '衣橱图鉴 · 织物赏析', badge: a.clothing.length },
+    { id: 'bag', icon: 'bag', label: '行囊', title: '随身行囊 · 珍宝鉴赏', badge: a.items.length },
+    { id: 'skills', icon: 'skills', label: '技艺', title: '技艺密录 · 秘境刻痕', badge: a.skills.length + a.extra.length },
   ];
 });
 
-const currentDeckTitle = computed(() => deckItems.value.find(d => d.id === activeDeck.value)?.label || '角色档案');
+const currentDeckTitle = computed(() => deckItems.value.find(d => d.id === activeDeck.value)?.title || '角色档案');
 
 const emotionRadarAxes = computed<RadarAxis[]>(() =>
   activeActor.value.metrics.map(m => ({ label: m.label, val: m.value, pct: Math.min(100, Math.max(0, m.value)) })),
 );
-const activeEmotionAxis = computed(() => emotionRadarAxes.value[selectedEmotionIdx.value] || emotionRadarAxes.value[0] || null);
+const displayEmotionIdx = computed(() =>
+  hoveredEmotionIdx.value >= 0 && hoveredEmotionIdx.value < emotionRadarAxes.value.length
+    ? hoveredEmotionIdx.value
+    : selectedEmotionIdx.value,
+);
+const activeEmotionAxis = computed(() => emotionRadarAxes.value[displayEmotionIdx.value] || emotionRadarAxes.value[0] || null);
 const activeEmotionStage = computed(() =>
   activeEmotionAxis.value ? evaluateAxisStage(activeEmotionAxis.value.label, activeEmotionAxis.value.pct, 'metric') : null,
 );
+
+// 动态神龛情绪辉光（随当前主角或 NPC 主导情绪轻柔变幻外缘微光）
+const shrineAuraTone = computed<'gold' | 'crimson' | 'amethyst' | 'rose'>(() => {
+  if (activeEntry.value.isUser) return 'gold';
+  const map = Object.fromEntries(activeActor.value.metrics.map(m => [m.cls, m.value]));
+  if ((map.shame ?? 0) >= 75) return 'crimson';
+  if ((map.lust ?? 0) >= 75 || (map.sense ?? 0) >= 75) return 'amethyst';
+  if ((map.heart ?? 0) >= 70) return 'rose';
+  return 'gold';
+});
+
+const portraitTiltStyle = computed(() => ({
+  '--tilt-x': `${tiltX.value.toFixed(2)}deg`,
+  '--tilt-y': `${tiltY.value.toFixed(2)}deg`,
+  '--holo-x': `${holoX.value}%`,
+  '--holo-y': `${holoY.value}%`,
+}));
+
+const hoverPeekStyle = computed(() => {
+  if (!hoverPeek.value) return {};
+  return {
+    left: `${hoverPeek.value.x}px`,
+    top: `${hoverPeek.value.y}px`,
+  };
+});
 
 const npcThoughtText = computed(() => activeActor.value.fields.find(f => f.label === '内心想法')?.value || '');
 const npcDesireText = computed(() => {
@@ -794,18 +1083,34 @@ const userPeakAttrs = computed(() =>
   [...activeActor.value.attrs].sort((a, b) => b.value - a.value).slice(0, 2),
 );
 
-const userLivePosePreview = computed(() => {
-  const pose = activeActor.value.fields.find(f => f.label === '姿态动作' && f.value.trim());
-  if (pose) return pose;
-  const body = activeActor.value.fields.find(f => f.label === '身体状态' && f.value.trim());
-  return body || null;
+const userWeakestAttr = computed(() => {
+  if (activeActor.value.attrs.length < 3) return null;
+  const sorted = [...activeActor.value.attrs].sort((a, b) => a.value - b.value);
+  return sorted[0] || null;
 });
 
-function headlineIcon(label: string): DtcIconName {
-  if (/身份|封号/.test(label)) return 'crown';
-  if (/位置|地点/.test(label)) return 'map';
-  if (/生日|生辰/.test(label)) return 'star';
-  return 'scroll';
+const userLocationFull = computed(() => {
+  const selfLoc = activeActor.value.headline.find(h => h.label === '位置' && h.value && h.value !== '未知地点')?.value;
+  const region = props.snapshot.world.find(w => w.label === '所处区域')?.value || '';
+  const place = props.snapshot.world.find(w => w.label === '具体位置')?.value || '';
+  if (selfLoc && region && !selfLoc.includes(region)) return `${region} · ${selfLoc}`;
+  if (selfLoc) return selfLoc;
+  return [region, place].filter(Boolean).join(' · ') || '此间天地';
+});
+
+const userPoseField = computed(() => activeActor.value.fields.find(f => f.label === '姿态动作' && f.value.trim()) || null);
+const userBodyField = computed(() => activeActor.value.fields.find(f => f.label === '身体状态' && f.value.trim()) || null);
+
+function heroStatusTone(effect: string): string {
+  const s = (effect || '').toLowerCase();
+  if (/负面|debuff|虚弱|痛|损|羞|乱|寒|毒|疲|倦|失/.test(s)) return 'warn';
+  if (/增益|buff|愉|喜|护|暖|明|盛|愈|福/.test(s)) return 'good';
+  return 'lav';
+}
+
+function jumpToStatus(name: string) {
+  focusedStatusName.value = name;
+  activeDeck.value = 'body';
 }
 
 const attrRadarGroups = computed<Array<{ id: string; label: string; axes: RadarAxis[] }>>(() => {
@@ -823,7 +1128,7 @@ const attrRadarGroups = computed<Array<{ id: string; label: string; axes: RadarA
     groups.push({
       id: 'life',
       label: special.length ? '生活与特技' : '生活五维',
-      axes: [...life, ...special].slice(0, 6).map(x => ({ label: x.name, val: x.value, pct: Math.min(100, Math.max(0, x.pct)) })),
+      axes: [...life, ...special].map(x => ({ label: x.name, val: x.value, pct: Math.min(100, Math.max(0, x.pct)) })),
     });
   }
   return groups;
@@ -833,7 +1138,12 @@ const currentAttrAxes = computed<RadarAxis[]>(() => {
   const g = attrRadarGroups.value[attrRadarPage.value] || attrRadarGroups.value[0];
   return g ? g.axes : [];
 });
-const activeAttrAxis = computed(() => currentAttrAxes.value[selectedAttrIdx.value] || currentAttrAxes.value[0] || null);
+const displayAttrIdx = computed(() =>
+  hoveredAttrIdx.value >= 0 && hoveredAttrIdx.value < currentAttrAxes.value.length
+    ? hoveredAttrIdx.value
+    : selectedAttrIdx.value,
+);
+const activeAttrAxis = computed(() => currentAttrAxes.value[displayAttrIdx.value] || currentAttrAxes.value[0] || null);
 const activeAttrStage = computed(() =>
   activeAttrAxis.value ? evaluateAxisStage(activeAttrAxis.value.label, activeAttrAxis.value.pct, 'attr') : null,
 );
@@ -858,11 +1168,16 @@ watch(
     galleryOverrideUrl.value = '';
     attrRadarPage.value = 0;
     identityExpanded.value = false;
+    identityHovered.value = false;
     activeMoodIdx.value = 0;
+    hoveredEmotionIdx.value = -1;
+    hoveredAttrIdx.value = -1;
+    hideHoverPeek();
+    focusedStatusName.value = '';
+    userBodyTab.value = userPoseField.value ? 'pose' : 'body';
     selectedEmotionIdx.value = pickPeakIndex(emotionRadarAxes.value);
     selectedAttrIdx.value = pickPeakIndex(currentAttrAxes.value);
-    if (activeEntry.value.isUser && activeDeck.value === 'emotion') activeDeck.value = 'attrs';
-    else if (!activeEntry.value.isUser && activeDeck.value === 'attrs' && !activeActor.value.attrs.length) activeDeck.value = 'emotion';
+    if (!activeEntry.value.isUser && activeDeck.value === 'attrs' && !activeActor.value.attrs.length) activeDeck.value = 'emotion';
   },
   { immediate: true },
 );
@@ -885,6 +1200,8 @@ function ringDashOffset(pct: number): number {
 }
 
 function onClickRing(ring: ArcaneRingItem, idx: number) {
+  hoveredEmotionIdx.value = -1;
+  hoveredAttrIdx.value = -1;
   if (ring.kind === 'metric') {
     selectedEmotionIdx.value = idx;
     activeDeck.value = 'emotion';
@@ -893,7 +1210,44 @@ function onClickRing(ring: ArcaneRingItem, idx: number) {
   }
 }
 
+function onHoverRing(ring: ArcaneRingItem, idx: number) {
+  if (ring.kind === 'metric') {
+    hoveredEmotionIdx.value = idx;
+  } else {
+    hoverAttrByName(ring.label);
+  }
+}
+
+function clearAxisHover() {
+  hoveredEmotionIdx.value = -1;
+  hoveredAttrIdx.value = -1;
+}
+
+function onEmotionRadarHover(idx: number) {
+  hoveredEmotionIdx.value = idx;
+}
+
+function onAttrRadarHover(idx: number) {
+  hoveredAttrIdx.value = idx;
+}
+
+function hoverAttrByName(name: string) {
+  for (let gi = 0; gi < attrRadarGroups.value.length; gi++) {
+    const idx = attrRadarGroups.value[gi].axes.findIndex(a => a.label === name);
+    if (idx >= 0) {
+      if (attrRadarPage.value !== gi) attrRadarPage.value = gi;
+      hoveredAttrIdx.value = idx;
+      return;
+    }
+  }
+}
+
+function clearAttrHover() {
+  hoveredAttrIdx.value = -1;
+}
+
 function focusAttrByName(name: string) {
+  hoveredAttrIdx.value = -1;
   for (let gi = 0; gi < attrRadarGroups.value.length; gi++) {
     const idx = attrRadarGroups.value[gi].axes.findIndex(a => a.label === name);
     if (idx >= 0) {
@@ -904,6 +1258,101 @@ function focusAttrByName(name: string) {
   }
 }
 function jumpToAttr(name: string) { activeDeck.value = 'attrs'; focusAttrByName(name); }
+
+function onPortraitMove(e: PointerEvent) {
+  const el = e.currentTarget as HTMLElement | null;
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  const nx = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+  const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / Math.max(1, r.height)));
+  portraitTilting.value = true;
+  tiltY.value = (nx - 0.5) * 14;
+  tiltX.value = (0.5 - ny) * 12;
+  holoX.value = Math.round(nx * 100);
+  holoY.value = Math.round(ny * 100);
+}
+
+function onPortraitLeave() {
+  portraitTilting.value = false;
+  tiltX.value = 0;
+  tiltY.value = 0;
+  holoX.value = 50;
+  holoY.value = 35;
+}
+
+function onPortraitWheel(e: WheelEvent) {
+  if (galleryTotal.value <= 1) return;
+  if (Math.abs(e.deltaY) < 8) return;
+  e.preventDefault();
+  const now = Date.now();
+  if (now - lastPortraitWheelAt < 220) return;
+  lastPortraitWheelAt = now;
+  const total = galleryTotal.value;
+  const next = e.deltaY > 0 ? (galleryIdx.value + 1) % total : (galleryIdx.value - 1 + total) % total;
+  const page = getLocalGalleryPage(targetGalleryKey.value, next, 1);
+  const item = page.items[0];
+  galleryIdx.value = next;
+  if (item && (item.thumbUrl || item.fullRef)) {
+    brokenUrl.value = '';
+    galleryOverrideUrl.value = item.thumbUrl || item.fullRef;
+  }
+}
+
+function computePeekAnchor(el: HTMLElement | null, estimatedH: number): { x: number; y: number } {
+  const hostWin = (() => {
+    try { return window.parent && window.parent !== window ? window.parent : window; } catch { return window; }
+  })();
+  const railEl = el?.closest('#dtc-shrine-shell') as HTMLElement | null;
+  const railRect = railEl?.getBoundingClientRect();
+  const r = el?.getBoundingClientRect();
+  const rawX = (railRect ? railRect.right : (r ? r.right : 390)) + 12;
+  const rawY = r ? r.top : 72;
+  const maxX = Math.max(12, hostWin.innerWidth - 284);
+  const maxY = Math.max(12, hostWin.innerHeight - estimatedH - 16);
+  return {
+    x: Math.round(Math.min(rawX, maxX)),
+    y: Math.round(Math.max(12, Math.min(rawY, maxY))),
+  };
+}
+
+function showActorPeek(actor: SnapActor, isUser: boolean, e: MouseEvent) {
+  if (peekTimer) clearTimeout(peekTimer);
+  const target = e.currentTarget as HTMLElement | null;
+  peekTimer = setTimeout(() => {
+    const pos = computePeekAnchor(target, 210);
+    const idLine = actor.headline.find(h => h.label === '身份')?.value || actor.headline.find(h => h.label === '位置')?.value || '';
+    const primaryTitle = parseIdentityTitles(idLine).primary || (isUser ? '此间行者' : '');
+    const crystals = parseMoodCrystals(actor.moodTags).slice(0, 3);
+    const highlights: Array<{ label: string; value: string }> = isUser
+      ? [
+          ...(actor.currencies.length ? [{ label: actor.currencies[0].label, value: actor.currencies[0].value }] : []),
+          ...[...actor.attrs].sort((a, b) => b.value - a.value).slice(0, 2).map(a => ({ label: a.name, value: String(a.value) })),
+        ].slice(0, 3)
+      : [...actor.metrics].sort((a, b) => b.value - a.value).slice(0, 3).map(m => ({ label: m.label, value: String(m.value) }));
+    const rawThought = actor.fields.find(f => f.label === '内心想法')?.value || actor.fields.find(f => f.label === '姿态动作')?.value || '';
+    const firstBeat = rawThought ? (splitHeartbeatBeats(rawThought)[0] || rawThought) : '';
+    const quote = firstBeat.length > 44 ? `${firstBeat.slice(0, 42)}…` : firstBeat;
+    hoverPeek.value = { kind: 'actor', actor, isUser, primaryTitle, crystals, highlights, quote, x: pos.x, y: pos.y };
+    peekTimer = null;
+  }, 110);
+}
+
+function showStatusPeek(status: SnapStatus, e: MouseEvent) {
+  if (peekTimer) clearTimeout(peekTimer);
+  const target = e.currentTarget as HTMLElement | null;
+  peekTimer = setTimeout(() => {
+    const pos = computePeekAnchor(target, 150);
+    hoverPeek.value = { kind: 'status', status, x: pos.x, y: pos.y };
+    peekTimer = null;
+  }, 85);
+}
+
+function hideHoverPeek() {
+  if (peekTimer) { clearTimeout(peekTimer); peekTimer = null; }
+  hoverPeek.value = null;
+}
+
+onBeforeUnmount(() => hideHoverPeek());
 
 function deckToArchiveTab(d: DeckId): ArchiveTab {
   if (d === 'wardrobe') return 'wardrobe';
@@ -944,6 +1393,13 @@ function openGalleryStage(url: string) {
   if (!url) return;
   galleryStageUrl.value = url;
 }
+
+defineExpose({
+  setDeck: (deck: DeckId) => {
+    activeDeck.value = deck;
+  },
+  openArchive,
+});
 </script>
 
 <style scoped lang="scss">
@@ -1059,6 +1515,30 @@ function openGalleryStage(url: string) {
   cursor: pointer;
 }
 
+.dtc-cast-pin {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--dtc-gold-line);
+  background: var(--dtc-surface-2);
+  color: var(--dtc-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: border-color 150ms, color 150ms, background 150ms, transform 150ms;
+}
+.dtc-cast-pin:hover {
+  border-color: var(--dtc-gold-hi);
+  color: var(--dtc-gold-hi);
+  transform: translateY(-1px);
+}
+.dtc-cast-pin.on {
+  border-color: var(--dtc-accent);
+  background: var(--dtc-accent-soft);
+  color: var(--dtc-accent-ink);
+}
+
 /* 2. 光锥英雄殿堂 */
 .dtc-hero-card {
   flex: none;
@@ -1084,7 +1564,33 @@ function openGalleryStage(url: string) {
   background: var(--dtc-surface-2);
   overflow: hidden;
   box-shadow: 0 12px 26px rgba(0, 0, 0, 0.30);
+  transform: perspective(620px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  transition: transform 320ms var(--dtc-ease), box-shadow 260ms var(--dtc-ease);
+  will-change: transform;
 }
+.dtc-lightcone-frame.tilting {
+  transition: transform 60ms linear, box-shadow 220ms ease;
+  box-shadow: 0 18px 34px rgba(0, 0, 0, 0.44), 0 0 22px rgba(244, 214, 184, 0.20);
+}
+@media (prefers-reduced-motion: reduce) {
+  .dtc-lightcone-frame { transform: none !important; }
+}
+.dtc-lc-holo {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    circle 92px at var(--holo-x, 50%) var(--holo-y, 35%),
+    rgba(255, 240, 222, 0.34) 0%,
+    rgba(229, 122, 149, 0.16) 42%,
+    transparent 74%
+  );
+  mix-blend-mode: screen;
+  transition: opacity 220ms ease;
+}
+.dtc-lightcone-frame.tilting .dtc-lc-holo { opacity: 1; }
 .dtc-lightcone-frame.clickable { cursor: pointer; }
 .dtc-lc-img {
   width: 100%;
@@ -1391,35 +1897,89 @@ function openGalleryStage(url: string) {
 .dtc-hc-chip strong { font-family: var(--dtc-font-num); font-variant-numeric: tabular-nums; color: var(--dtc-accent-ink); font-size: 11px; }
 .dtc-hc-chip.lit { border-color: var(--dtc-accent); background: var(--dtc-accent-soft); }
 
-/* 主角专属：鎏金财帛印匣 + 资产脉搏芯片 */
+/* Hero 活跃状态快捷符文条（NPC 与主角统一规格） */
+.dtc-hero-status-strip,
+.dtc-user-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.dtc-hs-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2.5px 7px;
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+  border: 1px solid rgba(185, 146, 242, 0.44);
+  background: var(--dtc-lav-soft);
+  color: var(--dtc-lav);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 140ms, filter 140ms;
+}
+.dtc-hs-status-chip:hover { transform: translateY(-1px); filter: brightness(1.12); }
+.dtc-hs-status-chip.good { border-color: rgba(111, 216, 180, 0.48); background: var(--dtc-mint-soft); color: var(--dtc-mint); }
+.dtc-hs-status-chip.warn { border-color: rgba(238, 125, 141, 0.52); background: var(--dtc-danger-soft); color: var(--dtc-danger); }
+.dtc-hs-status-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dtc-hs-status-chip em { font-style: normal; font-size: 9px; opacity: 0.82; flex: none; }
+
+/* 主角专属 Hero：坐标绶带 + 财帛金库 + 澄明状态 */
+.dtc-hs-badge.user-rank {
+  border-color: rgba(244, 214, 184, 0.52);
+  background: linear-gradient(135deg, rgba(214, 168, 130, 0.24), rgba(185, 146, 242, 0.16));
+  color: var(--dtc-gold-hi);
+  font-family: var(--dtc-font-serif);
+  font-weight: 700;
+}
+.dtc-user-loc-ribbon {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px 4px 7px;
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%);
+  border-left: 2px solid var(--dtc-accent-2);
+  background: linear-gradient(90deg, rgba(185, 146, 242, 0.20), rgba(214, 168, 130, 0.12));
+  color: var(--dtc-ink);
+  font-family: var(--dtc-font-serif);
+  font-size: 11px;
+  font-weight: 600;
+}
+.dtc-ul-ico { flex: none; color: var(--dtc-gold-hi); }
+.dtc-ul-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .dtc-user-treasury {
   position: relative;
   overflow: hidden;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   padding: 6px 10px;
   clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
-  border: 1px solid rgba(244, 214, 184, 0.42);
-  background: linear-gradient(125deg, rgba(214, 168, 130, 0.20), rgba(40, 29, 54, 0.65));
+  border: 1px solid rgba(244, 214, 184, 0.44);
+  background: linear-gradient(125deg, rgba(214, 168, 130, 0.22), rgba(40, 29, 54, 0.66));
   cursor: pointer;
   transition: transform 150ms, border-color 150ms;
 }
+:root:not([data-dtc-dark="1"]):not([data-th-dark="1"]) .dtc-user-treasury {
+  background: linear-gradient(125deg, rgba(196, 149, 110, 0.18), rgba(255, 250, 246, 0.94));
+}
 .dtc-user-treasury:hover { transform: translateY(-1px); border-color: var(--dtc-gold-hi); }
 .dtc-ut-gem {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: 1px solid rgba(244, 214, 184, 0.48);
-  background: rgba(214, 168, 130, 0.22);
+  width: 26px;
+  height: 26px;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  background: rgba(214, 168, 130, 0.26);
   color: var(--dtc-gold-hi);
   display: grid;
   place-items: center;
   flex: none;
 }
+.dtc-ut-list { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dtc-ut-item { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
 .dtc-ut-k { font-size: 10.5px; color: var(--dtc-muted); }
 .dtc-ut-v {
-  margin-left: auto;
   font-family: var(--dtc-font-num);
   font-variant-numeric: tabular-nums;
   font-size: 14px;
@@ -1427,27 +1987,23 @@ function openGalleryStage(url: string) {
   color: var(--dtc-gold-hi);
 }
 
-.dtc-user-pulse {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-}
-.dtc-up-chip {
+.dtc-user-calm-chip {
+  width: 100%;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 1.5px;
-  padding: 4px 2px;
+  gap: 6px;
+  padding: 4px 8px;
   border-radius: 7px;
-  border: 1px solid var(--dtc-gold-line);
+  border: 1px dashed var(--dtc-gold-line);
   background: var(--dtc-surface-2);
   color: var(--dtc-muted);
+  font-size: 10.5px;
   cursor: pointer;
-  transition: border-color 150ms, transform 140ms, color 150ms;
+  transition: border-color 150ms, color 150ms;
 }
-.dtc-up-chip:hover { border-color: var(--dtc-accent); color: var(--dtc-accent-ink); transform: translateY(-1px); }
-.dtc-up-chip span { font-size: 9px; line-height: 1.1; }
-.dtc-up-chip strong { font-family: var(--dtc-font-num); font-variant-numeric: tabular-nums; font-size: 11px; color: var(--dtc-ink); line-height: 1.1; }
+.dtc-user-calm-chip:hover { border-color: var(--dtc-mint); color: var(--dtc-ink); }
+.dtc-user-calm-chip :deep(svg) { margin-left: auto; }
+.dtc-uc-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dtc-mint); box-shadow: 0 0 7px var(--dtc-mint); flex: none; }
 
 /* ③ 全宽五维星环仪 */
 .dtc-arcane-strip {
@@ -1827,8 +2383,9 @@ function openGalleryStage(url: string) {
 }
 .dtc-ud-link:hover { border-color: var(--dtc-accent); color: var(--dtc-accent-ink); }
 
-.dtc-ud-peaks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding-top: 7px; border-top: 1px solid var(--dtc-line); }
+.dtc-ud-peaks { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 7px; border-top: 1px solid var(--dtc-line); }
 .dtc-ud-peak {
+  flex: 1 1 112px;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -1840,53 +2397,137 @@ function openGalleryStage(url: string) {
   font-size: 10.5px;
   cursor: pointer;
 }
-.dtc-ud-peak:hover { border-color: var(--dtc-gold-hi); }
+.dtc-ud-peak.weak {
+  background: var(--dtc-surface-2);
+  color: var(--dtc-muted);
+}
+.dtc-ud-peak:hover { border-color: var(--dtc-gold-hi); color: var(--dtc-ink); }
 .dtc-ud-peak strong { margin-left: auto; font-family: var(--dtc-font-num); font-variant-numeric: tabular-nums; font-size: 12px; color: var(--dtc-ink); }
 
-.dtc-ud-seals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.dtc-ud-seal {
+.dtc-ud-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--dtc-font-serif);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--dtc-gold-hi);
+}
+.dtc-ud-sec-head span { display: inline-flex; align-items: center; gap: 5px; }
+.dtc-ud-sec-head em { font-style: normal; font-size: 10px; color: var(--dtc-muted); }
+.dtc-ud-more {
+  border: none;
+  background: transparent;
+  color: var(--dtc-accent-ink);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.dtc-ud-status-box { display: flex; flex-direction: column; gap: 6px; }
+.dtc-ud-status-list { display: flex; flex-direction: column; gap: 5px; }
+.dtc-ud-st-card {
+  text-align: left;
   padding: 8px 10px;
   clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
   border: 1px solid var(--dtc-gold-line);
   background: var(--dtc-card-bg);
+  cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
-.dtc-uds-k { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; color: var(--dtc-gold); letter-spacing: 0.06em; }
-.dtc-uds-v { font-family: var(--dtc-font-serif); font-size: 12px; color: var(--dtc-ink); line-height: 1.4; }
+.dtc-ud-st-card.good { border-left: 2.5px solid var(--dtc-mint); }
+.dtc-ud-st-card.warn { border-left: 2.5px solid var(--dtc-danger); }
+.dtc-ud-st-card.lav { border-left: 2.5px solid var(--dtc-lav); }
+.dtc-ud-st-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.dtc-ud-st-top strong { font-family: var(--dtc-font-serif); font-size: 12px; color: var(--dtc-ink); }
+.dtc-ud-st-top em { font-style: normal; font-size: 10px; color: var(--dtc-gold-hi); }
+.dtc-ud-st-card p { margin: 0; font-size: 11.5px; line-height: 1.54; color: var(--dtc-ink-2); }
+.dtc-ud-st-card span { font-size: 10px; color: var(--dtc-muted); }
 
-.dtc-ud-snapshot {
-  text-align: left;
+/* 天时地候 · 此间全卷 */
+.dtc-ud-world {
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--dtc-gold-line);
+  background: var(--dtc-card-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.dtc-ud-world-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.dtc-ud-wcell {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--dtc-surface-2);
+  border: 1px solid var(--dtc-line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dtc-ud-wcell.wide { grid-column: 1 / -1; }
+.dtc-ud-wcell span { font-size: 9.5px; color: var(--dtc-gold); letter-spacing: 0.06em; }
+.dtc-ud-wcell strong { font-size: 11.5px; line-height: 1.5; color: var(--dtc-ink); font-weight: 600; }
+
+/* 此刻身姿 · 体态双签 */
+.dtc-ud-body-card {
+  border-radius: 11px;
+  border: 1px solid var(--dtc-gold-line);
+  background: var(--dtc-card-bg);
+  overflow: hidden;
+}
+.dtc-ud-btabs { display: flex; border-bottom: 1px solid var(--dtc-line); background: var(--dtc-surface-2); }
+.dtc-ud-btab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  border: none;
+  background: transparent;
+  font-family: var(--dtc-font-serif);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dtc-muted);
+  cursor: pointer;
+}
+.dtc-ud-btab.on { background: var(--dtc-accent-soft); color: var(--dtc-accent-ink); }
+.dtc-ud-btext {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: var(--dtc-font-kai);
+  font-size: 12.5px;
+  line-height: 1.72;
+  color: var(--dtc-ink-2);
+  max-height: 170px;
+  overflow-y: auto;
+}
+
+.dtc-ud-extra-box {
   padding: 9px 11px;
   border-radius: 10px;
   border: 1px solid var(--dtc-gold-line);
   background: var(--dtc-card-bg);
-  cursor: pointer;
-  transition: border-color 150ms;
-}
-.dtc-ud-snapshot:hover { border-color: var(--dtc-accent); }
-.dtc-ud-sn-head {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  gap: 6px;
+}
+.dtc-ud-ex-row {
+  display: flex;
   justify-content: space-between;
-  font-size: 10.5px;
-  color: var(--dtc-gold-hi);
-  margin-bottom: 5px;
+  gap: 8px;
+  font-size: 11.5px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--dtc-line);
 }
-.dtc-ud-sn-head span, .dtc-ud-sn-head em { display: inline-flex; align-items: center; gap: 4px; font-style: normal; }
-.dtc-ud-sn-head em { font-size: 10px; color: var(--dtc-muted); }
-.dtc-ud-snapshot p {
-  margin: 0;
-  font-family: var(--dtc-font-kai);
-  font-size: 12px;
-  line-height: 1.62;
-  color: var(--dtc-ink-2);
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
+.dtc-ud-ex-row span { color: var(--dtc-muted); }
+.dtc-ud-ex-row strong { color: var(--dtc-ink); text-align: right; }
 
 /* 固有特技星纹陈列 */
 .dtc-special-band {
@@ -2004,4 +2645,125 @@ function openGalleryStage(url: string) {
 .dtc-pip.lit { box-shadow: 0 0 6px rgba(229, 122, 149, 0.35); }
 .dtc-pip.gold.lit { background: linear-gradient(90deg, #d6a882, #f8deb8); box-shadow: 0 0 6px rgba(244, 214, 184, 0.45); }
 .dtc-sq-stage { flex: none; font-size: 9.5px; color: var(--dtc-muted); }
+
+/* 动态情绪神龛微光映射 */
+.dtc-dossier.aura-crimson .dtc-shine-rim {
+  background: radial-gradient(transparent, transparent, #f58ba3, #d84b70, #f4d6b8, transparent, transparent);
+  background-size: 300% 300%;
+}
+.dtc-dossier.aura-amethyst .dtc-shine-rim {
+  background: radial-gradient(transparent, transparent, #c7a2f8, #e57a95, #f4d6b8, transparent, transparent);
+  background-size: 300% 300%;
+}
+.dtc-dossier.aura-rose .dtc-shine-rim {
+  background: radial-gradient(transparent, transparent, #f6a0b6, #f4d6b8, #c7a2f8, transparent, transparent);
+  background-size: 300% 300%;
+}
+
+/* 封号悬停展开柔缓过渡 */
+.dtc-fold-enter-active,
+.dtc-fold-leave-active { transition: opacity 160ms var(--dtc-ease), transform 160ms var(--dtc-ease); }
+.dtc-fold-enter-from,
+.dtc-fold-leave-to { opacity: 0; transform: translateY(-4px); }
+
+/* ⑥ 越界免裁切暗金悬浮速览浮卡 */
+.dtc-hover-peek {
+  position: fixed;
+  z-index: 2560;
+  width: 268px;
+  padding: 11px 13px;
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  border: 1px solid rgba(244, 214, 184, 0.44);
+  background: linear-gradient(155deg, rgba(28, 19, 39, 0.96), rgba(16, 11, 25, 0.95));
+  -webkit-backdrop-filter: blur(22px) saturate(1.22);
+  backdrop-filter: blur(22px) saturate(1.22);
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 226, 210, 0.14);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+:root:not([data-dtc-dark="1"]):not([data-th-dark="1"]) .dtc-hover-peek {
+  background: linear-gradient(155deg, rgba(255, 252, 250, 0.97), rgba(247, 236, 239, 0.96));
+  border-color: rgba(196, 149, 110, 0.52);
+  box-shadow: 0 18px 42px rgba(96, 40, 60, 0.18);
+}
+
+.dtc-pk-head { display: flex; align-items: center; gap: 9px; }
+.dtc-pk-ava {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  padding: 2px;
+  border: 1.5px solid var(--dtc-gold-hi);
+  background: var(--dtc-surface-2);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.dtc-pk-ava img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; object-position: center top; }
+.dtc-pk-ava em { font-style: normal; font-family: var(--dtc-font-serif); font-size: 14px; font-weight: 700; color: var(--dtc-gold-hi); }
+.dtc-pk-hmeta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dtc-pk-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.dtc-pk-row strong { font-family: var(--dtc-font-serif); font-size: 14px; color: var(--dtc-ink); }
+.dtc-pk-role {
+  font-size: 9.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--dtc-gold-line);
+  background: var(--dtc-gold-soft);
+  color: var(--dtc-gold-hi);
+}
+.dtc-pk-title { font-size: 10.5px; color: var(--dtc-gold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.dtc-pk-crystals { display: flex; flex-wrap: wrap; gap: 4px; }
+.dtc-pk-gem {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1.5px 7px;
+  clip-path: polygon(4px 0, calc(100% - 4px) 0, 100% 50%, calc(100% - 4px) 100%, 4px 100%, 0 50%);
+  background: var(--dtc-accent-soft);
+  color: var(--dtc-accent-ink);
+}
+.dtc-pk-gem.tone-gold { background: var(--dtc-gold-soft); color: var(--dtc-gold-hi); }
+.dtc-pk-gem.tone-amethyst { background: var(--dtc-lav-soft); color: var(--dtc-lav); }
+.dtc-pk-gem.tone-crimson { background: var(--dtc-danger-soft); color: var(--dtc-danger); }
+
+.dtc-pk-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.dtc-pk-stat {
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--dtc-surface-2);
+  border: 1px solid var(--dtc-line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+.dtc-pk-stat span { font-size: 9.5px; color: var(--dtc-muted); }
+.dtc-pk-stat strong { font-family: var(--dtc-font-num); font-variant-numeric: tabular-nums; font-size: 12px; color: var(--dtc-gold-hi); }
+
+.dtc-pk-quote { margin: 0; font-family: var(--dtc-font-kai); font-size: 11.5px; line-height: 1.58; color: var(--dtc-ink-2); }
+.dtc-pk-foot { font-size: 9.5px; color: var(--dtc-faint); padding-top: 5px; border-top: 1px solid var(--dtc-line); letter-spacing: 0.06em; }
+
+.dtc-pk-st-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--dtc-line);
+  color: var(--dtc-lav);
+}
+.dtc-pk-st-head.good { color: var(--dtc-mint); }
+.dtc-pk-st-head.warn { color: var(--dtc-danger); }
+.dtc-pk-st-head strong { font-family: var(--dtc-font-serif); font-size: 13px; color: var(--dtc-ink); }
+.dtc-pk-st-head em { margin-left: auto; font-style: normal; font-size: 10px; color: var(--dtc-gold-hi); }
+.dtc-pk-st-body { margin: 0; font-size: 12px; line-height: 1.62; color: var(--dtc-ink-2); }
+.dtc-pk-st-src { font-size: 10.5px; color: var(--dtc-gold); }
+
+.dtc-peek-enter-active,
+.dtc-peek-leave-active { transition: opacity 150ms var(--dtc-ease), transform 150ms var(--dtc-ease); }
+.dtc-peek-enter-from,
+.dtc-peek-leave-to { opacity: 0; transform: translateX(-6px) scale(0.98); }
 </style>

@@ -253,7 +253,7 @@ function parse_configuration(
           ),
       chunkFilename: is_cdn_split ? 'chunks/[name].[contenthash:8].mjs' : `${script_filepath.name}.[contenthash].chunk.js`,
       asyncChunks: true,
-      clean: true,
+      clean: argv.mode === 'production',
       publicPath: is_cdn_split ? 'auto' : '',
       ...(is_cdn_split
         ? {

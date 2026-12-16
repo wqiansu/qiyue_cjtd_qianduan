@@ -20,17 +20,18 @@
           <em>{{ actor.items.length }} 件珍藏</em>
         </div>
 
-        <div id="dtc-bag-grid" class="dtc-bag-grid" role="listbox" aria-label="随身行囊珍宝格">
+        <div id="dtc-bag-grid" class="dtc-bag-grid" role="listbox" aria-label="随身行囊珍宝格" @mouseleave="clearItemPreview">
           <button
             v-for="(it, idx) in enrichedItems"
             :key="it.raw.name + ':' + idx"
             type="button"
             role="option"
             class="dtc-bag-slot"
-            :class="['tone-' + it.cat.tone, { active: idx === safeItemIdx }]"
+            :class="['tone-' + it.cat.tone, { active: idx === displayItemIdx, pinned: idx === safeItemIdx }]"
             :aria-selected="idx === safeItemIdx"
             :title="it.raw.name + '（' + it.cat.label + '）'"
-            @click="selectedItemIdx = idx"
+            @mouseenter="scheduleItemPreview(idx)"
+            @click="pinItem(idx)"
           >
             <span class="dtc-bag-aura" aria-hidden="true"></span>
             <span class="dtc-bag-socket" aria-hidden="true">
@@ -59,7 +60,7 @@
               </span>
               <div class="dtc-vi-title-col">
                 <strong>{{ activeItemDetail.name }}</strong>
-                <span class="dtc-vi-cat">{{ activeItemDetail.cat.label }}</span>
+                <span class="dtc-vi-cat">{{ activeItemDetail.cat.label }}<template v-if="isPreviewingItem"> · 滑览预览中</template></span>
               </div>
               <em v-if="activeItemDetail.count" class="dtc-vi-qty">×{{ activeItemDetail.count }}</em>
             </header>
@@ -97,16 +98,17 @@
           <em>{{ actor.skills.length }} 项技艺</em>
         </div>
 
-        <div id="dtc-skill-grid" class="dtc-skill-grid" role="listbox" aria-label="技艺星纹印章">
+        <div id="dtc-skill-grid" class="dtc-skill-grid" role="listbox" aria-label="技艺星纹印章" @mouseleave="clearSkillPreview">
           <button
             v-for="(sk, idx) in enrichedSkills"
             :key="sk.raw.name + ':' + idx"
             type="button"
             role="option"
             class="dtc-skill-crest"
-            :class="['tone-' + sk.cat.tone, { active: idx === safeSkillIdx }]"
+            :class="['tone-' + sk.cat.tone, { active: idx === displaySkillIdx, pinned: idx === safeSkillIdx }]"
             :aria-selected="idx === safeSkillIdx"
-            @click="selectedSkillIdx = idx"
+            @mouseenter="scheduleSkillPreview(idx)"
+            @click="pinSkill(idx)"
           >
             <span class="dtc-sk-socket" aria-hidden="true">
               <DtcIcon :name="sk.icon" :size="14" />
@@ -141,7 +143,7 @@
               </span>
               <div class="dtc-vi-title-col">
                 <strong>{{ activeSkillDetail.name }}</strong>
-                <span class="dtc-vi-cat">{{ activeSkillDetail.cat.label }}</span>
+                <span class="dtc-vi-cat">{{ activeSkillDetail.cat.label }}<template v-if="isPreviewingSkill"> · 滑览预览中</template></span>
               </div>
               <em v-if="activeSkillDetail.level" class="dtc-vi-qty skill">Lv.{{ activeSkillDetail.level }}</em>
             </header>
@@ -211,7 +213,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import DtcIcon, { type DtcIconName } from './DtcIcon.vue';
 import type { SnapActor, SnapItem, SnapSkill } from '../lib/v1-bridge';
 import {
@@ -229,11 +231,50 @@ const props = defineProps<{
 }>();
 
 const selectedItemIdx = ref(0);
+const previewItemIdx = ref<number | null>(null);
 const selectedSkillIdx = ref(0);
+const previewSkillIdx = ref<number | null>(null);
 const secretUnsealed = ref(false);
+let itemTimer: ReturnType<typeof setTimeout> | null = null;
+let skillTimer: ReturnType<typeof setTimeout> | null = null;
 
 const safeItemIdx = computed(() => (!props.actor.items.length ? -1 : Math.max(0, Math.min(props.actor.items.length - 1, selectedItemIdx.value))));
 const safeSkillIdx = computed(() => (!props.actor.skills.length ? -1 : Math.max(0, Math.min(props.actor.skills.length - 1, selectedSkillIdx.value))));
+
+const displayItemIdx = computed(() =>
+  previewItemIdx.value !== null && previewItemIdx.value >= 0 && previewItemIdx.value < props.actor.items.length
+    ? previewItemIdx.value
+    : safeItemIdx.value,
+);
+const displaySkillIdx = computed(() =>
+  previewSkillIdx.value !== null && previewSkillIdx.value >= 0 && previewSkillIdx.value < props.actor.skills.length
+    ? previewSkillIdx.value
+    : safeSkillIdx.value,
+);
+const isPreviewingItem = computed(() => previewItemIdx.value !== null && previewItemIdx.value !== safeItemIdx.value);
+const isPreviewingSkill = computed(() => previewSkillIdx.value !== null && previewSkillIdx.value !== safeSkillIdx.value);
+
+function scheduleItemPreview(idx: number) {
+  if (itemTimer) clearTimeout(itemTimer);
+  itemTimer = setTimeout(() => { previewItemIdx.value = idx; itemTimer = null; }, 65);
+}
+function clearItemPreview() {
+  if (itemTimer) { clearTimeout(itemTimer); itemTimer = null; }
+  previewItemIdx.value = null;
+}
+function pinItem(idx: number) { clearItemPreview(); selectedItemIdx.value = idx; }
+
+function scheduleSkillPreview(idx: number) {
+  if (skillTimer) clearTimeout(skillTimer);
+  skillTimer = setTimeout(() => { previewSkillIdx.value = idx; skillTimer = null; }, 65);
+}
+function clearSkillPreview() {
+  if (skillTimer) { clearTimeout(skillTimer); skillTimer = null; }
+  previewSkillIdx.value = null;
+}
+function pinSkill(idx: number) { clearSkillPreview(); selectedSkillIdx.value = idx; }
+
+onBeforeUnmount(() => { clearItemPreview(); clearSkillPreview(); });
 
 function itemIcon(it: SnapItem): DtcIconName {
   const k = classifyItemEmblem(it);
@@ -264,8 +305,8 @@ const enrichedSkills = computed(() =>
 );
 
 const activeItemDetail = computed(() => {
-  if (safeItemIdx.value < 0) return null;
-  const entry = enrichedItems.value[safeItemIdx.value];
+  if (displayItemIdx.value < 0) return null;
+  const entry = enrichedItems.value[displayItemIdx.value];
   const { comment, rest } = splitCommentFromExtra(entry.raw.extra);
   return {
     name: entry.raw.name,
@@ -280,8 +321,8 @@ const activeItemDetail = computed(() => {
 });
 
 const activeSkillDetail = computed(() => {
-  if (safeSkillIdx.value < 0) return null;
-  const entry = enrichedSkills.value[safeSkillIdx.value];
+  if (displaySkillIdx.value < 0) return null;
+  const entry = enrichedSkills.value[displaySkillIdx.value];
   const { comment, rest } = splitCommentFromExtra(entry.raw.extra);
   return {
     name: entry.raw.name,

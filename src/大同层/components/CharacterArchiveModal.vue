@@ -64,8 +64,24 @@
             </span>
           </div>
 
-          <div v-if="actor.moodTags.length" class="dtc-arch-moods">
-            <span v-for="m in actor.moodTags" :key="m" class="dtc-am-chip">{{ m }}</span>
+          <div v-if="titleInfo.primary" class="dtc-arch-titles">
+            <span class="dtc-at-badge">
+              <DtcIcon name="crown" :size="11" />
+              <span>{{ titleInfo.primary }}</span>
+            </span>
+            <span v-for="t in titleInfo.extras" :key="t" class="dtc-at-sub">{{ t }}</span>
+          </div>
+
+          <div v-if="moodCrystals.length" class="dtc-arch-moods">
+            <span
+              v-for="m in moodCrystals"
+              :key="m.full"
+              class="dtc-am-chip"
+              :class="'tone-' + m.tone"
+              :title="m.full"
+            >
+              {{ m.core }}
+            </span>
           </div>
 
           <div v-if="!isUser && actor.metrics.length" class="dtc-arch-metrics">
@@ -105,6 +121,7 @@
                 <div v-for="a in actor.attrs" :key="a.name" class="dtc-aag-cell">
                   <div class="dtc-aag-top">
                     <span>{{ a.name }}</span>
+                    <em class="dtc-aag-roman">{{ evaluateAxisStage(a.value, 'attr').roman }}</em>
                     <strong>{{ a.value }}</strong>
                   </div>
                   <div class="dtc-aag-bar"><i :style="{ width: a.pct + '%', background: attrGemGrad(a.name) }"></i></div>
@@ -138,6 +155,19 @@
                 <article v-for="f in actor.fields" :key="f.label" class="dtc-af-card" :class="{ kai: f.label === '内心想法' || f.label === '本能渴望' }">
                   <header>{{ f.label }}</header>
                   <p>{{ f.value }}</p>
+                </article>
+              </div>
+            </div>
+
+            <div v-if="actor.extra.length" class="dtc-arch-sec">
+              <div class="dtc-as-head">
+                <DtcIcon name="spark" :size="13" />
+                <span>隐藏与扩展变量（{{ actor.extra.length }} 项）</span>
+              </div>
+              <div class="dtc-arch-field-grid">
+                <article v-for="ex in actor.extra" :key="ex.label" class="dtc-af-card">
+                  <header>{{ ex.label }}</header>
+                  <p>{{ ex.value }}</p>
                 </article>
               </div>
             </div>
@@ -185,7 +215,14 @@ import DtcIcon, { type DtcIconName } from './DtcIcon.vue';
 import WardrobeSlots from './WardrobeSlots.vue';
 import VaultInventory from './VaultInventory.vue';
 import { getLocalGalleryPage, type LocalGalleryPageItem, type SnapActor } from '../lib/v1-bridge';
-import { attrGemGrad, METRIC_GEM_MAP, type GemMeta } from '../lib/dossier-actions';
+import {
+  attrGemGrad,
+  evaluateAxisStage,
+  METRIC_GEM_MAP,
+  parseIdentityTitles,
+  parseMoodCrystals,
+  type GemMeta,
+} from '../lib/dossier-actions';
 
 type ArchiveTab = 'overview' | 'wardrobe' | 'vault' | 'gallery';
 
@@ -213,6 +250,13 @@ const archiveTabs: Array<{ id: ArchiveTab; label: string; icon: DtcIconName }> =
 const headerSub = computed(() =>
   props.actor.headline.map(h => `${h.label}：${h.value}`).join(' · ') || '全量状态与变量典藏总览',
 );
+
+const titleInfo = computed(() => {
+  const idRow = props.actor.headline.find(h => h.label === '身份');
+  return parseIdentityTitles(idRow?.value || '');
+});
+
+const moodCrystals = computed(() => parseMoodCrystals(props.actor.moodTags));
 
 const galleryItems = computed<LocalGalleryPageItem[]>(() => {
   try {
@@ -449,6 +493,28 @@ function metricGem(cls: string): GemMeta {
 .dtc-arch-presence.here i { background: #6fd8b4; box-shadow: 0 0 8px #6fd8b4; }
 .dtc-arch-presence.user i { background: #f29bb2; }
 
+.dtc-arch-titles { display: flex; flex-wrap: wrap; gap: 5px; }
+.dtc-at-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--dtc-gold-line);
+  background: var(--dtc-gold-soft);
+  color: var(--dtc-gold-hi);
+  font-size: 11px;
+  font-weight: 700;
+}
+.dtc-at-sub {
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--dtc-line);
+  background: var(--dtc-card-bg);
+  color: var(--dtc-muted);
+  font-size: 10.5px;
+}
+
 .dtc-arch-moods { display: flex; flex-wrap: wrap; gap: 5px; }
 .dtc-am-chip {
   font-size: 10.5px;
@@ -457,6 +523,19 @@ function metricGem(cls: string): GemMeta {
   background: var(--dtc-accent-soft);
   border-left: 2px solid var(--dtc-accent);
   color: var(--dtc-accent-ink);
+}
+.dtc-am-chip.tone-mint { background: rgba(98, 206, 166, 0.14); border-left-color: #62cea6; color: #7be2bc; }
+.dtc-am-chip.tone-lav { background: rgba(185, 146, 242, 0.14); border-left-color: #b992f2; color: #d6beff; }
+.dtc-am-chip.tone-amber { background: rgba(240, 184, 114, 0.14); border-left-color: #f0b872; color: #f6cf94; }
+.dtc-am-chip.tone-sky { background: rgba(142, 188, 226, 0.14); border-left-color: #8ebce2; color: #b5d6f2; }
+.dtc-aag-roman {
+  margin-left: auto;
+  margin-right: 6px;
+  font-style: normal;
+  font-family: var(--dtc-font-serif);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--dtc-gold);
 }
 
 .dtc-arch-metrics { display: flex; flex-direction: column; gap: 6px; }

@@ -84,12 +84,17 @@
 ## 五、当前进度与交接摘要
 
 - **更新时间**：2026-12-16
-- **当前阶段**：全三阶段全部完成并封版发布（`v1.0.0`）
+- **当前阶段**：`v1.1.0` 全面独立化 + 交互体验升级封版发布
 - **已完成**：
-  - [x] **方向 B「绯夜星穹 · 暗金歌剧院」全量高定视觉重塑**（支持一键切浅色「暖瓷鎏金」与随天时）：100% 定制 1.5px 矢量图标 `DtcIcon.vue`（零 Emoji）、内部暗金通知中心 `DtcNoticeCenter.vue`、纯 CSS 原生 `<q>`/`<em>` 高亮
-  - [x] **全角色神龛 RPG / Galgame 交互体系**：切角光锥立绘、香槟金封号绶带与 `+N 封号` 展开印、三枚发光心绪共鸣晶石、全宽五维星环仪（`>=80` 脉冲光晕）、Galgame 逐句心动心声剧场 `HeartbeatWhisper.vue`、全屏暗金缩放/平移/纯净模式立绘鉴赏剧场 `PortraitGalleryStage.vue`、六曜切角雕花导航、十维罗马星阶晶石铭牌与固有特技高光、主角行者典籍名帖与财帛印匣、霓裳完整度装备槽 `WardrobeSlots.vue`、随身珍宝遗物格与秘法星纹典籍 `VaultInventory.vue`
-  - [x] **双轨生产构建与发布门禁全绿**：
-    - 离线单文件：`dist/大同层/index.js`（`1052.6 KiB`）
-    - 外链按需分包：`release/datongceng/fullscreen.mjs`（`957.6 KiB`）+ 4 个异步 ESM chunk（`inject-workbench` / `archive-modal` / `portrait-gallery` / `command-palette`）
-    - `pnpm exec tsc --noEmit` 0 错误、`pnpm check:datongceng` 16/16 全过、`check_cdn_imports.mjs` 254/254 导出全过、`pnpm check:v1:release` 62 项全过、`src/前端悬浮球V1/` 零改动
-- **下一步**：在 GitHub 仓库开启 Pages（`main` 分支根目录）后即可直接使用 `loader.js` 一行自动更新；或直接使用 `@v1.0.0` 锁版 jsDelivr 地址导入体验。
+  - [x] **100% 脱离旧版悬浮球 V1 独立运行（硬仗 A）**：
+    - 全套暗金原生懒加载独立模态框：`DtcReviewModal.vue`（变量审核与快照回滚）、`DtcGalleryModal.vue`（本地角色图库直连与目录构建）、`DtcWorldbookModal.vue`（世界书绿灯防爆 / NSFW / 历法联动控台）、`DtcMapRosterModal.vue`（九域云海名册与星图舆览）；
+    - 按需懒加载独立世界平板宿主 `world-tablet-bootstrap.ts`（独立提供 G9 合规 `.th-modal-overlay-2` 与 `StatusBarBridge`，关闭旧 V1 后仍可 100% 拉起完整 20 应用世界平板）；
+    - `theater-state.ts` 独立模式下自主接管变量审核采集、本地图库启动、历法与地点世界书自动联动。
+  - [x] **沉浸式阅读掌控与视觉统一（硬仗 B）**：
+    - `DtcReadingSettingsModal.vue` + `reading-prefs.ts`（栏宽/字号/行距/字体/对白与独白高亮/低动效/主题实时预览调节）；
+    - 顶栏一键「专注阅读模式」（收起左栏，`Alt+F`）、人物卡司「视角锁定/自动跟随」开关、右侧长对话「首楼 / 最新楼」快捷跳转；
+    - 多维交互体系升级：3D 光锥立绘全息倾斜与滚轮切图、情绪共鸣外框光晕、心动心声滚轮切句与 4.5s 自动播放、角色头像与状态符文悬停速览浮卡、全页签悬停预鉴 + 点击定格；
+    - `CommandPalette.vue`、`LoveLetterCover.vue`（暖瓷浅色信封双主题自适应 + 在场角色徽章）、`CharacterArchiveModal.vue`（完整展示隐藏扩展变量、罗马星阶与封号晶石）、`InjectWorkbench.vue` 全量视觉统一。
+  - [x] **双轨生产构建与发布门禁全绿（硬仗 C）**：
+    - 离线单文件 `dist/大同层/index.js` + 外链纯英文按需分包 `release/datongceng/fullscreen.mjs` + 异步 ESM chunks；
+    - `loader.js` 更新至 `v1.1.0`，保留 `src/前端悬浮球V1/` 绝对零改动。

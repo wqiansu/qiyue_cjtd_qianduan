@@ -3,7 +3,7 @@
     <!-- 顶栏：Token 雷达 + 下一轮最终投喂总览 -->
     <header class="dtc-iw-head">
       <div class="dtc-iw-brand">
-        <span class="dtc-iw-logo" aria-hidden="true">注</span>
+        <span class="dtc-iw-logo" aria-hidden="true"><DtcIcon name="layers" :size="15" /></span>
         <span class="dtc-iw-title">注入台</span>
         <div class="dtc-iw-radar" :class="budgetLevel.cls" :title="budgetLevel.hint">
           <span>下轮投喂</span>
@@ -594,6 +594,7 @@ import {
   type PoolSegmentView,
 } from '../lib/inject-v2-store';
 import type { PersistMount, PersistRole, WbSyncEntryLite } from '../lib/v1-bridge';
+import { pushDtcNotice } from '../lib/notice-bus';
 import DtcIcon from './DtcIcon.vue';
 
 withDefaults(defineProps<{ closable?: boolean }>(), { closable: true });
@@ -718,6 +719,7 @@ function formatNum(n: number): string {
 
 function showNotice(res: ActionNotice) {
   notice.value = res;
+  pushDtcNotice({ kind: res.ok ? 'success' : 'warn', message: res.msg });
 }
 
 async function runUndo() {
