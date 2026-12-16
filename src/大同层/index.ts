@@ -11,6 +11,8 @@ import { createScriptIdDiv, reloadOnChatChange, teleportStyle } from '@util/scri
 import { createApp, type App } from 'vue';
 import './styles/dtc-tokens.css';
 import './styles/dtc-theater-chat.css';
+import './styles/dtc-v1-suite-theme.css';
+import './styles/dtc-world-tablet-theme.css';
 import TheaterShell from './components/TheaterShell.vue';
 
 const SINGLETON_KEY = '__DTC_DATONGCENG_RUNTIME__';

@@ -15,6 +15,8 @@ import cssAtlas from '../../前端悬浮球V1/styles/05-atlas.css?raw';
 import cssWorldApps from '../../前端悬浮球V1/styles/06-world-apps-and-settings.css?raw';
 import cssAppearance from '../../前端悬浮球V1/styles/07-appearance-bindings.css?raw';
 import cssSakura from '../../前端悬浮球V1/styles/08-sakura-tablet-evolution.css?raw';
+import cssUnifiedSuite from '../styles/dtc-v1-suite-theme.css?raw';
+import cssUnifiedTablet from '../styles/dtc-world-tablet-theme.css?raw';
 
 import {
   __body,
@@ -85,6 +87,7 @@ const AVATAR_PALETTE = ['#ef6a80', '#a874f0', '#5a9ef0', '#3fae86', '#e08a3c', '
 
 let bootstrapped = false;
 let injectedStyleEl: HTMLStyleElement | null = null;
+let unifiedSkinStyleEl: HTMLStyleElement | null = null;
 let overlay1El: HTMLDivElement | null = null;
 let overlay2El: HTMLDivElement | null = null;
 let imgOverlayEl: HTMLDivElement | null = null;
@@ -130,20 +133,30 @@ function isV1AlreadyMounted(): boolean {
   return !!__doc.querySelector('.th-status-wrapper');
 }
 
-function ensureStylesInjected(): void {
-  if (injectedStyleEl?.isConnected || isV1AlreadyMounted()) return;
+function ensureUnifiedSkinInjected(): void {
+  if (unifiedSkinStyleEl?.isConnected) return;
   const style = __doc.createElement('style');
-  style.setAttribute('data-dtc-world-tablet-css', '1');
+  style.setAttribute('data-dtc-v1-unified-skin', '1');
   const clean = (s: string) => s.split(String.fromCharCode(0xfeff)).join('');
-  style.textContent = [
-    clean(cssTokens),
-    clean(cssBase),
-    clean(cssShell),
-    clean(cssAtlas),
-    clean(cssWorldApps),
-    clean(cssAppearance),
-    clean(cssSakura),
-    `
+  style.textContent = [clean(cssUnifiedSuite), clean(cssUnifiedTablet)].join('\n');
+  __doc.head.appendChild(style);
+  unifiedSkinStyleEl = style;
+}
+
+function ensureStylesInjected(): void {
+  if (!injectedStyleEl?.isConnected && !isV1AlreadyMounted()) {
+    const style = __doc.createElement('style');
+    style.setAttribute('data-dtc-world-tablet-css', '1');
+    const clean = (s: string) => s.split(String.fromCharCode(0xfeff)).join('');
+    style.textContent = [
+      clean(cssTokens),
+      clean(cssBase),
+      clean(cssShell),
+      clean(cssAtlas),
+      clean(cssWorldApps),
+      clean(cssAppearance),
+      clean(cssSakura),
+      `
 .th-modal-overlay[data-dtc-standalone-world="1"] {
   position: fixed;
   inset: 0;
@@ -179,16 +192,13 @@ function ensureStylesInjected(): void {
   border-radius: 12px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
 }
-/* 绯夜星穹模式下给非手机外壳的独立套件弹窗加上鎏金外框与柔和暗景衬托 */
-html[data-dtc-dark="1"] .th-modal-overlay[data-dtc-standalone-world="1"] > .th-modal,
-html[data-dtc-dark="1"] .th-modal-overlay-2[data-dtc-standalone-world="1"] > .th-modal-2:not(.th-phone-host) {
-  border: 1.5px solid rgba(214, 168, 130, 0.48);
-  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(244, 214, 184, 0.16);
-}
 `,
-  ].join('\n');
-  __doc.head.appendChild(style);
-  injectedStyleEl = style;
+    ].join('\n');
+    __doc.head.appendChild(style);
+    injectedStyleEl = style;
+  }
+  // 无论旧 V1 是否处于开启状态，始终将大同层统一视觉皮肤追加到 <head> 末尾以覆盖默认粉白皮肤
+  ensureUnifiedSkinInjected();
 }
 
 function ensureModalHostDom(): void {
@@ -609,6 +619,7 @@ function ensureBootstrapped(onRefresh?: () => void): void {
 }
 
 export function openStandaloneWorldTablet(onRefresh?: () => void): void {
+  ensureUnifiedSkinInjected();
   const root = getRoot() as any;
   if (isV1AlreadyMounted() && typeof root?.__th_world_app__?.openWorldApp === 'function') {
     root.__th_world_app__.openWorldApp();
@@ -698,8 +709,10 @@ export function disposeStandaloneWorldTablet(): void {
   if (overlay2El?.getAttribute('data-dtc-standalone-world') === '1') overlay2El.remove();
   if (imgOverlayEl?.getAttribute('data-dtc-standalone-world') === '1') imgOverlayEl.remove();
   injectedStyleEl?.remove();
+  unifiedSkinStyleEl?.remove();
   overlay1El = null;
   overlay2El = null;
   imgOverlayEl = null;
   injectedStyleEl = null;
+  unifiedSkinStyleEl = null;
 }

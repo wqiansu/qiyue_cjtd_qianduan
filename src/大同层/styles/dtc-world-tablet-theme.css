@@ -1,0 +1,553 @@
+/* ============================================================================
+   大同层 · 世界平板（机身 + 活态桌面 + 全部 20 应用）统一视觉皮肤层
+   ----------------------------------------------------------------------------
+   双境自动同步：
+   - 绯夜星穹（html.dtc-theater-on[data-dtc-dark="1"]）：暗紫黑曜石机身 + 香槟鎏金细线 + 星夜桌面 + 全 20 应用暗金高对比重塑
+   - 暖瓷鎏金（html.dtc-theater-on:not([data-dtc-dark="1"])）：象牙暖瓷机身 + 玫瑰金细边 + 温润昼瓷桌面与统一暖玫瑰色阶
+   严格遵守 G9：严禁对 .th-modal-overlay-2.th-phone-overlay 或 .th-modal-2.th-phone-host 施加 transform / filter / backdrop-filter。
+   ============================================================================ */
+
+/* ==================== 1. 平板机身、顶栏与速切浮层 ==================== */
+/* 绯夜星穹（暗金）机身 */
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone.th-phone-pad .th-phone-frame,
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-phone-frame {
+  background: linear-gradient(155deg, #2b1d3b 0%, #191026 52%, #100a1a 100%) !important;
+  border: 1.5px solid rgba(214, 168, 130, 0.46) !important;
+  box-shadow:
+    0 0 80px 4px rgba(229, 122, 149, 0.22),
+    0 32px 84px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 226, 210, 0.22),
+    inset 0 -1px 0 rgba(214, 168, 130, 0.26) !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone.th-phone-pad .th-phone-screen,
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-phone-screen {
+  background: #140d1e !important;
+  box-shadow:
+    0 0 0 1px rgba(214, 168, 130, 0.36),
+    inset 0 1px 8px rgba(0, 0, 0, 0.6) !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-phone-stage {
+  background: #140d1e !important;
+  color: #f6ece7 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-phone-statusbar {
+  color: #f4d6b8 !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65) !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(.th-phone-sb-qs, .th-phone-sb-pill, .th-phone-sb-back, .th-phone-capsule) {
+  background: rgba(34, 23, 49, 0.9) !important;
+  border: 1px solid rgba(214, 168, 130, 0.36) !important;
+  color: #f4d6b8 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-phone-sb-qs[aria-expanded="true"] {
+  background: linear-gradient(135deg, #e57a95, #b992f2) !important;
+  border-color: transparent !important;
+  color: #fff !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-phone-signal i,
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-phone-wifi {
+  background: #f4d6b8 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-phone-battery {
+  border-color: rgba(244, 214, 184, 0.72) !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-phone-battery::after {
+  background: rgba(244, 214, 184, 0.72) !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-phone-home::before {
+  background: rgba(214, 168, 130, 0.54) !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-phone-home:hover::before {
+  background: #e57a95 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-phone-exit {
+  background: rgba(34, 23, 49, 0.92) !important;
+  border: 1px solid rgba(214, 168, 130, 0.42) !important;
+  color: #f6ece7 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-phone-exit:hover {
+  background: rgba(229, 122, 149, 0.32) !important;
+  border-color: #e57a95 !important;
+}
+
+/* 应用速切浮层（暗金） */
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-phone-qs-pop {
+  background: rgba(23, 16, 35, 0.96) !important;
+  border: 1px solid rgba(214, 168, 130, 0.42) !important;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.68) !important;
+  color: #f6ece7 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-pqs-title { color: #f4d6b8 !important; }
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-pqs-home {
+  background: rgba(229, 122, 149, 0.16) !important;
+  border-color: rgba(229, 122, 149, 0.36) !important;
+  color: #f7b8c9 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-pqs-item { color: #dcc9c2 !important; }
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-pqs-item:hover,
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-pqs-item.is-active {
+  background: rgba(229, 122, 149, 0.18) !important;
+  border-color: rgba(214, 168, 130, 0.38) !important;
+  color: #fff !important;
+}
+
+/* 暖瓷鎏金（浅色）机身 */
+html.dtc-theater-on:not([data-dtc-dark="1"]) .th-phone.th-phone-pad .th-phone-frame,
+html.dtc-theater-on:not([data-dtc-dark="1"]) .th-phone .th-phone-frame {
+  background: linear-gradient(155deg, #fffdfb 0%, #f8ede9 56%, #f0e1de 100%) !important;
+  border: 1.5px solid rgba(186, 134, 102, 0.45) !important;
+  box-shadow:
+    0 0 70px 4px rgba(201, 88, 116, 0.14),
+    0 26px 68px rgba(84, 38, 52, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+}
+html.dtc-theater-on:not([data-dtc-dark="1"]) .th-phone.th-phone-pad .th-phone-screen {
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.94), 0 0 0 2.5px rgba(186, 134, 102, 0.32) !important;
+}
+html.dtc-theater-on:not([data-dtc-dark="1"]) .th-phone .th-phone-statusbar {
+  color: #5b3242 !important;
+  text-shadow: none !important;
+}
+html.dtc-theater-on:not([data-dtc-dark="1"]) .th-phone :is(.th-phone-sb-qs, .th-phone-sb-pill, .th-phone-sb-back) {
+  background: rgba(255, 252, 250, 0.88) !important;
+  border-color: rgba(186, 134, 102, 0.36) !important;
+  color: #5b3242 !important;
+}
+
+/* ==================== 2. 活态世界桌面（左小组件 + 右 Bento 宫格 + Dock） ==================== */
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-world-desktop,
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-world-desktop.th-wd-v3 {
+  background:
+    radial-gradient(90% 60% at 18% 8%, rgba(229, 122, 149, 0.18), transparent 62%),
+    radial-gradient(80% 55% at 86% 14%, rgba(185, 146, 242, 0.16), transparent 60%),
+    radial-gradient(70% 50% at 52% 96%, rgba(214, 168, 130, 0.12), transparent 58%),
+    linear-gradient(165deg, #1b1228 0%, #140d1e 55%, #0e0916 100%) !important;
+  color: #f6ece7 !important;
+}
+
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(
+  .th-wd-hero-card,
+  .th-wd-hero-card.is-morning,
+  .th-wd-hero-card.is-noon,
+  .th-wd-hero-card.is-dusk,
+  .th-wd-hero-card.is-night,
+  .th-wd-stat-tile,
+  .th-wd-pulse-card,
+  .th-world-desktop .th-world-group,
+  .th-world-desktop.th-wd-v3 .th-world-group
+) {
+  background: linear-gradient(155deg, rgba(35, 24, 51, 0.92), rgba(24, 16, 36, 0.9)) !important;
+  border: 1px solid rgba(214, 168, 130, 0.28) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 226, 210, 0.1) !important;
+  color: #f6ece7 !important;
+}
+
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(.th-wd-stat-tile:hover, .th-wd-pchip, .th-wd-fest-pill, .th-wd-cal-btn, .th-wd-unread-pill, .th-wd-ledger-teaser, .th-world-loc-chip, .th-world-pulse-pill) {
+  background: rgba(45, 31, 64, 0.92) !important;
+  border: 1px solid rgba(214, 168, 130, 0.34) !important;
+  color: #f4d6b8 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-wd-ledger-teaser.is-urgent {
+  background: rgba(229, 122, 149, 0.18) !important;
+  border-color: rgba(229, 122, 149, 0.48) !important;
+  color: #ffd0dc !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-world-desktop.th-wd-v3 .th-world-app-name,
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-world-app-name {
+  background: rgba(20, 13, 30, 0.78) !important;
+  border: 1px solid rgba(214, 168, 130, 0.24) !important;
+  color: #f6ece7 !important;
+  text-shadow: none !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-world-desktop.th-wd-v3 .th-world-app-icon:hover {
+  background: rgba(229, 122, 149, 0.16) !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-wd-dock-pill {
+  background: rgba(25, 17, 38, 0.94) !important;
+  border: 1px solid rgba(214, 168, 130, 0.38) !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56) !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-wd-dock-btn {
+  color: #dcc9c2 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .th-wd-dock-btn:hover {
+  background: rgba(229, 122, 149, 0.2) !important;
+  color: #fff !important;
+}
+
+/* ==================== 3. 全 20 应用通用 --thw-* 令牌暗金/暖瓷重映射 ==================== */
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(.thw-app, .th-wx-view, .th-evo-app, .th-thr-app, .th-thr-app-v2, .th-frm-app, .th-my-app, .th-cl-app, .th-bili-app, .th-red-app, .th-cal-app, .th-diary-app, .th-brw-app) {
+  --thw-bg: #140d1e !important;
+  --thw-panel: #1c1329 !important;
+  --thw-card: #231833 !important;
+  --thw-soft: #261a38 !important;
+  --thw-soft-2: #302145 !important;
+  --thw-line: rgba(214, 168, 130, 0.22) !important;
+  --thw-line-soft: rgba(214, 168, 130, 0.14) !important;
+  --thw-text: #f6ece7 !important;
+  --thw-text-1: #f6ece7 !important;
+  --thw-text-2: #d8c5be !important;
+  --thw-text-3: #b09aa4 !important;
+  --thw-muted: #b09aa4 !important;
+  --thw-faint: #8c7784 !important;
+  --thw-accent: #e57a95 !important;
+  --thw-accent-2: #b992f2 !important;
+  --thw-accent-ink: #f7b8c9 !important;
+  --thw-elev-card: 0 6px 20px rgba(0, 0, 0, 0.36) !important;
+  --thw-elev-float: 0 14px 36px rgba(0, 0, 0, 0.52) !important;
+  background: #140d1e !important;
+  color: #f6ece7 !important;
+}
+
+html.dtc-theater-on:not([data-dtc-dark="1"]) .th-phone .thw-app {
+  --thw-bg: #faf3f0;
+  --thw-panel: #fffdfc;
+  --thw-card: #fffdfc;
+  --thw-soft: #f6ece9;
+  --thw-soft-2: #efe1dc;
+  --thw-line: rgba(186, 134, 102, 0.26);
+  --thw-line-soft: rgba(186, 134, 102, 0.15);
+  --thw-text: #3b1e2c;
+  --thw-text-2: #634250;
+  --thw-muted: #866674;
+  --thw-accent: #c95874;
+  --thw-accent-2: #b9826c;
+  --thw-accent-ink: #9d3651;
+}
+
+/* ==================== 4. 暗金模式：20 应用通用布局骨架与硬编码白底清零 ==================== */
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .thw-app :is(
+  .thw-topbar,
+  .thw-sidebar,
+  .thw-inspector,
+  .thw-card,
+  .thw-btn,
+  .thw-input,
+  .thw-api-chip.off,
+  .thw-pending .pk-go,
+  .thw-set-apilist,
+  .thw-set-apiedit,
+  .thw-set-advanced,
+  .thw-mem-diag-fold,
+  .thw-wkb-tplsearch-in
+) {
+  background: #1f152e !important;
+  background-image: none !important;
+  border-color: rgba(214, 168, 130, 0.24) !important;
+  color: #f6ece7 !important;
+}
+
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .thw-app :is(.thw-btn:hover, .thw-seg button.on, .thw-set-apipreset:hover) {
+  background: rgba(229, 122, 149, 0.2) !important;
+  border-color: rgba(229, 122, 149, 0.48) !important;
+  color: #ffd0dc !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .thw-app :is(.thw-btn.primary, .thw-btn-primary, .thw-fab) {
+  background: linear-gradient(135deg, #e57a95, #b992f2) !important;
+  border-color: transparent !important;
+  color: #fff !important;
+}
+
+/* 4.1 微信（WeChat）暗金丝绒拟真重塑 */
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .thw-wx-app :is(
+  .thw-wx-rail,
+  .thw-wx-list,
+  .thw-wx-chathead,
+  .thw-wx-inputbar,
+  .thw-wx-inputwrap,
+  .thw-wx-info,
+  .thw-wx-settings
+) {
+  background: #1b1227 !important;
+  border-color: rgba(214, 168, 130, 0.22) !important;
+  color: #f6ece7 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .thw-wx-app :is(.thw-wx-chat, .thw-wx-msgs) {
+  background-color: #130c1c !important;
+  background-image: radial-gradient(rgba(214, 168, 130, 0.08) 1px, transparent 1px) !important;
+  background-size: 18px 18px !important;
+  color: #f6ece7 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .thw-wx-app :is(
+  .thw-wx-bubble,
+  .thw-wx-b-other .thw-wx-bubble,
+  .thw-wx-desccard,
+  .thw-wx-info-card,
+  .thw-wx-pf-card,
+  .thw-wx-profcard,
+  .thw-wx-mecard,
+  .thw-wx-me-stat,
+  .thw-wx-me-q,
+  .thw-wx-mo,
+  .thw-wx-mo-likes,
+  .thw-wx-mo-cms,
+  .thw-wx-pay,
+  .thw-wx-pay-foot,
+  .thw-wx-pay-transfer,
+  .thw-wx-loc,
+  .thw-wx-callcard,
+  .thw-wx-callcard-invite,
+  .thw-wx-quote,
+  .thw-wx-search,
+  .thw-wx-input,
+  .thw-wx-inp,
+  .thw-wx-toolrow,
+  .thw-wx-sysmsg-pill,
+  .thw-wx-wbchip,
+  .thw-wx-wbchip-book,
+  .thw-wx-gm-row,
+  .thw-wx-gm-add-sel,
+  .thw-wx-st-cell,
+  .thw-wx-st-add,
+  .thw-wx-avm-row,
+  .thw-wx-wallet-eval,
+  .thw-wx-welcome,
+  .thw-wx-wel-chip,
+  .thw-wx-prompt-vars,
+  .thw-wx-ladder span,
+  .thw-wx-list-add
+) {
+  background: #231833 !important;
+  background-image: none !important;
+  border-color: rgba(214, 168, 130, 0.24) !important;
+  color: #f6ece7 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .thw-wx-app .thw-wx-b-me .thw-wx-bubble {
+  background: linear-gradient(135deg, #b84a6b, #8d55b8) !important;
+  border-color: rgba(244, 214, 184, 0.28) !important;
+  color: #fff !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .thw-wx-app :is(.thw-wx-conv:hover, .thw-wx-conv-on, .thw-wx-conv-on:hover, .thw-wx-rail-btn:hover, .thw-wx-me-q:hover) {
+  background: rgba(229, 122, 149, 0.18) !important;
+  color: #fff !important;
+}
+
+/* 4.2 世界演化 + 13 维全景 + 现场明信片 + 倒计时暗账 + 风物便签 + 世界日报 */
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(
+  .thw-evo-top,
+  .thw-evo-wbar,
+  .thw-evo-wbar-fold,
+  .thw-evo-floatbar,
+  .thw-evo-card,
+  .thw-evo-mini,
+  .thw-evo-hub,
+  .thw-evo-hub.thw-evo-director,
+  .thw-card.thw-evo-hub,
+  .thw-evo-report,
+  .thw-evo-report-digest,
+  .thw-evo-report-item,
+  .thw-evo-tl-v2 .thw-evo-entry,
+  .th-ws-digest-card,
+  .th-ws-cal-card,
+  .thw-podium-card,
+  .th-ws-pal-grid .th-ws-palrow,
+  .th-pl-postcard,
+  .th-pl-pc-banner,
+  .th-pl-pc-cell,
+  .thw-lg-card,
+  .thw-lore-note,
+  .thw-daily-paper,
+  .thw-daily-sec,
+  .thw-daily-sec.is-wide,
+  .th-evo-setdetail .th-evo-toggle2,
+  .th-evo-setdetail .th-evo-toggle-sub,
+  .th-evo-setdetail .th-evo-set-hint,
+  .th-evo-setdetail .th-evo-wbref
+) {
+  background: linear-gradient(155deg, #231833, #1b1227) !important;
+  border-color: rgba(214, 168, 130, 0.26) !important;
+  color: #f6ece7 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(
+  .thw-evo-hub-chip,
+  .thw-evo-director .thw-evo-hub-chip,
+  .thw-evo-hub-modebtn,
+  .thw-evo-director .thw-btn.thw-evo-hub-socialbtn,
+  .thw-evo-vseg-btn.on
+) {
+  background: rgba(214, 168, 130, 0.14) !important;
+  border-color: rgba(214, 168, 130, 0.32) !important;
+  color: #f4d6b8 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .thw-lg-card.is-urgent {
+  background: linear-gradient(155deg, rgba(229, 122, 149, 0.22), #231833) !important;
+  border-color: rgba(229, 122, 149, 0.5) !important;
+}
+
+/* 4.3 论坛 / 糖心 / 喜马拉雅 / 通话 / 小红书 / B站 */
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(
+  .thw-frm-bcard,
+  .thw-content-pad.thw-frm-feed,
+  .thw-frm-prow:hover,
+  .thw-frm-tagp.hot,
+  .thw-my-rail,
+  .thw-my-aside,
+  .thw-my-aside-card,
+  .thw-my-aside-todo,
+  .thw-my-ranksec,
+  .thw-xmly-acard,
+  .thw-xmly-ranksec,
+  .thw-red-card,
+  .thw-red-bcard,
+  .thw-bili-card,
+  .th-cl-app.th-cl-incall-v2,
+  .th-cl-stage,
+  .th-cl-stage-ring
+) {
+  background: #211630 !important;
+  background-image: none !important;
+  border-color: rgba(214, 168, 130, 0.24) !important;
+  color: #f6ece7 !important;
+}
+
+/* 4.4 美团 / 饭饭 / 淘宝 / 浏览器 / 日历 / 日记 */
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(
+  .thw-mt-app2,
+  .thw-tb-app2,
+  .thw-tb-topbar,
+  .thw-tb-side,
+  .thw-tb-search,
+  .thw-mt-side,
+  .thw-mt-search,
+  .thw-mt-shopcard,
+  .thw-mt-promo,
+  .thw-fan-ncard,
+  .thw-brw-addrbar,
+  .thw-brw-news-cover,
+  .thw-cal-cell,
+  .thw-cal-hol,
+  .thw-diary-moodf,
+  .thw-diary-readwrap,
+  .thw-diary-reader
+) {
+  background: #211630 !important;
+  background-image: none !important;
+  border-color: rgba(214, 168, 130, 0.24) !important;
+  color: #f6ece7 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(
+  .thw-mt-side-sec.on,
+  .thw-mt-side-nav.on,
+  .thw-mt-cat.on,
+  .thw-mt-catseg.on,
+  .thw-cal-cell.is-today,
+  .thw-cal-cell.today,
+  .thw-diary-moodf.on
+) {
+  background: rgba(229, 122, 149, 0.22) !important;
+  border-color: #e57a95 !important;
+  color: #ffd0dc !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone .thw-diary-reader {
+  background-image: repeating-linear-gradient(180deg, transparent 0, transparent 31px, rgba(214, 168, 130, 0.14) 31px, rgba(214, 168, 130, 0.14) 32px) !important;
+  font-family: var(--dtc-font-serif, "Noto Serif SC", serif) !important;
+}
+
+/* 4.5 小剧场 v2（番外工坊）暗金重塑 */
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(
+  .thw-thr-app2,
+  .th-thr-app-v2,
+  .th-thr-rail,
+  .thw-thr-card,
+  .th-thr-card-v2,
+  .th-thr-randbtn,
+  .th-thr-search,
+  .th-thr-btn,
+  .th-thr-ibtn,
+  .th-thr-quickbtn,
+  .th-thr-pill,
+  .th-thr-pcard,
+  .th-thr-sheet,
+  .th-thr-inp,
+  .th-thr-castbox,
+  .th-thr-actorchip,
+  .th-thr-roleinp,
+  .th-thr-promptbox,
+  .th-thr-sec,
+  .th-thr-inset,
+  .th-thr-ps,
+  .th-thr-aside,
+  .th-thr-gc-line,
+  .th-thr-branch-opt,
+  .th-thr-polished-wrap,
+  .th-thr-interact,
+  .th-thr-nudge,
+  .th-thr-input,
+  .th-thr-set-sec,
+  .th-thr-fragbtn
+) {
+  background: #211630 !important;
+  background-image: none !important;
+  border-color: rgba(214, 168, 130, 0.24) !important;
+  color: #f6ece7 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(.th-thr-btn:hover, .th-thr-quickbtn:hover, .th-thr-branch-opt:hover, .th-thr-sec.is-hl, .th-thr-nav.on em) {
+  background: rgba(229, 122, 149, 0.2) !important;
+  border-color: #e57a95 !important;
+  color: #ffd0dc !important;
+}
+
+/* 4.6 暗金模式：平板与 20 应用硬编码深色文字高对比救赎（杜绝深底暗字） */
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(
+  h1, h2, h3, h4, strong,
+  .thw-title,
+  .thw-sec-title,
+  .th-pqs-name,
+  .th-wd-clock-btn,
+  .th-wd-st-val,
+  .th-wd-pulse-title,
+  .th-wd-lt-title,
+  .th-wd-up-name,
+  .th-world-desktop.th-wd-v3 .th-world-group-head,
+  .th-wd-dock-lbl,
+  .thw-evo-director .thw-evo-hub-brand,
+  .thw-evo-director .thw-evo-hub-modebtn.is-god,
+  .thw-evo-director .thw-evo-hub-modebtn.is-god b,
+  .thw-evo-director .thw-evo-hub-modebtn.is-god svg,
+  .thw-evo-report-title,
+  .thw-evo-vseg-btn,
+  .thw-evo-wbar-fold > summary,
+  .thw-evo-star-ttl,
+  .thw-evo-floatbar-info,
+  .th-ws-digest-text,
+  .th-ws-cal-card .th-ws-cal-season,
+  .thw-podium-name,
+  .thw-secret-seal-l,
+  .th-pl-pc-title,
+  .th-pl-pc-cell-val,
+  .thw-lg-title,
+  .thw-lore-title,
+  .thw-daily-brand,
+  .thw-daily-sec-b
+) {
+  color: #f6ece7 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(
+  .thw-sub,
+  .thw-muted,
+  .thw-hint,
+  .thw-set-hint,
+  .th-wd-clock-meta,
+  .th-wd-pulse-digest,
+  .th-world-cc-sub,
+  .thw-podium-reason,
+  .thw-lg-desc,
+  .thw-lore-text,
+  .thw-evo-report-digest
+) {
+  color: #c6b2ba !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(.thw-lg-kind.is-promise, .thw-lg-kind.is-cycle) {
+  color: #f4d6b8 !important;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone svg text {
+  fill: #f6ece7;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(.thw-app, .th-world-desktop) ::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+html.dtc-theater-on[data-dtc-dark="1"] .th-phone :is(.thw-app, .th-world-desktop) ::-webkit-scrollbar-thumb {
+  background: rgba(214, 168, 130, 0.32);
+  border-radius: 999px;
+}
